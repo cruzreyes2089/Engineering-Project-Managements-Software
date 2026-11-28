@@ -27,7 +27,7 @@ public sealed class InstalledReleaseAuthorization : IDisposable
   Require(input.Length>0&&input.Length<=maximum);
   var bytes=new byte[(int)input.Length];input.ReadExactly(bytes);return bytes;
  }
- internal sealed record Binding(string Commit,string Inventory,string DesktopSha256,string DesktopPublisherSha256);
+ internal sealed record Binding(string Commit,string Inventory,string DesktopSha256,string DesktopPublisherSha256,string UninstallerSha256,string UninstallerPublisherSha256);
  internal static Binding Verify(byte[] document,byte[] signature,byte[] spki,string trustedPin,string expectedInventory)
  {
   Require(Digest(trustedPin)&&Digest(expectedInventory)&&document.Length is >0 and <=16384&&signature.Length==64&&spki.Length is >0 and <=512&&Hash(spki)==trustedPin);
@@ -38,17 +38,18 @@ public sealed class InstalledReleaseAuthorization : IDisposable
   using var parsed=JsonDocument.Parse(document,new JsonDocumentOptions{MaxDepth=3});
   var root=parsed.RootElement;
   Require(root.ValueKind==JsonValueKind.Object);
-  string[] fields=["format","product","commit","inventory","desktopSha256","desktopPublisherSha256","purpose"];
+  string[] fields=["format","product","commit","inventory","desktopSha256","desktopPublisherSha256","uninstallerSha256","uninstallerPublisherSha256","purpose"];
   var actual=root.EnumerateObject().Select(x=>x.Name).ToArray();
   Require(actual.Length==fields.Length&&actual.ToHashSet(StringComparer.Ordinal).SetEquals(fields));
   string Read(string name)
   {
    var value=root.GetProperty(name);Require(value.ValueKind==JsonValueKind.String);return value.GetString()!;
   }
-  Require(Read("format")=="CRC-Installed-Launch-v1"&&Read("product")=="CRC.PracticeManager.win-x64"&&Read("purpose")=="approved-production-launch");
+  Require(Read("format")=="CRC-Installed-Launch-v2"&&Read("product")=="CRC.PracticeManager.win-x64"&&Read("purpose")=="approved-production-launch");
   var commit=Read("commit");var inventory=Read("inventory");var desktop=Read("desktopSha256");var publisher=Read("desktopPublisherSha256");
-  Require(commit.Length==40&&commit.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')&&inventory==expectedInventory&&Digest(desktop)&&Digest(publisher));
-  return new(commit,inventory,desktop,publisher);
+  var helper=Read("uninstallerSha256");var helperPublisher=Read("uninstallerPublisherSha256");
+  Require(commit.Length==40&&commit.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')&&inventory==expectedInventory&&Digest(desktop)&&Digest(publisher)&&Digest(helper)&&Digest(helperPublisher));
+  return new(commit,inventory,desktop,publisher,helper,helperPublisher);
  }
  // Carry the exact authenticated launch record through the installation
  // transaction. Copies are private and rechecked before persistence.
@@ -64,7 +65,12 @@ public sealed class InstalledReleaseAuthorization : IDisposable
   internal void Match(InstallerReleaseEvidence.PublicEvidence release)
   {
    Require(Reviewed.Commit==release.Release.Commit&&Reviewed.Inventory==release.Release.Plan.Version&&
-    Reviewed.DesktopSha256==release.DesktopSha256&&Reviewed.DesktopPublisherSha256==release.DesktopPublisherSha256);
+    Reviewed.DesktopSha256==release.DesktopSha256&&Reviewed.DesktopPublisherSha256==release.DesktopPublisherSha256&&
+    Reviewed.UninstallerSha256==release.Release.Plan.UninstallerSha256&&Reviewed.UninstallerPublisherSha256==release.UninstallerPublisherSha256);
+  }
+  internal void MatchRetained(InstalledProgramBoundary boundary,string inventory)
+  {
+   Require(ReadInstalledBinding(boundary,inventory)==Reviewed);
   }
   // Must be called under the existing program lease and registration intent,
   // before the registration routine clears that intent. Never overwrite.
@@ -73,6 +79,7 @@ public sealed class InstalledReleaseAuthorization : IDisposable
    Require(Verify(document,signature,spki,TrustedProjectKeySha256,inventory)==Reviewed);
    var executable=Path.Combine(boundary.ReviewExistingVersion(inventory),"CRC.PracticeManager.exe");
    InstallerExecutableAuthenticity.Review(executable,Reviewed.DesktopSha256,Reviewed.DesktopPublisherSha256);
+   InstallerExecutableAuthenticity.Review(Path.Combine(boundary.ProgramRoot,"CRC.Uninstall.exe"),Reviewed.UninstallerSha256,Reviewed.UninstallerPublisherSha256);
    InstalledPayloadVerification.Verify(boundary,inventory);
    var manifests=LocalStoragePath.DirectoryPath(Path.Combine(boundary.ProgramRoot,"manifests"));
    Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(manifests));
@@ -88,6 +95,14 @@ public sealed class InstalledReleaseAuthorization : IDisposable
    Require(Verify(ReadBounded(basis+".json",16384),ReadBounded(basis+".sig",64),ReadBounded(basis+".spki",512),TrustedProjectKeySha256,inventory)==Reviewed);
   }
  }
+ internal static Binding ReadInstalledBinding(InstalledProgramBoundary boundary,string version)
+ {
+  Require(TrustProvisioned&&Digest(version));
+  var manifests=LocalStoragePath.DirectoryPath(Path.Combine(boundary.ProgramRoot,"manifests"));
+  Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(manifests));
+  var basis=Path.Combine(manifests,version+".launch");
+  return Verify(ReadBounded(basis+".json",16384),ReadBounded(basis+".sig",64),ReadBounded(basis+".spki",512),TrustedProjectKeySha256,version);
+ }
  // Called only from ordinary installed startup. The returned object owns
  // the existing program launch lease for the entire application lifetime.
  public static InstalledReleaseAuthorization OpenCurrent()
@@ -102,10 +117,7 @@ public sealed class InstalledReleaseAuthorization : IDisposable
   var lease=InstalledVersionSelectionCandidate.AcquireSelectedLaunchLease(boundary,executable);
   try
   {
-   var manifests=LocalStoragePath.DirectoryPath(Path.Combine(boundary.ProgramRoot,"manifests"));
-   Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(manifests));
-   var basis=Path.Combine(manifests,version+".launch");
-   var binding=Verify(ReadBounded(basis+".json",16384),ReadBounded(basis+".sig",64),ReadBounded(basis+".spki",512),TrustedProjectKeySha256,version);
+   var binding=ReadInstalledBinding(boundary,version);
    // Verify native trust and the exact independently authorized executable.
    InstallerExecutableAuthenticity.Review(executable,binding.DesktopSha256,binding.DesktopPublisherSha256);
    InstalledPayloadVerification.Verify(boundary,version);

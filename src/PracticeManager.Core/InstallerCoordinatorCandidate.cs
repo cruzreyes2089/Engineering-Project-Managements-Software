@@ -29,7 +29,7 @@ public static class InstallerCoordinatorCandidate
  [SupportedOSPlatform("windows")]
  internal static void InstallAuthorizedFresh(InstallerExtractionReservation reservation,
   byte[] releaseDocument,byte[] releaseSignature,byte[] projectSpki,
-  byte[] launchDocument,byte[] launchSignature,string packagePath)
+  byte[] launchDocument,byte[] launchSignature,string packagePath,bool reinstall=false)
  {
   if(!InstalledReleaseAuthorization.TrustProvisioned)
    throw new ArgumentException("Production release trust not provisioned.");
@@ -60,9 +60,9 @@ public static class InstallerCoordinatorCandidate
   _=reservation.ReviewForHandoff(release.Release,DateTimeOffset.UtcNow);
   var profile=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
   var shortcuts=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
-  // A fresh install is not a recovery or upgrade path. Refuse retained
-  // workspace state rather than opening or reinitializing business records.
-  foreach(var name in new[]{"CRC Practice Manager DATA","CRC Practice Manager WORKSPACE"})
+  // Only an exact, authenticated reinstall may retain existing workspace
+  // state. No database is opened or modified by either installer route.
+  if(!reinstall)foreach(var name in new[]{"CRC Practice Manager DATA","CRC Practice Manager WORKSPACE"})
   {
    try{_=File.GetAttributes(Path.Combine(profile,name));throw new ArgumentException("Existing workspace requires the reviewed recovery or upgrade route.");}
    catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
@@ -70,13 +70,25 @@ public static class InstallerCoordinatorCandidate
   using var hive=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64);
   using var parent=hive.OpenSubKey(WindowsRegistrationCandidate.UninstallParent,true)
    ??throw new InvalidOperationException("Windows registration parent unavailable.");
-  _=InstalledVersionSelectionCandidate.InstallFreshRegistered(profile,inventory,source,raw,helper,
+  if(reinstall)
+  {
+   var boundary=InstalledProgramBoundary.ReviewInitialized(profile);
+   InstalledVersionSelectionCandidate.ReinstallRemovedRegistered(boundary,inventory,source,raw,
+    release.Release.Plan.UninstallerSha256,parent,shortcuts,launch);
+  }
+  else _=InstalledVersionSelectionCandidate.InstallFreshRegistered(profile,inventory,source,raw,helper,
     release.Release.Plan.UninstallerSha256,parent,shortcuts,launch);
  }
  // The release coordinator is the entrypoint, with the separately signed
  // NSIS extraction package and detached authorization in its protected
  // distribution folder. No caller-defined paths, override or fallback.
  internal const string FreshStagingName="CRC Practice Manager INSTALL STAGING";
+ internal const string HistoryName="CRC Practice Manager INSTALL HISTORY";
+ static bool Exists(string path)
+ {
+  try{_=File.GetAttributes(path);return true;}
+  catch(FileNotFoundException){return false;}catch(DirectoryNotFoundException){return false;}
+ }
  [SupportedOSPlatform("windows")]
  static void DispatchFresh()
  {
@@ -111,13 +123,25 @@ public static class InstallerCoordinatorCandidate
   var profile=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
   var staging=Path.Combine(profile,FreshStagingName);
   if(ProjectFolderPolicy.Overlaps(staging,source))throw new ArgumentException("Release and staging locations must be separate.");
-  foreach(var target in new[]{staging,Path.Combine(profile,"Programs","CRC Practice Manager"),Path.Combine(profile,"CRC Practice Manager DATA"),Path.Combine(profile,"CRC Practice Manager WORKSPACE")})
+  if(Exists(staging))throw new ArgumentException("Existing staging requires review.");
+  var program=Path.Combine(profile,"Programs","CRC Practice Manager");
+  var reinstall=Exists(program);
+  if(reinstall)
   {
-   try{_=File.GetAttributes(target);throw new ArgumentException("Existing installation or staging requires review.");}
-   catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+   var existing=InstalledProgramBoundary.ReviewInitialized(profile);
+   if(InstalledVersionSelectionCandidate.ReviewCurrent(existing)!=null||!Exists(Path.Combine(program,"reinstall-ready.json")))
+    throw new ArgumentException("Existing installation requires a reviewed upgrade or completed removal.");
+   launch.MatchRetained(existing,inventory);
   }
+  else if(Exists(Path.Combine(profile,"CRC Practice Manager DATA"))||Exists(Path.Combine(profile,"CRC Practice Manager WORKSPACE")))
+   throw new ArgumentException("Existing workspace requires review.");
+  var history=Path.Combine(profile,HistoryName);
+  if(ProjectFolderPolicy.Overlaps(history,source))throw new ArgumentException("Release and history locations must be separate.");
+  WorkspaceConfidentiality.EnsureWorkspaceDirectory(history);
+  if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(history))throw new ArgumentException("Installation history permissions require review.");
   WorkspaceConfidentiality.EnsureWorkspaceDirectory(staging);
-  using var reservation=InstallerExtractionReservation.Create(staging,release.Release);
+  using(var reservation=InstallerExtractionReservation.Create(staging,release.Release))
+  {
   var extraction=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(reservation.Envelope,"payload"));
   foreach(var directory in layout.Subdirectories.Reverse())
    WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(extraction,directory.Replace('/',Path.DirectorySeparatorChar)));
@@ -132,20 +156,52 @@ public static class InstallerCoordinatorCandidate
   if(!ReadBoundedInventory(Path.Combine(reservation.Envelope,"inventory.json")).SequenceEqual(inventoryBytes))
    throw new ArgumentException("Extracted inventory differs from reviewed inventory.");
   _=reservation.SealForReview();
-  InstallAuthorizedFresh(reservation,document,signature,spki,launchDocument,launchSignature,package);
+  InstallAuthorizedFresh(reservation,document,signature,spki,launchDocument,launchSignature,package,reinstall);
+  }
+  // Only a completed operation may retire the staging reservation. Preserve
+  // the exact evidence without recursive deletion or reusing an old stage.
+  Directory.Move(staging,Path.Combine(history,Guid.NewGuid().ToString("N")));
+ }
+ [System.Runtime.InteropServices.DllImport("user32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+ [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+ static extern int MessageBoxW(IntPtr window,string text,string title,uint type);
+ [SupportedOSPlatform("windows")]
+ static void DispatchRemove()
+ {
+  var profile=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+  var boundary=InstalledProgramBoundary.ReviewInitialized(profile);
+  var self=LocalStoragePath.FilePath(Environment.ProcessPath??throw new InvalidOperationException(),mustExist:true,rejectSidecars:true);
+  if(!string.Equals(self,Path.Combine(boundary.ProgramRoot,"CRC.Uninstall.exe"),StringComparison.OrdinalIgnoreCase))
+   throw new ArgumentException("Installed uninstaller location required.");
+  var active=InstalledVersionSelectionCandidate.ReviewCurrent(boundary)??throw new ArgumentException("No installed program.");
+  var binding=InstalledReleaseAuthorization.ReadInstalledBinding(boundary,active);
+  using var helperLease=new InstallerExecutableAuthenticity.ArtifactLease(self,binding.UninstallerSha256);
+  helperLease.ReviewPublisher(binding.UninstallerPublisherSha256);
+  // Yes/No with No as the default. No silent removal.
+  if(MessageBoxW(IntPtr.Zero,"Remove CRC Practice Manager? Company records, project files and backups will be retained.","CRC Practice Manager",0x4|0x20|0x100)!=6)return;
+  var shortcuts=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
+  using var hive=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64);
+  using var parent=hive.OpenSubKey(WindowsRegistrationCandidate.UninstallParent,true)
+   ??throw new InvalidOperationException("Windows registration parent unavailable.");
+  _=InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(boundary,active,parent,shortcuts,receipt=>{
+    if(InstalledReleaseAuthorization.ReadInstalledBinding(boundary,active)!=binding||receipt.UninstallerHash!=binding.UninstallerSha256)
+     throw new ArgumentException("Removal authorization changed.");
+    helperLease.ReviewPublisher(binding.UninstallerPublisherSha256);
+    InstallerExecutableAuthenticity.Review(receipt.Executable,binding.DesktopSha256,binding.DesktopPublisherSha256);
+  });
  }
  public static int Run(IReadOnlyList<string> args)
  {
   try
   {
    var action=Parse(args);
-   if(!InstalledReleaseAuthorization.TrustProvisioned||action!=Operation.Fresh)
+   if(!InstalledReleaseAuthorization.TrustProvisioned||action==Operation.Upgrade)
    {
     Console.Error.WriteLine("CRC installer is held. No installation changes were made.");
     return 3;
    }
    if(!OperatingSystem.IsWindows())return 2;
-   DispatchFresh();
+   if(action==Operation.Remove)DispatchRemove();else DispatchFresh();
    return 0;
   }
   catch(Exception)

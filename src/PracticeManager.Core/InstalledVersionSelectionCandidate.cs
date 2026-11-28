@@ -271,7 +271,8 @@ public static class InstalledVersionSelectionCandidate
   File.Delete(Path.Combine(boundary.ProgramRoot,"registration-pending.txt"));
  }
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
- internal static int RemoveRegisteredInstallation(InstalledProgramBoundary boundary,string expectedActive,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
+ internal static int RemoveRegisteredInstallation(InstalledProgramBoundary boundary,string expectedActive,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
+  Action<WindowsRegistrationCandidate.Registration>? verifyAuthorization=null)
  {
   using var lease=boundary.AcquireExistingLease();
   NoPending(boundary);
@@ -279,6 +280,7 @@ public static class InstalledVersionSelectionCandidate
   var receipt=ReadRegistration(boundary,expectedActive);
   InstalledPayloadVerification.Verify(boundary,expectedActive);
   WindowsRegistrationCandidate.VerifyOwnedRegistration(boundary,parent,shortcutDirectory,receipt);
+  verifyAuthorization?.Invoke(receipt);
   WriteNew(boundary,"registration-pending.txt",expectedActive);
   WindowsRegistrationCandidate.RemoveOwnedRegistration(boundary,parent,shortcutDirectory,receipt);
   ArchiveRegistration(boundary,receipt);
@@ -298,8 +300,9 @@ public static class InstalledVersionSelectionCandidate
  // Never infer eligibility from an empty directory or missing active pointer.
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
  internal static void ReinstallRemovedRegistered(InstalledProgramBoundary boundary,string candidate,
-  string extractedDirectory,byte[] inventoryBytes,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
-  =>ReinstallRemovedCore(boundary,candidate,candidate,extractedDirectory,inventoryBytes,expectedUninstallerHash,parent,shortcutDirectory);
+  string extractedDirectory,byte[] inventoryBytes,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
+  InstalledReleaseAuthorization.LaunchRecord? launchRecord=null)
+  =>ReinstallRemovedCore(boundary,candidate,candidate,extractedDirectory,inventoryBytes,expectedUninstallerHash,parent,shortcutDirectory,launchRecord);
 
  // A different payload is an upgrade from the last removed release, not a
  // fresh install. Caller must independently review release progression and
@@ -314,7 +317,8 @@ public static class InstalledVersionSelectionCandidate
  }
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
  static void ReinstallRemovedCore(InstalledProgramBoundary boundary,string expectedRemoved,string candidate,
-  string extractedDirectory,byte[] inventoryBytes,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
+  string extractedDirectory,byte[] inventoryBytes,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
+  InstalledReleaseAuthorization.LaunchRecord? launchRecord=null)
  {
   using var lease=boundary.AcquireExistingLease();
   NoPending(boundary);
@@ -348,9 +352,21 @@ public static class InstalledVersionSelectionCandidate
   _=LocalStoragePath.FilePath(Path.Combine(shortcutDirectory,WindowsRegistrationCandidate.ShortcutName),mustExist:false,mustBeNew:true,rejectSidecars:true);
   var raw=inventoryBytes.ToArray();
   var exact=expectedRemoved==candidate;
+  if(launchRecord!=null)
+  {
+   if(!exact||launchRecord.Reviewed.UninstallerSha256!=expectedUninstallerHash)throw new ArgumentException("Exact authorized reinstall required.");
+   launchRecord.MatchRetained(boundary,candidate);
+   InstallerExecutableAuthenticity.Review(helper,launchRecord.Reviewed.UninstallerSha256,launchRecord.Reviewed.UninstallerPublisherSha256);
+  }
   _=ReviewStagePreconditions(boundary,null,candidate,extractedDirectory,raw,exact);
   WriteNew(boundary,"registration-pending.txt",candidate);
   StageUnderLease(boundary,null,candidate,extractedDirectory,raw,exact);
+  if(launchRecord!=null)
+  {
+   launchRecord.MatchRetained(boundary,candidate);
+   InstallerExecutableAuthenticity.Review(Path.Combine(boundary.ReviewExistingVersion(candidate),"CRC.PracticeManager.exe"),
+     launchRecord.Reviewed.DesktopSha256,launchRecord.Reviewed.DesktopPublisherSha256);
+  }
   // RegisterUnderLease clears its pending record. Retire the completed-removal
   // receipt before that transition, while interruption still blocks startup.
   if(ReadReceiptFile(ready)!=receipt)throw new ArgumentException("Reinstall receipt changed.");
