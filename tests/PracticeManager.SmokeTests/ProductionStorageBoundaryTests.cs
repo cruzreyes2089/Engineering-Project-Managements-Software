@@ -261,6 +261,23 @@ internal static class ProductionStorageBoundaryTests
    Refuse(()=>ProductionWorkspaceStartupCandidate.CreateNew(startupProfile,startupProjects,startupBackups),"interrupted setup cannot be initialized over");
    check(File.ReadAllBytes(startupDatabase).SequenceEqual(beforeRefusal),"interrupted setup preserves existing records");
    File.WriteAllBytes(startupBinding,bindingBytes); // disposable fixture only
+   var setupProfile=Directory.CreateDirectory(Path.Combine(parent,"wa")).FullName;
+   var prepared=WorkspaceSetupAcceptance.Prepare(setupProfile);
+   var preparedRoot=Path.Combine(setupProfile,"CRC Practice Manager WORKSPACE ACCEPTANCE",prepared.SessionId);
+   check(prepared.Projects.Length==2&&prepared.Backups.Length==2&&!Directory.Exists(Path.Combine(preparedRoot,"CRC Practice Manager DATA")),"synthetic preparation creates choices but no database");
+   Refuse(()=>WorkspaceSetupAcceptance.Complete(setupProfile,prepared.SessionId,startupProjects,prepared.Backups[0]),"synthetic setup refuses external project folder");
+   Refuse(()=>WorkspaceSetupAcceptance.Complete(setupProfile,prepared.SessionId,prepared.Projects[0],prepared.Projects[1]),"synthetic setup refuses project folder as backup");
+   Refuse(()=>WorkspaceSetupAcceptance.Reopen(setupProfile,prepared.SessionId),"unfinished synthetic preparation refuses reopen");
+   var configured=WorkspaceSetupAcceptance.Complete(setupProfile,prepared.SessionId,prepared.Projects[1],prepared.Backups[1]);
+   check(configured.Service.IsProductionAcceptance&&!configured.Service.IsInitialized(),"selected synthetic storage opens uninitialized company");
+   configured.Service.Bootstrap("Synthetic selectable workspace","owner",pw,"CL");
+   var configuredAgain=WorkspaceSetupAcceptance.Reopen(setupProfile,prepared.SessionId);
+   check(configuredAgain.Service.Login("owner",pw)&&configuredAgain.Service.FirmName()=="Synthetic selectable workspace","selected synthetic workspace reopens original company");
+   var configuredBackup=configuredAgain.Service.CreateConfiguredAcceptanceBackup();
+   check(Path.GetDirectoryName(configuredBackup.Path)==prepared.Backups[1],"selected backup choice persists");
+   configuredAgain.Service.Logout();
+   Refuse(()=>WorkspaceSetupAcceptance.Complete(setupProfile,prepared.SessionId,prepared.Projects[0],prepared.Backups[0]),"completed synthetic setup cannot replace workspace");
+   check(!Directory.Exists(Path.Combine(setupProfile,"CRC Practice Manager DATA"))&&!Directory.Exists(Path.Combine(setupProfile,"CRC Practice Manager WORKSPACE")),"synthetic setup never creates real profile workspace");
    var desktopProfile=Directory.CreateDirectory(Path.Combine(parent,"pa")).FullName;
    var session=ProductionAcceptanceStartup.Open(desktopProfile,new[]{"--production-acceptance-new"});
    check(session.Service.IsProductionAcceptance&&!session.Service.IsInitialized(),"explicit acceptance startup creates isolated empty fixture");

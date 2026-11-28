@@ -81,19 +81,20 @@ internal static class ProductionWorkspaceStartupCandidate
   // The binding is last. A partial setup is not a new workspace on restart.
   return OpenUnderLease(profile,control);
  }
- internal static Opened Reopen(string localAppData)
+ internal static Opened Reopen(string localAppData,Action<ProductionStorageBoundary>? reviewLayout=null)
  {
   if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("Windows workspace setup required.");
   var profile=LocalStoragePath.DirectoryPath(localAppData);
   var control=Control(profile);
   using var lease=Acquire(control,false);
-  return OpenUnderLease(profile,control);
+  return OpenUnderLease(profile,control,reviewLayout);
  }
- static Opened OpenUnderLease(string profile,string control)
+ static Opened OpenUnderLease(string profile,string control,Action<ProductionStorageBoundary>? reviewLayout=null)
  {
   ReviewControl(control,true);
   var id=ReadBinding(control);
   var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,id);
+  reviewLayout?.Invoke(layout);
   Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(layout.ProjectRoot));
   // Existing backup may be offline; no substitute destination is created.
   var service=LocalPractice.OpenProductionFixture(layout,id);
