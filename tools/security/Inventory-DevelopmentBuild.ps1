@@ -1,4 +1,5 @@
 # CI-only published file evidence; never executes, uploads, signs or modifies a binary.
+param([switch]$RetainForHeldInstaller)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Set-Location (Join-Path $PSScriptRoot '../..')
@@ -59,6 +60,15 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Installer payload layout or byte verification failed.' }
 } finally {
   Remove-Item -LiteralPath $temp -Force
+}
+if ($RetainForHeldInstaller) {
+  $stage = (Resolve-Path -LiteralPath 'artifacts/installer-held').Path
+  if ((Get-Item -LiteralPath $stage).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected installer staging reparse point.' }
+  $target = Join-Path $stage 'inventory.json'
+  $output = [IO.File]::Open($target,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  try { $output.Write($bytes,0,$bytes.Length); $output.Flush($true) } finally { $output.Dispose() }
+  & python tools/release/validate_install_payload.py $target --expected-sha256 $digest --payload-root $root --nsis-source (Join-Path $stage 'reviewed-payload.nsh')
+  if ($LASTEXITCODE -ne 0) { throw 'Held installer payload source generation failed.' }
 }
 Write-Host "BEGIN CRC DEVELOPMENT BUILD INVENTORY"
 Write-Host $json
