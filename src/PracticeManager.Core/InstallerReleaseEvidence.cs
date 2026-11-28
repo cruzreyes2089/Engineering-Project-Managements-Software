@@ -54,6 +54,10 @@ internal static class InstallerReleaseEvidence
   string expectedCommit,DateTimeOffset now)
   =>VerifyCore(document,signature,publicKeySpki,independentlyTrustedKeySha256,requestedOperation,
    observedPackageSha256,observedCoordinatorSha256,expectedCommit,now,false).Release;
+ internal static PublicEvidence VerifyPublicArtifacts(byte[] document,byte[] signature,byte[] publicKeySpki,string independentlyTrustedKeySha256,
+  InstallerCoordinatorCandidate.Operation requestedOperation,string packagePath,string coordinatorPath,string expectedCommit,DateTimeOffset now)
+  =>VerifyPublic(document,signature,publicKeySpki,independentlyTrustedKeySha256,requestedOperation,
+    ObserveArtifact(packagePath,1024L*1024*1024),ObserveArtifact(coordinatorPath,250L*1024*1024),expectedCommit,now);
  internal static PublicEvidence VerifyPublic(byte[] document,byte[] signature,byte[] publicKeySpki,string independentlyTrustedKeySha256,
   InstallerCoordinatorCandidate.Operation requestedOperation,string observedPackageSha256,string observedCoordinatorSha256,
   string expectedCommit,DateTimeOffset now)

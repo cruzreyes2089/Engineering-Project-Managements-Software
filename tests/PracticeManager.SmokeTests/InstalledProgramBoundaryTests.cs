@@ -72,6 +72,9 @@ internal static class InstalledProgramBoundaryTests
    check(bound.Release==verified&&bound.DesktopSha256==new string('d',64)&&bound.DesktopPublisherSha256==new string('4',64)&&bound.PackagePublisherSha256==new string('1',64)&&bound.CoordinatorPublisherSha256==new string('2',64)&&bound.UninstallerPublisherSha256==new string('3',64),"public detached authorization binds distinct exact publisher leaves and desktop digest");
    Refuse(()=>InstallerReleaseEvidence.VerifyPublic(document,signature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"legacy evidence cannot qualify as public publisher binding");
    Refuse(()=>InstallerReleaseEvidence.Verify(publicDocument,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"public format cannot silently downgrade to legacy verifier");
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublicArtifacts(publicDocument,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,packagePath,coordinatorPath,commit,now),"public verification rejects modified actual coordinator");
+   File.WriteAllText(coordinatorPath,"Synthetic coordinator bytes, never executed"); // disposable fixture only
+   check(InstallerReleaseEvidence.VerifyPublicArtifacts(publicDocument,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,packagePath,coordinatorPath,commit,now)==bound,"public release verifies actual package and coordinator bytes");
    var changedPublisher=PublicDocument(new string('d',64),new string('5',64));
    Refuse(()=>InstallerReleaseEvidence.VerifyPublic(changedPublisher,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"changed publisher requires new project signature");
    var invalidPublisher=PublicDocument(new string('d',64),"publisher name");

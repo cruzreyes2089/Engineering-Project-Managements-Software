@@ -15,6 +15,24 @@ internal static class InstallerIntegrationReview
   Require(operation is InstallerCoordinatorCandidate.Operation.Fresh or InstallerCoordinatorCandidate.Operation.Upgrade);
   Require((operation==InstallerCoordinatorCandidate.Operation.Upgrade)==(recovery!=null));
  }
+ // Public V2 route; no fallback and no execution approval.
+ internal static Report ReviewPublic(InstallerExtractionReservation reservation,
+  InstallerCoordinatorCandidate.Operation operation,byte[] document,byte[] signature,byte[] publicKey,
+  string independentlyTrustedKeySha256,string package,string coordinator,string expectedCommit,DateTimeOffset now,RecoveryInput? recovery)
+ {
+  ValidateScope(operation,recovery);
+  var release=InstallerReleaseEvidence.VerifyPublicArtifacts(document,signature,publicKey,
+   independentlyTrustedKeySha256,operation,package,coordinator,expectedCommit,now).Release;
+  var initial=reservation.ReviewForHandoff(release,now);
+  if(recovery!=null)
+   _=InstallerRecoveryBindingCandidate.Review(release,recovery.Binding,recovery.Source,recovery.Rehearsal,now);
+  var final=reservation.ReviewPublicAuthenticHandoff(document,signature,publicKey,
+   independentlyTrustedKeySha256,package,coordinator,expectedCommit,now);
+  Require(initial==final);
+  if(recovery!=null)
+   _=InstallerRecoveryBindingCandidate.Review(release,recovery.Binding,recovery.Source,recovery.Rehearsal,now);
+  return new(operation,release.Commit,final.Inventory,final.PayloadFiles,recovery?.Binding.SourceSchema,recovery?.Binding.TargetSchema);
+ }
  internal static Report Review(InstallerExtractionReservation reservation,
   InstallerCoordinatorCandidate.Operation operation,byte[] document,byte[] signature,byte[] publicKey,
   string independentlyTrustedKeySha256,string independentlyTrustedPublisherSha256,

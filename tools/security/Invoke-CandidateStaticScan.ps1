@@ -12,6 +12,8 @@ try {
   if ($LASTEXITCODE -ne 0 -or $dirty.Count -ne 0) { throw 'Use a clean dedicated checkout.' }
   if (Test-Path -LiteralPath 'artifacts/win-x64') { throw 'Expected clean output; existing files are not reused or deleted.' }
   $status = Get-MpComputerStatus
+  Write-Host 'Defender environment preflight (not a scan result):'
+  $status | Select-Object AntivirusEnabled,AMServiceEnabled,RealTimeProtectionEnabled,AMRunningMode,IsTamperProtected | Format-List
   if (-not $status.AntivirusEnabled -or -not $status.AMServiceEnabled -or -not $status.RealTimeProtectionEnabled) {
     throw 'BLOCKED: active Defender unavailable. No candidate scan result.'
   }
