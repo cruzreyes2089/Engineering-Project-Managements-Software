@@ -10,6 +10,7 @@ public static class InstalledVersionSelectionCandidate
  const string IntentName="activation-pending.txt";
  const string RemovalIntent="uninstall-pending.txt";
  const string InstallIntent="install-pending.txt";
+ const string ReinstallReady="reinstall-ready.json";
  static bool Exists(string path)
  {
   try{_=File.GetAttributes(path);return true;}
@@ -133,7 +134,7 @@ public static class InstalledVersionSelectionCandidate
  static string ReceiptPath(InstalledProgramBoundary boundary)=>Path.Combine(boundary.ProgramRoot,"registration-receipt.json");
  static void RequireUnregistered(InstalledProgramBoundary boundary)
  {
-  if(Exists(ReceiptPath(boundary)))throw new ArgumentException("Use the registered installation lifecycle.");
+  if(Exists(ReceiptPath(boundary))||Exists(Path.Combine(boundary.ProgramRoot,ReinstallReady)))throw new ArgumentException("Use the registered installation lifecycle.");
  }
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
  static WindowsRegistrationCandidate.Registration ReadRegistration(InstalledProgramBoundary boundary,string version)
@@ -214,8 +215,53 @@ public static class InstalledVersionSelectionCandidate
   ArchiveRegistration(boundary,receipt);
   var removed=RemoveUnderLease(boundary,expectedActive);
   if(Current(boundary)!=null||Read(boundary,"registration-pending.txt")!=expectedActive)throw new ArgumentException("Removal registration requires review.");
+  // Record completed removal only after owned registration and active payload
+  // are absent. The outer pending record remains until this receipt is durable.
+  var ready=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,ReinstallReady),mustExist:false,mustBeNew:true,rejectSidecars:true);
+  using(var stream=new FileStream(ready,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+  {stream.Write(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(receipt));stream.Flush(true);}
+  if(ReadReceiptFile(ready)!=receipt)throw new ArgumentException("Reinstall receipt requires review.");
   File.Delete(Path.Combine(boundary.ProgramRoot,"registration-pending.txt"));
   return removed;
+ }
+ // Exact-version reinstall after a completed registered removal. Retained
+ // receipts are local consistency evidence, not release authorization.
+ // Never infer eligibility from an empty directory or missing active pointer.
+ [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+ internal static void ReinstallRemovedRegistered(InstalledProgramBoundary boundary,string candidate,
+  string extractedDirectory,byte[] inventoryBytes,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
+ {
+  using var lease=boundary.AcquireExistingLease();
+  NoPending(boundary);
+  if(Current(boundary)!=null||Exists(ReceiptPath(boundary)))throw new ArgumentException("Installation is still active.");
+  var ready=Path.Combine(boundary.ProgramRoot,ReinstallReady);
+  if(!Exists(ready))throw new ArgumentException("Completed removal evidence required.");
+  var receipt=ReadReceiptFile(ready);
+  if(receipt.Identity!=boundary.VerifyInitializedLayout()||receipt.ProgramRoot!=boundary.ProgramRoot||
+     receipt.Version!=candidate||receipt.UninstallerHash!=expectedUninstallerHash||
+     receipt.Executable!=Path.Combine(boundary.VersionDirectory(candidate),"CRC.PracticeManager.exe")||
+     receipt.Uninstaller!=Path.Combine(boundary.ProgramRoot,"CRC.Uninstall.exe"))
+   throw new ArgumentException("Reinstall identity requires review.");
+  var historical=Directory.EnumerateFiles(boundary.ProgramRoot,"registration-history-*.json").Take(1001).ToArray();
+  if(historical.Length>1000||!historical.Any(file=>ReadReceiptFile(file)==receipt))
+   throw new ArgumentException("Retained removal history requires review.");
+  var helper=LocalStoragePath.FilePath(receipt.Uninstaller,mustExist:true,rejectSidecars:true);
+  if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(helper))throw new ArgumentException("Retained uninstaller permissions require review.");
+  using(var input=new FileStream(helper,FileMode.Open,FileAccess.Read,FileShare.Read))
+   if(input.Length is <=0 or >250L*1024*1024||Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)).ToLowerInvariant()!=expectedUninstallerHash)
+    throw new ArgumentException("Retained uninstaller content requires review.");
+  using(var existing=parent.OpenSubKey(WindowsRegistrationCandidate.ProductKey,false))
+   if(existing!=null)throw new ArgumentException("Existing Windows registration requires review.");
+  _=LocalStoragePath.FilePath(Path.Combine(shortcutDirectory,WindowsRegistrationCandidate.ShortcutName),mustExist:false,mustBeNew:true,rejectSidecars:true);
+  var raw=inventoryBytes.ToArray();
+  _=ReviewStagePreconditions(boundary,null,candidate,extractedDirectory,raw,true);
+  WriteNew(boundary,"registration-pending.txt",candidate);
+  StageUnderLease(boundary,null,candidate,extractedDirectory,raw,true);
+  // RegisterUnderLease clears its pending record. Retire the completed-removal
+  // receipt before that transition, while interruption still blocks startup.
+  if(ReadReceiptFile(ready)!=receipt)throw new ArgumentException("Reinstall receipt changed.");
+  File.Delete(ready);
+  RegisterUnderLease(boundary,candidate,expectedUninstallerHash,parent,shortcutDirectory);
  }
  public static string? ReviewCurrent(InstalledProgramBoundary boundary)
  {
@@ -289,7 +335,7 @@ public static class InstalledVersionSelectionCandidate
   RequireUnregistered(boundary);
   StageUnderLease(boundary,expectedPrevious,candidate,extractedDirectory,inventoryBytes);
  }
- static InstalledPayloadVerification.VerifiedPayload ReviewStagePreconditions(InstalledProgramBoundary boundary,string? expectedPrevious,string candidate,string extractedDirectory,byte[] inventoryBytes)
+ static InstalledPayloadVerification.VerifiedPayload ReviewStagePreconditions(InstalledProgramBoundary boundary,string? expectedPrevious,string candidate,string extractedDirectory,byte[] inventoryBytes,bool reuseReviewedManifest=false)
  {
   var previous=Current(boundary);
   if(previous!=expectedPrevious||candidate==previous)throw new ArgumentException("Program selection changed.");
@@ -303,17 +349,27 @@ public static class InstalledVersionSelectionCandidate
   var manifests=LocalStoragePath.DirectoryPath(Path.Combine(boundary.ProgramRoot,"manifests"));
   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(versions)||!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(manifests))
    throw new ArgumentException("Program storage permissions require review.");
-  _=LocalStoragePath.FilePath(Path.Combine(manifests,candidate+".json"),mustExist:false,mustBeNew:true,rejectSidecars:true);
+  if(reuseReviewedManifest)
+  {
+   if(expectedPrevious!=null)throw new ArgumentException("Retained manifest is only for exact reinstall.");
+   var retained=LocalStoragePath.FilePath(Path.Combine(manifests,candidate+".json"),mustExist:true,rejectSidecars:true);
+   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(retained))throw new ArgumentException("Retained manifest permissions require review.");
+   using var input=new FileStream(retained,FileMode.Open,FileAccess.Read,FileShare.Read);
+   if(input.Length!=inventoryBytes.Length)throw new ArgumentException("Retained manifest mismatch.");
+   var observed=new byte[inventoryBytes.Length];input.ReadExactly(observed);
+   if(!observed.SequenceEqual(inventoryBytes))throw new ArgumentException("Retained manifest mismatch.");
+  }
+  else _=LocalStoragePath.FilePath(Path.Combine(manifests,candidate+".json"),mustExist:false,mustBeNew:true,rejectSidecars:true);
   if(Exists(target))throw new ArgumentException("Version already exists; no replacement permitted.");
   return payload;
  }
- static void StageUnderLease(InstalledProgramBoundary boundary,string? expectedPrevious,string candidate,string extractedDirectory,byte[] inventoryBytes)
+ static void StageUnderLease(InstalledProgramBoundary boundary,string? expectedPrevious,string candidate,string extractedDirectory,byte[] inventoryBytes,bool reuseReviewedManifest=false)
  {
   var raw=inventoryBytes.ToArray();
-  var payload=ReviewStagePreconditions(boundary,expectedPrevious,candidate,extractedDirectory,raw);
+  var payload=ReviewStagePreconditions(boundary,expectedPrevious,candidate,extractedDirectory,raw,reuseReviewedManifest);
   var target=boundary.VersionDirectory(candidate);
   var source=payload.Directory;
-  var manifestPath=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"manifests",candidate+".json"),mustExist:false,mustBeNew:true,rejectSidecars:true);
+  var manifestPath=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"manifests",candidate+".json"),mustExist:reuseReviewedManifest,mustBeNew:!reuseReviewedManifest,rejectSidecars:true);
   WriteNew(boundary,InstallIntent,candidate);
   WorkspaceConfidentiality.EnsureWorkspaceDirectory(target);
   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(target)||Directory.EnumerateFileSystemEntries(target).Any())
@@ -346,8 +402,11 @@ public static class InstalledVersionSelectionCandidate
    }
    if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(output))throw new ArgumentException("Staged file permissions require review.");
   }
-  using(var stream=new FileStream(manifestPath,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-  {stream.Write(raw);stream.Flush(true);}
+  if(!reuseReviewedManifest)
+  {
+   using var stream=new FileStream(manifestPath,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+   stream.Write(raw);stream.Flush(true);
+  }
   InstalledPayloadVerification.Verify(boundary,candidate);
   if(Read(boundary,InstallIntent)!=candidate)throw new ArgumentException("Installation intent changed.");
   SelectUnderLease(boundary,expectedPrevious,candidate);

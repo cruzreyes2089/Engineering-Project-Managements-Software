@@ -455,6 +455,23 @@ internal static class InstalledProgramBoundaryTests
      check(!File.Exists(Path.Combine(installed.ProgramRoot,"registration-pending.txt")),"integrated registration completes only after readback");
      Refuse(()=>InstalledVersionSelectionCandidate.InstallFreshRegistered(integratedProfile,extracted.Digest,extracted.Source,extracted.Manifest,helperSource,helperHash,registry,integratedShortcut),"fresh install refuses existing registration");
      check(InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(installed,extracted.Digest,registry,integratedShortcut)==17,"integrated installed version can be removed by registered lifecycle");
+     var ready=Path.Combine(installed.ProgramRoot,"reinstall-ready.json");
+     check(File.Exists(ready),"completed registered removal retains reinstall receipt");
+     Refuse(()=>InstalledVersionSelectionCandidate.ReinstallRemovedRegistered(installed,upgrade.Digest,upgrade.Source,upgrade.Manifest,helperHash,registry,integratedShortcut),"different version requires separate recovery qualification");
+     Refuse(()=>InstalledVersionSelectionCandidate.ReinstallRemovedRegistered(installed,extracted.Digest,extracted.Source,extracted.Manifest,new string('0',64),registry,integratedShortcut),"reinstall refuses incorrect helper hash");
+     check(File.Exists(ready)&&!File.Exists(Path.Combine(installed.ProgramRoot,"registration-pending.txt")),"rejected reinstall preserves removal receipt without interruption marker");
+     var retainedManifest=Path.Combine(installed.ProgramRoot,"manifests",extracted.Digest+".json");
+     var manifestBytes=File.ReadAllBytes(retainedManifest);
+     File.AppendAllText(retainedManifest,"unexpected");
+     Refuse(()=>InstalledVersionSelectionCandidate.ReinstallRemovedRegistered(installed,extracted.Digest,extracted.Source,extracted.Manifest,helperHash,registry,integratedShortcut),"reinstall rejects modified retained manifest");
+     File.WriteAllBytes(retainedManifest,manifestBytes); // disposable fixture only
+     InstalledVersionSelectionCandidate.ReinstallRemovedRegistered(installed,extracted.Digest,extracted.Source,extracted.Manifest,helperHash,registry,integratedShortcut);
+     check(InstalledVersionSelectionCandidate.ReviewCurrent(installed)==extracted.Digest&&!File.Exists(ready),"exact reinstall selects payload and retires completed removal receipt");
+     check(File.ReadAllBytes(retainedManifest).SequenceEqual(manifestBytes),"reinstall preserves exact retained manifest");
+     var reinstalledReceipt=System.Text.Json.JsonSerializer.Deserialize<WindowsRegistrationCandidate.Registration>(File.ReadAllBytes(Path.Combine(installed.ProgramRoot,"registration-receipt.json")))!;
+     WindowsRegistrationCandidate.VerifyOwnedRegistration(installed,registry,integratedShortcut,reinstalledReceipt);
+     check(reinstalledReceipt.Identity==receipt.Identity,"reinstall preserves installation identity");
+     check(InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(installed,extracted.Digest,registry,integratedShortcut)==17,"reinstalled program supports registered removal");
      check(!Directory.Exists(Path.Combine(integratedProfile,"CRC Practice Manager DATA"))&&!Directory.Exists(Path.Combine(integratedProfile,"CRC Practice Manager DEV")),"integrated install and removal create no business database");
     }
     finally{registry.DeleteSubKey(WindowsRegistrationCandidate.ProductKey,false);}
