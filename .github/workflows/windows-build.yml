@@ -82,3 +82,6 @@ jobs:
       - name: Inventory quarantined build (no distribution)
         shell: pwsh
         run: ./tools/security/Inventory-DevelopmentBuild.ps1
+      - name: Inventory published redistribution components (no distribution)
+        shell: pwsh
+        run: python tools/release/inventory_public_dependencies.py artifacts/win-x64/CRC.PracticeManager.deps.json
