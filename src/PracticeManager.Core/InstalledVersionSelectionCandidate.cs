@@ -342,9 +342,20 @@ public static class InstalledVersionSelectionCandidate
   ReinstallRemovedCore(boundary,expectedRemoved,candidate,extractedDirectory,inventoryBytes,expectedUninstallerHash,parent,shortcutDirectory);
  }
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+ internal static void ReinstallAuthorizedUpgrade(InstalledProgramBoundary boundary,string expectedRemoved,string candidate,
+  string extractedDirectory,byte[] inventoryBytes,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
+  string verifiedHelperSource,InstalledReleaseAuthorization.LaunchRecord launchRecord,Func<IDisposable?> reviewWorkspace)
+ {
+  if(expectedRemoved==candidate)throw new ArgumentException("Different-version reinstall requires a distinct version.");
+  var prior=InstalledReleaseAuthorization.ReadInstalledBinding(boundary,expectedRemoved);
+  var next=launchRecord.Reviewed.UninstallerSha256;
+  ReinstallRemovedCore(boundary,expectedRemoved,candidate,extractedDirectory,inventoryBytes,next,parent,shortcutDirectory,
+    launchRecord,prior.UninstallerSha256==next?null:verifiedHelperSource,reviewWorkspace);
+ }
+ [System.Runtime.Versioning.SupportedOSPlatform("windows")]
  static void ReinstallRemovedCore(InstalledProgramBoundary boundary,string expectedRemoved,string candidate,
   string extractedDirectory,byte[] inventoryBytes,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
-  InstalledReleaseAuthorization.LaunchRecord? launchRecord=null)
+  InstalledReleaseAuthorization.LaunchRecord? launchRecord=null,string? newHelperSource=null,Func<IDisposable?>? reviewWorkspace=null)
  {
   using var lease=boundary.AcquireExistingLease();
   NoPending(boundary);
@@ -353,7 +364,7 @@ public static class InstalledVersionSelectionCandidate
   if(!Exists(ready))throw new ArgumentException("Completed removal evidence required.");
   var receipt=ReadReceiptFile(ready);
   if(receipt.Identity!=boundary.VerifyInitializedLayout()||receipt.ProgramRoot!=boundary.ProgramRoot||
-     receipt.Version!=expectedRemoved||receipt.UninstallerHash!=expectedUninstallerHash||
+     receipt.Version!=expectedRemoved||(newHelperSource==null&&receipt.UninstallerHash!=expectedUninstallerHash)||
      receipt.Executable!=Path.Combine(boundary.VersionDirectory(expectedRemoved),"CRC.PracticeManager.exe")||
      receipt.Uninstaller!=Path.Combine(boundary.ProgramRoot,"CRC.Uninstall.exe"))
    throw new ArgumentException("Reinstall identity requires review.");
@@ -371,8 +382,7 @@ public static class InstalledVersionSelectionCandidate
   var helper=LocalStoragePath.FilePath(receipt.Uninstaller,mustExist:true,rejectSidecars:true);
   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(helper))throw new ArgumentException("Retained uninstaller permissions require review.");
   using(var input=new FileStream(helper,FileMode.Open,FileAccess.Read,FileShare.Read))
-   if(input.Length is <=0 or >250L*1024*1024||Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)).ToLowerInvariant()!=expectedUninstallerHash)
-    throw new ArgumentException("Retained uninstaller content requires review.");
+   ReviewHelperBytes(input,receipt.UninstallerHash);
   using(var existing=parent.OpenSubKey(WindowsRegistrationCandidate.ProductKey,false))
    if(existing!=null)throw new ArgumentException("Existing Windows registration requires review.");
   _=LocalStoragePath.FilePath(Path.Combine(shortcutDirectory,WindowsRegistrationCandidate.ShortcutName),mustExist:false,mustBeNew:true,rejectSidecars:true);
@@ -380,18 +390,54 @@ public static class InstalledVersionSelectionCandidate
   var exact=expectedRemoved==candidate;
   if(launchRecord!=null)
   {
-   if(!exact||launchRecord.Reviewed.UninstallerSha256!=expectedUninstallerHash)throw new ArgumentException("Exact authorized reinstall required.");
-   launchRecord.MatchRetained(boundary,candidate);
-   InstallerExecutableAuthenticity.Review(helper,launchRecord.Reviewed.UninstallerSha256,launchRecord.Reviewed.UninstallerPublisherSha256);
+   if(launchRecord.Reviewed.Inventory!=candidate||launchRecord.Reviewed.UninstallerSha256!=expectedUninstallerHash)
+    throw new ArgumentException("Authorized reinstall requires review.");
+   var prior=InstalledReleaseAuthorization.ReadInstalledBinding(boundary,expectedRemoved);
+   if(prior.UninstallerSha256!=receipt.UninstallerHash)throw new ArgumentException("Retained helper authorization changed.");
+   InstallerExecutableAuthenticity.Review(helper,prior.UninstallerSha256,prior.UninstallerPublisherSha256);
+   if(exact)launchRecord.MatchRetained(boundary,candidate);
+   else if(reviewWorkspace==null)throw new ArgumentException("Different-version reinstall requires recovery review.");
+  }
+  string? staged=null,retained=null;
+  using var replacement=newHelperSource==null?null:new FileStream(LocalStoragePath.FilePath(newHelperSource,mustExist:true,rejectSidecars:true),FileMode.Open,FileAccess.Read,FileShare.Read);
+  if(replacement!=null)
+  {
+   if(exact||launchRecord==null||expectedUninstallerHash==receipt.UninstallerHash||
+      ProjectFolderPolicy.Overlaps(newHelperSource!,boundary.ProgramRoot)||ProjectFolderPolicy.Overlaps(newHelperSource!,extractedDirectory))
+    throw new ArgumentException("Reviewed distinct replacement helper required.");
+   ReviewHelperBytes(replacement,expectedUninstallerHash);
+   staged=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"helper-staging-"+Guid.NewGuid().ToString("N")+".bin"),mustExist:false,mustBeNew:true,rejectSidecars:true);
+   retained=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"helper-history-"+Guid.NewGuid().ToString("N")+".bin"),mustExist:false,mustBeNew:true,rejectSidecars:true);
   }
   _=ReviewStagePreconditions(boundary,null,candidate,extractedDirectory,raw,exact);
+  using var recovery=reviewWorkspace?.Invoke();
   WriteNew(boundary,"registration-pending.txt",candidate);
+  if(replacement!=null)
+  {
+   using(var output=new FileStream(staged!,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+   {replacement.CopyTo(output);output.Flush(true);}
+   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(staged!))throw new ArgumentException("Replacement helper permissions require review.");
+   using(var check=new FileStream(staged!,FileMode.Open,FileAccess.Read,FileShare.Read))ReviewHelperBytes(check,expectedUninstallerHash);
+  }
   StageUnderLease(boundary,null,candidate,extractedDirectory,raw,exact);
+  if(replacement!=null)
+  {
+   using(var old=new FileStream(helper,FileMode.Open,FileAccess.Read,FileShare.Read))ReviewHelperBytes(old,receipt.UninstallerHash);
+   File.Move(helper,retained!,false);
+   using(var old=new FileStream(retained!,FileMode.Open,FileAccess.Read,FileShare.Read))ReviewHelperBytes(old,receipt.UninstallerHash);
+   File.Move(staged!,helper,false);
+   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(helper))throw new ArgumentException("Replacement helper permissions require review.");
+   using(var installed=new FileStream(helper,FileMode.Open,FileAccess.Read,FileShare.Read))ReviewHelperBytes(installed,expectedUninstallerHash);
+  }
   if(launchRecord!=null)
   {
-   launchRecord.MatchRetained(boundary,candidate);
-   InstallerExecutableAuthenticity.Review(Path.Combine(boundary.ReviewExistingVersion(candidate),"CRC.PracticeManager.exe"),
-     launchRecord.Reviewed.DesktopSha256,launchRecord.Reviewed.DesktopPublisherSha256);
+   if(exact)
+   {
+    launchRecord.MatchRetained(boundary,candidate);
+    InstallerExecutableAuthenticity.Review(Path.Combine(boundary.ReviewExistingVersion(candidate),"CRC.PracticeManager.exe"),
+      launchRecord.Reviewed.DesktopSha256,launchRecord.Reviewed.DesktopPublisherSha256);
+   }
+   else launchRecord.Persist(boundary,candidate);
   }
   // RegisterUnderLease clears its pending record. Retire the completed-removal
   // receipt before that transition, while interruption still blocks startup.

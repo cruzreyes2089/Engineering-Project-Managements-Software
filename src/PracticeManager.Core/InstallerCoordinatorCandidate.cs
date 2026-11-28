@@ -74,13 +74,17 @@ public static class InstallerCoordinatorCandidate
    ??throw new InvalidOperationException("Windows registration parent unavailable.");
   if(operation==Operation.Upgrade)
   {
-   if(reinstall||reviewWorkspace==null||migration==null)throw new ArgumentException("Reviewed upgrade and recovery required.");
+   if(reviewWorkspace==null||migration==null)throw new ArgumentException("Reviewed upgrade and recovery required.");
    var boundary=InstalledProgramBoundary.ReviewInitialized(profile);
-   InstalledVersionSelectionCandidate.UpgradeAuthorizedRegistered(boundary,release.Release.Plan.PreviousVersion!,inventory,
-    source,raw,parent,shortcuts,helper,launch,()=>{
-     _=InstallerRecoveryBindingCandidate.Review(release.Release,migration.Binding,migration.Source,migration.Rehearsal,DateTimeOffset.UtcNow);
-     return reviewWorkspace(release.Release,profile);
-    });
+   IDisposable? ReviewRecovery()
+   {
+    _=InstallerRecoveryBindingCandidate.Review(release.Release,migration.Binding,migration.Source,migration.Rehearsal,DateTimeOffset.UtcNow);
+    return reviewWorkspace(release.Release,profile);
+   }
+   if(reinstall)InstalledVersionSelectionCandidate.ReinstallAuthorizedUpgrade(boundary,release.Release.Plan.PreviousVersion!,inventory,
+    source,raw,parent,shortcuts,helper,launch,ReviewRecovery);
+   else InstalledVersionSelectionCandidate.UpgradeAuthorizedRegistered(boundary,release.Release.Plan.PreviousVersion!,inventory,
+    source,raw,parent,shortcuts,helper,launch,ReviewRecovery);
   }
   else if(reinstall)
   {
@@ -158,8 +162,14 @@ public static class InstallerCoordinatorCandidate
   if(operation==Operation.Upgrade)
   {
    var existing=InstalledProgramBoundary.ReviewInitialized(profile);
-   if(InstalledVersionSelectionCandidate.ReviewCurrent(existing)!=release.Release.Plan.PreviousVersion)
-    throw new ArgumentException("Upgrade must match the active installed version.");
+   var current=InstalledVersionSelectionCandidate.ReviewCurrent(existing);
+   if(current==null&&Exists(Path.Combine(program,"reinstall-ready.json")))
+   {
+    _=InstalledReleaseAuthorization.ReadInstalledBinding(existing,release.Release.Plan.PreviousVersion!);
+    reinstall=true;
+   }
+   else if(current!=release.Release.Plan.PreviousVersion)
+    throw new ArgumentException("Upgrade must match the active or last removed installed version.");
   }
   else if(reinstall)
   {
