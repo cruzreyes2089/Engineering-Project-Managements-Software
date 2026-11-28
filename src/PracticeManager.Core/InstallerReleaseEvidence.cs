@@ -82,7 +82,9 @@ internal static class InstallerReleaseEvidence
   string[] publisherFields=["desktopSha256","packagePublisherSha256","coordinatorPublisherSha256","uninstallerPublisherSha256","desktopPublisherSha256"];
   if(publicFormat)expected=[..expected,..publisherFields];
   Require(names.Length==expected.Length&&names.ToHashSet(StringComparer.Ordinal).SetEquals(expected));
-  Require(ReadString(root,"format")==(publicFormat?"CRC-Detached-Installer-Evidence-v2":"CRC-Detached-Installer-Evidence-v1")&&ReadString(root,"product")=="CRC.PracticeManager.win-x64");
+  var format=ReadString(root,"format");
+  var optionalSigning=publicFormat&&format=="CRC-Detached-Installer-Evidence-v3";
+  Require((format==(publicFormat?"CRC-Detached-Installer-Evidence-v2":"CRC-Detached-Installer-Evidence-v1")||optionalSigning)&&ReadString(root,"product")=="CRC.PracticeManager.win-x64");
   var action=InstallerCoordinatorCandidate.Parse([ReadString(root,"operation")]);
   Require(action==requestedOperation);
   var previous=root.GetProperty("previousInventory");
@@ -99,7 +101,8 @@ internal static class InstallerReleaseEvidence
   // V1 remains for existing isolated review only; it cannot qualify as V2.
   if(!publicFormat)return new(release,"","","","","");
   var fields=publisherFields.Select(name=>ReadString(root,name)).ToArray();
-  Require(fields.All(value=>Hex(value,64)));
+  Require(Hex(fields[0],64)&&fields.Skip(1).All(value=>optionalSigning?InstallerExecutableAuthenticity.IsApprovedPublisherBinding(value):Hex(value,64)));
+  Require(!optionalSigning||fields.Skip(1).Contains(InstallerExecutableAuthenticity.Unsigned));
   return new(release,fields[0],fields[1],fields[2],fields[3],fields[4]);
  }
 }

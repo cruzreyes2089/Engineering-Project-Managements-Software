@@ -45,10 +45,13 @@ public sealed class InstalledReleaseAuthorization : IDisposable
   {
    var value=root.GetProperty(name);Require(value.ValueKind==JsonValueKind.String);return value.GetString()!;
   }
-  Require(Read("format")=="CRC-Installed-Launch-v2"&&Read("product")=="CRC.PracticeManager.win-x64"&&Read("purpose")=="approved-production-launch");
+  var format=Read("format");
+  var optionalSigning=format=="CRC-Installed-Launch-v3";
+  Require((format=="CRC-Installed-Launch-v2"||optionalSigning)&&Read("product")=="CRC.PracticeManager.win-x64"&&Read("purpose")=="approved-production-launch");
   var commit=Read("commit");var inventory=Read("inventory");var desktop=Read("desktopSha256");var publisher=Read("desktopPublisherSha256");
   var helper=Read("uninstallerSha256");var helperPublisher=Read("uninstallerPublisherSha256");
-  Require(commit.Length==40&&commit.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')&&inventory==expectedInventory&&Digest(desktop)&&Digest(publisher)&&Digest(helper)&&Digest(helperPublisher));
+  Require(commit.Length==40&&commit.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')&&inventory==expectedInventory&&Digest(desktop)&&Digest(helper)&&
+   (optionalSigning?InstallerExecutableAuthenticity.IsApprovedPublisherBinding(publisher)&&InstallerExecutableAuthenticity.IsApprovedPublisherBinding(helperPublisher)&&(publisher==InstallerExecutableAuthenticity.Unsigned||helperPublisher==InstallerExecutableAuthenticity.Unsigned):Digest(publisher)&&Digest(helperPublisher)));
   return new(commit,inventory,desktop,publisher,helper,helperPublisher);
  }
  // Carry the exact authenticated launch record through the installation
@@ -78,8 +81,8 @@ public sealed class InstalledReleaseAuthorization : IDisposable
   {
    Require(Verify(document,signature,spki,TrustedProjectKeySha256,inventory)==Reviewed);
    var executable=Path.Combine(boundary.ReviewExistingVersion(inventory),"CRC.PracticeManager.exe");
-   InstallerExecutableAuthenticity.Review(executable,Reviewed.DesktopSha256,Reviewed.DesktopPublisherSha256);
-   InstallerExecutableAuthenticity.Review(Path.Combine(boundary.ProgramRoot,"CRC.Uninstall.exe"),Reviewed.UninstallerSha256,Reviewed.UninstallerPublisherSha256);
+   InstallerExecutableAuthenticity.ReviewAuthorized(executable,Reviewed.DesktopSha256,Reviewed.DesktopPublisherSha256);
+   InstallerExecutableAuthenticity.ReviewAuthorized(Path.Combine(boundary.ProgramRoot,"CRC.Uninstall.exe"),Reviewed.UninstallerSha256,Reviewed.UninstallerPublisherSha256);
    InstalledPayloadVerification.Verify(boundary,inventory);
    var manifests=LocalStoragePath.DirectoryPath(Path.Combine(boundary.ProgramRoot,"manifests"));
    Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(manifests));
@@ -119,7 +122,7 @@ public sealed class InstalledReleaseAuthorization : IDisposable
   {
    var binding=ReadInstalledBinding(boundary,version);
    // Verify native trust and the exact independently authorized executable.
-   InstallerExecutableAuthenticity.Review(executable,binding.DesktopSha256,binding.DesktopPublisherSha256);
+   InstallerExecutableAuthenticity.ReviewAuthorized(executable,binding.DesktopSha256,binding.DesktopPublisherSha256);
    InstalledPayloadVerification.Verify(boundary,version);
    return new(profile,lease);
   }

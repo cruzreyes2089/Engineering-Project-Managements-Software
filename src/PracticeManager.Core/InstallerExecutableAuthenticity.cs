@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 namespace PracticeManager.Core;
@@ -10,6 +11,8 @@ namespace PracticeManager.Core;
 internal static class InstallerExecutableAuthenticity
 {
  static bool Hex(string? text)=>text is {Length:64}&&text.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+ internal const string Unsigned="unsigned";
+ internal static bool IsApprovedPublisherBinding(string? value)=>Hex(value)||value==Unsigned;
  static void Require(bool ok)
  {if(!ok)throw new ArgumentException("Installer executable authenticity requires review.");}
  static string Hash(Stream file)
@@ -55,6 +58,24 @@ internal static class InstallerExecutableAuthenticity
    Require(VerifyWindows(file,path)==independentlyTrustedCertificateSha256);
    ReviewBytes();
   }
+  // Only used with independently authenticated, explicitly unsigned release
+  // metadata. A broken, untrusted or revoked signature never becomes unsigned.
+  internal void ReviewAuthorizedPublisher(string approvedBinding)
+  {
+   if(approvedBinding!=Unsigned){ReviewPublisher(approvedBinding);return;}
+   ReviewBytes();
+   if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException();
+   // Reject any embedded certificate table, including malformed signatures.
+   file.Position=0;
+   using(var reader=new PEReader(file,PEStreamOptions.LeaveOpen))
+   {
+    var header=reader.PEHeaders.PEHeader;
+    Require(header!=null&&header.CertificateTableDirectory.Size==0&&header.CertificateTableDirectory.RelativeVirtualAddress==0);
+   }
+   file.Position=0;
+   Require(VerifyWindows(file,path,allowUnsigned:true)==Unsigned);
+   ReviewBytes();
+  }
   public void Dispose()
   {
    if(disposed)return;
@@ -66,6 +87,12 @@ internal static class InstallerExecutableAuthenticity
   Require(Hex(independentlyTrustedCertificateSha256));
   using var lease=new ArtifactLease(executable,expectedSha256);
   lease.ReviewPublisher(independentlyTrustedCertificateSha256);
+ }
+ internal static void ReviewAuthorized(string executable,string expectedSha256,string approvedBinding)
+ {
+  Require(IsApprovedPublisherBinding(approvedBinding));
+  using var lease=new ArtifactLease(executable,expectedSha256);
+  lease.ReviewAuthorizedPublisher(approvedBinding);
  }
  [StructLayout(LayoutKind.Sequential)]
  struct FileInfoNative
@@ -111,7 +138,7 @@ internal static class InstallerExecutableAuthenticity
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
  static extern IntPtr WTHelperGetProvCertFromChain(IntPtr signer,uint index);
  [SupportedOSPlatform("windows")]
- static string VerifyWindows(FileStream file,string path)
+ static string VerifyWindows(FileStream file,string path,bool allowUnsigned=false)
  {
   var action=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
   var nativePath=Marshal.StringToCoTaskMemUni(path);
@@ -127,7 +154,15 @@ internal static class InstallerExecutableAuthenticity
     Flags=0x40|0x800|0x1000|0x2000};
    try
    {
-    Require(WinVerifyTrust(new IntPtr(-1),ref action,ref data)==0&&data.State!=IntPtr.Zero);
+    var status=WinVerifyTrust(new IntPtr(-1),ref action,ref data);
+    // TRUST_E_NOSIGNATURE is the sole permitted unsigned observation, only
+    // when explicitly authorized and the PE certificate table is absent.
+    if(allowUnsigned)
+    {
+     Require(status==unchecked((int)0x800B0100));
+     return Unsigned;
+    }
+    Require(status==0&&data.State!=IntPtr.Zero);
     var provider=WTHelperProvDataFromStateData(data.State);Require(provider!=IntPtr.Zero);
     var signer=WTHelperGetProvSignerFromChain(provider,0,0,0);Require(signer!=IntPtr.Zero);
     var leaf=WTHelperGetProvCertFromChain(signer,0);Require(leaf!=IntPtr.Zero);

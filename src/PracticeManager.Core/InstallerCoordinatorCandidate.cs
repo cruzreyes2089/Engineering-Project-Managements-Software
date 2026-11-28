@@ -55,10 +55,10 @@ public static class InstallerCoordinatorCandidate
   using var selfLease=new InstallerExecutableAuthenticity.ArtifactLease(coordinator,release.Release.CoordinatorSha256);
   using var helperLease=new InstallerExecutableAuthenticity.ArtifactLease(helper,release.Release.Plan.UninstallerSha256);
   using var desktopLease=new InstallerExecutableAuthenticity.ArtifactLease(Path.Combine(source,"CRC.PracticeManager.exe"),release.DesktopSha256);
-  packageLease.ReviewPublisher(release.PackagePublisherSha256);
-  selfLease.ReviewPublisher(release.CoordinatorPublisherSha256);
-  helperLease.ReviewPublisher(release.UninstallerPublisherSha256);
-  desktopLease.ReviewPublisher(release.DesktopPublisherSha256);
+  packageLease.ReviewAuthorizedPublisher(release.PackagePublisherSha256);
+  selfLease.ReviewAuthorizedPublisher(release.CoordinatorPublisherSha256);
+  helperLease.ReviewAuthorizedPublisher(release.UninstallerPublisherSha256);
+  desktopLease.ReviewAuthorizedPublisher(release.DesktopPublisherSha256);
   _=reservation.ReviewForHandoff(release.Release,DateTimeOffset.UtcNow);
   var profile=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
   var shortcuts=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
@@ -151,8 +151,8 @@ public static class InstallerCoordinatorCandidate
   if(layout.Files["CRC.PracticeManager.exe"].Hash!=release.DesktopSha256)throw new ArgumentException("Desktop inventory binding requires review.");
   using var packageLease=new InstallerExecutableAuthenticity.ArtifactLease(package,release.Release.PackageSha256);
   using var selfLease=new InstallerExecutableAuthenticity.ArtifactLease(self,release.Release.CoordinatorSha256);
-  packageLease.ReviewPublisher(release.PackagePublisherSha256);
-  selfLease.ReviewPublisher(release.CoordinatorPublisherSha256);
+  packageLease.ReviewAuthorizedPublisher(release.PackagePublisherSha256);
+  selfLease.ReviewAuthorizedPublisher(release.CoordinatorPublisherSha256);
   var profile=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
   var staging=Path.Combine(profile,FreshStagingName);
   if(ProjectFolderPolicy.Overlaps(staging,source))throw new ArgumentException("Release and staging locations must be separate.");
@@ -221,7 +221,7 @@ public static class InstallerCoordinatorCandidate
   var active=InstalledVersionSelectionCandidate.ReviewCurrent(boundary)??throw new ArgumentException("No installed program.");
   var binding=InstalledReleaseAuthorization.ReadInstalledBinding(boundary,active);
   using var helperLease=new InstallerExecutableAuthenticity.ArtifactLease(self,binding.UninstallerSha256);
-  helperLease.ReviewPublisher(binding.UninstallerPublisherSha256);
+  helperLease.ReviewAuthorizedPublisher(binding.UninstallerPublisherSha256);
   // Yes/No with No as the default. No silent removal.
   if(MessageBoxW(IntPtr.Zero,"Remove CRC Practice Manager? Company records, project files and backups will be retained.","CRC Practice Manager",0x4|0x20|0x100)!=6)return;
   var shortcuts=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
@@ -231,8 +231,8 @@ public static class InstallerCoordinatorCandidate
   _=InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(boundary,active,parent,shortcuts,receipt=>{
     if(InstalledReleaseAuthorization.ReadInstalledBinding(boundary,active)!=binding||receipt.UninstallerHash!=binding.UninstallerSha256)
      throw new ArgumentException("Removal authorization changed.");
-    helperLease.ReviewPublisher(binding.UninstallerPublisherSha256);
-    InstallerExecutableAuthenticity.Review(receipt.Executable,binding.DesktopSha256,binding.DesktopPublisherSha256);
+    helperLease.ReviewAuthorizedPublisher(binding.UninstallerPublisherSha256);
+    InstallerExecutableAuthenticity.ReviewAuthorized(receipt.Executable,binding.DesktopSha256,binding.DesktopPublisherSha256);
   });
  }
  public static int Run(IReadOnlyList<string> args)=>Run(args,null);

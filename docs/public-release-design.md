@@ -31,3 +31,7 @@ These supplement, not replace, the 53 required existing acceptance scenarios (56
 ## Current verified boundary
 
 Owner's local unsigned static desktop build at d11dc98dc767efb890c44881dfb44158c6c121ad: 409 files, manifest 8ffaf80c804b90bf64fddd47f264d803c6d6f6c47fd139e08923ac7c2436f7e7, no threats reported and matched post-scan inventory. This is not a signed package or public distribution approval. Qualification-tool correction a9d9c21c6bc5be89eb7bd62d6df43b901be26102: Windows run 46185820854 succeeded, 192 Python plus 2799 native checks, zero warnings/errors; synthetic upgrade 46185820980 succeeded; hosted Defender 46185820949 failed at active protection preflight. Retain prior evidence and exact revision binding. Product metadata changes require new candidate build and evidence; do not modify the existing local scan candidate. No physical installer, actual desktop acceptance, release authorization or signed publisher qualification claimed.
+
+## Approved policy clarification
+
+2026-11-28 owner approved optional Authenticode, mandatory project-authenticated exact hashes, GitHub provenance, source/dependency and Defender qualification, physical acceptance and no warning bypass. This supersedes earlier mandatory native-signing wording; retain PUB-01/05/06 as applicable to explicit signed/unsigned mode, no weakened native trust for a signed artifact. No approved executable release yet.

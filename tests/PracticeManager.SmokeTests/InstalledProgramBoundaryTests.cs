@@ -77,6 +77,15 @@ internal static class InstalledProgramBoundaryTests
    check(InstallerReleaseEvidence.VerifyPublicArtifacts(publicDocument,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,packagePath,coordinatorPath,commit,now)==bound,"public release verifies actual package and coordinator bytes");
    var changedPublisher=PublicDocument(new string('d',64),new string('5',64));
    Refuse(()=>InstallerReleaseEvidence.VerifyPublic(changedPublisher,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"changed publisher requires new project signature");
+   var unsignedV2=PublicDocument(new string('d',64),"unsigned");
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublic(unsignedV2,Sign(unsignedV2),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"v2 cannot authorize unsigned files");
+   byte[] V3(byte[] input)=>System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(input).Replace("CRC-Detached-Installer-Evidence-v2","CRC-Detached-Installer-Evidence-v3",StringComparison.Ordinal));
+   var unsignedV3=V3(unsignedV2);
+   var unsignedBound=InstallerReleaseEvidence.VerifyPublic(unsignedV3,Sign(unsignedV3),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now);
+   check(unsignedBound.DesktopPublisherSha256=="unsigned"&&unsignedBound.DesktopSha256==new string('d',64),"explicit signed v3 binds exact unsigned desktop");
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublic(unsignedV3,Sign(unsignedV2),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"unsigned policy requires its own authentic signature");
+   var invalidV3=V3(PublicDocument(new string('d',64),"not verified"));
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublic(invalidV3,Sign(invalidV3),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"v3 rejects unknown publisher status");
    var invalidPublisher=PublicDocument(new string('d',64),"publisher name");
    Refuse(()=>InstallerReleaseEvidence.VerifyPublic(invalidPublisher,Sign(invalidPublisher),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"signed public evidence rejects publisher name instead of leaf digest");
    var changedDesktop=PublicDocument(new string('e',64),new string('4',64));

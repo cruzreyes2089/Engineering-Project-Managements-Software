@@ -15,3 +15,7 @@ Run only on dedicated Windows with active Defender, current definitions and unch
 ## Final handoff
 
 Once the release policy and exact candidate are approved: final scan, clean-machine synthetic install/upgrade/remove and consolidated desktop acceptance, review existing legal/accounting scope without claiming unqualified production postings, finalize notices/user guide, explicit owner approval and GitHub release. No automatic publication or main merge. Do not initiate a new feature phase.
+
+## Policy resolution
+
+Owner approved optional Authenticode subject to mandatory existing protections and independently authenticated release metadata, GitHub provenance, exact-artifact Defender and physical acceptance. No fee. The v3 explicit unsigned path is implemented, no general signature-failure fallback. The independent project authorization pin must still be provisioned before qualifying a release. Separate owner-controlled metadata key is not a certificate or trusted Windows root. No secret in the public repository. Final candidate bytes must be reconciled against actual GitHub build provenance; current hosted compile artifacts were not retained or attested. Do not distribute unqualified binaries to obtain provenance or signing eligibility. Physical qualification remains outstanding.

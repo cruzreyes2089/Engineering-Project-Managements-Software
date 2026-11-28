@@ -152,10 +152,10 @@ internal sealed class InstallerExtractionReservation : IDisposable
   var desktop=LocalStoragePath.FilePath(Path.Combine(Envelope,"payload","CRC.PracticeManager.exe"),mustExist:true,rejectSidecars:true);
   using var helperLease=new InstallerExecutableAuthenticity.ArtifactLease(helper,evidence.Plan.UninstallerSha256);
   using var desktopLease=new InstallerExecutableAuthenticity.ArtifactLease(desktop,approved.DesktopSha256);
-  packageLease.ReviewPublisher(approved.PackagePublisherSha256);
-  coordinatorLease.ReviewPublisher(approved.CoordinatorPublisherSha256);
-  helperLease.ReviewPublisher(approved.UninstallerPublisherSha256);
-  desktopLease.ReviewPublisher(approved.DesktopPublisherSha256);
+  packageLease.ReviewAuthorizedPublisher(approved.PackagePublisherSha256);
+  coordinatorLease.ReviewAuthorizedPublisher(approved.CoordinatorPublisherSha256);
+  helperLease.ReviewAuthorizedPublisher(approved.UninstallerPublisherSha256);
+  desktopLease.ReviewAuthorizedPublisher(approved.DesktopPublisherSha256);
   var second=ReviewForHandoff(approved.Release,now);
   Require(first==second);
   packageLease.ReviewBytes();coordinatorLease.ReviewBytes();helperLease.ReviewBytes();desktopLease.ReviewBytes();

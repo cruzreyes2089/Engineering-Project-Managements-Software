@@ -257,8 +257,8 @@ public static class InstalledVersionSelectionCandidate
    if(prior.UninstallerSha256!=receipt.UninstallerHash||launchRecord.Reviewed.Inventory!=candidate||
       launchRecord.Reviewed.UninstallerSha256!=(newHelperHash??receipt.UninstallerHash)||reviewWorkspace==null)
     throw new ArgumentException("Upgrade authorization requires review.");
-   InstallerExecutableAuthenticity.Review(receipt.Executable,prior.DesktopSha256,prior.DesktopPublisherSha256);
-   InstallerExecutableAuthenticity.Review(receipt.Uninstaller,prior.UninstallerSha256,prior.UninstallerPublisherSha256);
+   InstallerExecutableAuthenticity.ReviewAuthorized(receipt.Executable,prior.DesktopSha256,prior.DesktopPublisherSha256);
+   InstallerExecutableAuthenticity.ReviewAuthorized(receipt.Uninstaller,prior.UninstallerSha256,prior.UninstallerPublisherSha256);
   }
   using var workspaceReview=reviewWorkspace?.Invoke();
   // One outer intent covers both executable replacement and registration.
@@ -394,7 +394,7 @@ public static class InstalledVersionSelectionCandidate
     throw new ArgumentException("Authorized reinstall requires review.");
    var prior=InstalledReleaseAuthorization.ReadInstalledBinding(boundary,expectedRemoved);
    if(prior.UninstallerSha256!=receipt.UninstallerHash)throw new ArgumentException("Retained helper authorization changed.");
-   InstallerExecutableAuthenticity.Review(helper,prior.UninstallerSha256,prior.UninstallerPublisherSha256);
+   InstallerExecutableAuthenticity.ReviewAuthorized(helper,prior.UninstallerSha256,prior.UninstallerPublisherSha256);
    if(exact)launchRecord.MatchRetained(boundary,candidate);
    else if(reviewWorkspace==null)throw new ArgumentException("Different-version reinstall requires recovery review.");
   }
@@ -434,7 +434,7 @@ public static class InstalledVersionSelectionCandidate
    if(exact)
    {
     launchRecord.MatchRetained(boundary,candidate);
-    InstallerExecutableAuthenticity.Review(Path.Combine(boundary.ReviewExistingVersion(candidate),"CRC.PracticeManager.exe"),
+    InstallerExecutableAuthenticity.ReviewAuthorized(Path.Combine(boundary.ReviewExistingVersion(candidate),"CRC.PracticeManager.exe"),
       launchRecord.Reviewed.DesktopSha256,launchRecord.Reviewed.DesktopPublisherSha256);
    }
    else launchRecord.Persist(boundary,candidate);
