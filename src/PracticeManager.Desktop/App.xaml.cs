@@ -6,6 +6,7 @@ namespace PracticeManager.Desktop;
 public partial class App : Application
 {
  IDisposable? installedLease;
+ internal InstalledReleaseAuthorization? ProductionAuthorization {get;private set;}
  protected override void OnStartup(StartupEventArgs e)
  {
   try
@@ -18,6 +19,13 @@ public partial class App : Application
    {
     // Only isolated acceptance is permitted in installed code at this stage.
     // Do not silently open DEV or enable production from an installed shortcut.
+    if(e.Args.Length==0)
+    {
+     ProductionAuthorization=InstalledReleaseAuthorization.OpenCurrent();
+     installedLease=ProductionAuthorization;
+    }
+    else
+    {
     if(!(e.Args.Length==1&&e.Args[0]=="--production-acceptance-new")&&
        !(e.Args.Length==2&&e.Args[0]=="--production-acceptance-session")&&
        !(e.Args.Length==1&&e.Args[0]=="--workspace-acceptance-new")&&
@@ -25,6 +33,7 @@ public partial class App : Application
      throw new ArgumentException("Installed production startup remains disabled.");
     installedLease=InstalledVersionSelectionCandidate.AcquireSelectedLaunchLease(
       InstalledProgramBoundary.ReviewInitialized(profile),executable);
+    }
    }
    else if(e.Args.Contains("--installed",StringComparer.Ordinal))
     throw new ArgumentException("Installed program location required.");

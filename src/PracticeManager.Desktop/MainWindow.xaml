@@ -7,12 +7,12 @@
    <Border Background="White" CornerRadius="8" Width="590" Padding="28" HorizontalAlignment="Center" VerticalAlignment="Center">
     <StackPanel>
      <TextBlock Text="Set up your workspace" FontSize="25" FontWeight="SemiBold" Margin="0,0,0,12"/>
-     <TextBlock Text="Synthetic acceptance only. Choose prepared test folders; no actual company records." TextWrapping="Wrap" Margin="0,0,0,18"/>
+     <TextBlock x:Name="SetupInstructions" Text="Synthetic acceptance only. Choose prepared test folders; no actual company records." TextWrapping="Wrap" Margin="0,0,0,18"/>
      <TextBlock Text="Project files location"/>
      <DockPanel Margin="0,3,0,12"><Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseSetupProjects_Click"/><TextBox x:Name="SetupProjectsPath" IsReadOnly="True" Margin="0" AutomationProperties.Name="Project files location"/></DockPanel>
      <TextBlock Text="Backup location"/>
      <DockPanel Margin="0,3,0,12"><Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseSetupBackups_Click"/><TextBox x:Name="SetupBackupsPath" IsReadOnly="True" Margin="0" AutomationProperties.Name="Backup location"/></DockPanel>
-     <TextBlock Text="These folders remain separate from the installed application. This test backup is local, not disaster recovery." TextWrapping="Wrap" Foreground="#55697C" Margin="0,0,0,14"/>
+     <TextBlock x:Name="SetupBackupInstructions" Text="These folders remain separate from the installed application. This test backup is local, not disaster recovery." TextWrapping="Wrap" Foreground="#55697C" Margin="0,0,0,14"/>
      <StackPanel Orientation="Horizontal"><Button x:Name="CompleteWorkspaceSetup" Content="Continue to company setup" Click="CompleteWorkspaceSetup_Click" IsDefault="True"/><Button Content="Cancel" Click="CancelWorkspaceSetup_Click" IsCancel="True"/></StackPanel>
      <TextBlock x:Name="WorkspaceSetupMessage" TextWrapping="Wrap" Foreground="#A23A28" Margin="0,12,0,0"/>
     </StackPanel>
