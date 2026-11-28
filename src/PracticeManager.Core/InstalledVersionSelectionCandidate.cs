@@ -196,6 +196,17 @@ public static class InstalledVersionSelectionCandidate
    throw new ArgumentException("Exact replacement helper identity required.");
   UpgradeRegisteredCore(boundary,expectedPrevious,candidate,extractedDirectory,inventoryBytes,parent,shortcutDirectory,newHelperSource,newHelperHash);
  }
+ [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+ internal static void UpgradeAuthorizedRegistered(InstalledProgramBoundary boundary,string expectedPrevious,string candidate,
+  string extractedDirectory,byte[] inventoryBytes,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
+  string verifiedHelperSource,InstalledReleaseAuthorization.LaunchRecord launchRecord,Func<IDisposable?> reviewWorkspace)
+ {
+  var prior=InstalledReleaseAuthorization.ReadInstalledBinding(boundary,expectedPrevious);
+  var next=launchRecord.Reviewed.UninstallerSha256;
+  var changed=prior.UninstallerSha256!=next;
+  UpgradeRegisteredCore(boundary,expectedPrevious,candidate,extractedDirectory,inventoryBytes,parent,shortcutDirectory,
+   changed?verifiedHelperSource:null,changed?next:null,launchRecord,reviewWorkspace);
+ }
  static void ReviewHelperBytes(FileStream stream,string expected)
  {
   stream.Position=0;
@@ -208,7 +219,9 @@ public static class InstalledVersionSelectionCandidate
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
  static void UpgradeRegisteredCore(InstalledProgramBoundary boundary,string expectedPrevious,string candidate,
   string extractedDirectory,byte[] inventoryBytes,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
-  string? newHelperSource,string? newHelperHash)
+  string? newHelperSource,string? newHelperHash,
+  InstalledReleaseAuthorization.LaunchRecord? launchRecord=null,
+  Func<IDisposable?>? reviewWorkspace=null)
  {
   using var lease=boundary.AcquireExistingLease();
   NoPending(boundary);
@@ -236,6 +249,18 @@ public static class InstalledVersionSelectionCandidate
    staged=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"helper-staging-"+Guid.NewGuid().ToString("N")+".bin"),mustExist:false,mustBeNew:true,rejectSidecars:true);
    retained=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"helper-history-"+Guid.NewGuid().ToString("N")+".bin"),mustExist:false,mustBeNew:true,rejectSidecars:true);
   }
+  // Authorization and recovery must be checked under the same exclusive
+  // program lease, not just by a preflight before an application can reopen.
+  if(launchRecord!=null)
+  {
+   var prior=InstalledReleaseAuthorization.ReadInstalledBinding(boundary,expectedPrevious);
+   if(prior.UninstallerSha256!=receipt.UninstallerHash||launchRecord.Reviewed.Inventory!=candidate||
+      launchRecord.Reviewed.UninstallerSha256!=(newHelperHash??receipt.UninstallerHash)||reviewWorkspace==null)
+    throw new ArgumentException("Upgrade authorization requires review.");
+   InstallerExecutableAuthenticity.Review(receipt.Executable,prior.DesktopSha256,prior.DesktopPublisherSha256);
+   InstallerExecutableAuthenticity.Review(receipt.Uninstaller,prior.UninstallerSha256,prior.UninstallerPublisherSha256);
+  }
+  using var workspaceReview=reviewWorkspace?.Invoke();
   // One outer intent covers both executable replacement and registration.
   WriteNew(boundary,"registration-pending.txt",candidate);
   if(source!=null)
@@ -261,6 +286,7 @@ public static class InstalledVersionSelectionCandidate
    using var installed=new FileStream(old,FileMode.Open,FileAccess.Read,FileShare.Read);
    ReviewHelperBytes(installed,newHelperHash!);
   }
+  launchRecord?.Persist(boundary,candidate);
   var replacement=WindowsRegistrationCandidate.RegisterFresh(boundary,candidate,newHelperHash??receipt.UninstallerHash,parent,shortcutDirectory);
   var path=LocalStoragePath.FilePath(ReceiptPath(boundary),mustExist:false,mustBeNew:true,rejectSidecars:true);
   using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))

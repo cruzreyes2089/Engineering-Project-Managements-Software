@@ -6,5 +6,5 @@
   <UseAppHost>false</UseAppHost>
   <IsPublishable>false</IsPublishable>
  </PropertyGroup>
- <ItemGroup><ProjectReference Include="../PracticeManager.Core/PracticeManager.Core.csproj"/></ItemGroup>
+ <ItemGroup><ProjectReference Include="../PracticeManager.Core/PracticeManager.Core.csproj"/><ProjectReference Include="../PracticeManager.Persistence.Sqlite/PracticeManager.Persistence.Sqlite.csproj"/></ItemGroup>
 </Project>

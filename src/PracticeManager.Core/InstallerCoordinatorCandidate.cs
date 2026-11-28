@@ -29,7 +29,9 @@ public static class InstallerCoordinatorCandidate
  [SupportedOSPlatform("windows")]
  internal static void InstallAuthorizedFresh(InstallerExtractionReservation reservation,
   byte[] releaseDocument,byte[] releaseSignature,byte[] projectSpki,
-  byte[] launchDocument,byte[] launchSignature,string packagePath,bool reinstall=false)
+  byte[] launchDocument,byte[] launchSignature,string packagePath,bool reinstall=false,
+  Operation operation=Operation.Fresh,InstallerIntegrationReview.RecoveryInput? migration=null,
+  Func<InstallerReleaseEvidence.Evidence,string,IDisposable?>? reviewWorkspace=null)
  {
   if(!InstalledReleaseAuthorization.TrustProvisioned)
    throw new ArgumentException("Production release trust not provisioned.");
@@ -42,10 +44,10 @@ public static class InstallerCoordinatorCandidate
   var pin=InstalledReleaseAuthorization.TrustedProjectKeySha256;
   var now=DateTimeOffset.UtcNow;
   var release=InstallerReleaseEvidence.VerifyPublicArtifacts(releaseDocument,releaseSignature,projectSpki,pin,
-    Operation.Fresh,packagePath,coordinator,launch.Reviewed.Commit,now);
+    operation,packagePath,coordinator,launch.Reviewed.Commit,now);
   launch.Match(release);
-  _=InstallerIntegrationReview.ReviewPublic(reservation,Operation.Fresh,releaseDocument,releaseSignature,projectSpki,pin,
-    packagePath,coordinator,launch.Reviewed.Commit,now,null);
+  _=InstallerIntegrationReview.ReviewPublic(reservation,operation,releaseDocument,releaseSignature,projectSpki,pin,
+    packagePath,coordinator,launch.Reviewed.Commit,now,migration);
   // Retain executable read leases throughout the installation mutation.
   var helper=Path.Combine(reservation.Envelope,"CRC.Uninstall.exe");
   var source=Path.Combine(reservation.Envelope,"payload");
@@ -62,7 +64,7 @@ public static class InstallerCoordinatorCandidate
   var shortcuts=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
   // Only an exact, authenticated reinstall may retain existing workspace
   // state. No database is opened or modified by either installer route.
-  if(!reinstall)foreach(var name in new[]{"CRC Practice Manager DATA","CRC Practice Manager WORKSPACE"})
+  if(!reinstall&&operation==Operation.Fresh)foreach(var name in new[]{"CRC Practice Manager DATA","CRC Practice Manager WORKSPACE"})
   {
    try{_=File.GetAttributes(Path.Combine(profile,name));throw new ArgumentException("Existing workspace requires the reviewed recovery or upgrade route.");}
    catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
@@ -70,7 +72,17 @@ public static class InstallerCoordinatorCandidate
   using var hive=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64);
   using var parent=hive.OpenSubKey(WindowsRegistrationCandidate.UninstallParent,true)
    ??throw new InvalidOperationException("Windows registration parent unavailable.");
-  if(reinstall)
+  if(operation==Operation.Upgrade)
+  {
+   if(reinstall||reviewWorkspace==null||migration==null)throw new ArgumentException("Reviewed upgrade and recovery required.");
+   var boundary=InstalledProgramBoundary.ReviewInitialized(profile);
+   InstalledVersionSelectionCandidate.UpgradeAuthorizedRegistered(boundary,release.Release.Plan.PreviousVersion!,inventory,
+    source,raw,parent,shortcuts,helper,launch,()=>{
+     _=InstallerRecoveryBindingCandidate.Review(release.Release,migration.Binding,migration.Source,migration.Rehearsal,DateTimeOffset.UtcNow);
+     return reviewWorkspace(release.Release,profile);
+    });
+  }
+  else if(reinstall)
   {
    var boundary=InstalledProgramBoundary.ReviewInitialized(profile);
    InstalledVersionSelectionCandidate.ReinstallRemovedRegistered(boundary,inventory,source,raw,
@@ -90,7 +102,7 @@ public static class InstallerCoordinatorCandidate
   catch(FileNotFoundException){return false;}catch(DirectoryNotFoundException){return false;}
  }
  [SupportedOSPlatform("windows")]
- static void DispatchFresh()
+ static void DispatchInstall(Operation operation,Func<InstallerReleaseEvidence.Evidence,string,IDisposable?>? reviewWorkspace)
  {
   var self=LocalStoragePath.FilePath(Environment.ProcessPath??throw new InvalidOperationException(),mustExist:true,rejectSidecars:true);
   if(Path.GetFileName(self)!="CRC.InstallerCoordinator.exe")throw new ArgumentException("Coordinator identity requires review.");
@@ -112,8 +124,25 @@ public static class InstallerCoordinatorCandidate
   var launch=new InstalledReleaseAuthorization.LaunchRecord(launchDocument,launchSignature,spki,inventory);
   var pin=InstalledReleaseAuthorization.TrustedProjectKeySha256;
   var now=DateTimeOffset.UtcNow;
-  var release=InstallerReleaseEvidence.VerifyPublicArtifacts(document,signature,spki,pin,Operation.Fresh,package,self,launch.Reviewed.Commit,now);
+  var release=InstallerReleaseEvidence.VerifyPublicArtifacts(document,signature,spki,pin,operation,package,self,launch.Reviewed.Commit,now);
   launch.Match(release);
+  InstallerIntegrationReview.RecoveryInput? migration=null;
+  if(operation==Operation.Upgrade)
+  {
+   if(reviewWorkspace==null)throw new ArgumentException("Workspace upgrade verifier unavailable.");
+   var migrationDocument=Read("migration.json",16384);
+   var migrationSignature=Read("migration.sig",64);
+   using var key=ECDsa.Create();
+   key.ImportSubjectPublicKeyInfo(spki,out int consumed);
+   if(consumed!=spki.Length||migrationSignature.Length!=64||!key.VerifyData(migrationDocument,migrationSignature,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
+    throw new ArgumentException("Migration rehearsal approval requires review.");
+   var binding=System.Text.Json.JsonSerializer.Deserialize<InstallerRecoveryBindingCandidate.Binding>(migrationDocument)
+     ??throw new ArgumentException("Missing migration rehearsal binding.");
+   if(!System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(binding).SequenceEqual(migrationDocument)||binding.SourceSchema!=47||binding.TargetSchema!=47)
+    throw new ArgumentException("Only reviewed same-schema release upgrades are supported.");
+   migration=new(binding,Path.Combine(source,"migration-source","practice.db"),Path.Combine(source,"migration-rehearsal","practice.db"));
+   _=InstallerRecoveryBindingCandidate.Review(release.Release,binding,migration.Source,migration.Rehearsal,now);
+  }
   var layout=InstalledPayloadVerification.ReviewInventory(inventoryBytes,inventory);
   if(layout.Files["CRC.PracticeManager.exe"].Hash!=release.DesktopSha256)throw new ArgumentException("Desktop inventory binding requires review.");
   using var packageLease=new InstallerExecutableAuthenticity.ArtifactLease(package,release.Release.PackageSha256);
@@ -125,8 +154,14 @@ public static class InstallerCoordinatorCandidate
   if(ProjectFolderPolicy.Overlaps(staging,source))throw new ArgumentException("Release and staging locations must be separate.");
   if(Exists(staging))throw new ArgumentException("Existing staging requires review.");
   var program=Path.Combine(profile,"Programs","CRC Practice Manager");
-  var reinstall=Exists(program);
-  if(reinstall)
+  var reinstall=operation==Operation.Fresh&&Exists(program);
+  if(operation==Operation.Upgrade)
+  {
+   var existing=InstalledProgramBoundary.ReviewInitialized(profile);
+   if(InstalledVersionSelectionCandidate.ReviewCurrent(existing)!=release.Release.Plan.PreviousVersion)
+    throw new ArgumentException("Upgrade must match the active installed version.");
+  }
+  else if(reinstall)
   {
    var existing=InstalledProgramBoundary.ReviewInitialized(profile);
    if(InstalledVersionSelectionCandidate.ReviewCurrent(existing)!=null||!Exists(Path.Combine(program,"reinstall-ready.json")))
@@ -156,7 +191,7 @@ public static class InstallerCoordinatorCandidate
   if(!ReadBoundedInventory(Path.Combine(reservation.Envelope,"inventory.json")).SequenceEqual(inventoryBytes))
    throw new ArgumentException("Extracted inventory differs from reviewed inventory.");
   _=reservation.SealForReview();
-  InstallAuthorizedFresh(reservation,document,signature,spki,launchDocument,launchSignature,package,reinstall);
+  InstallAuthorizedFresh(reservation,document,signature,spki,launchDocument,launchSignature,package,reinstall,operation,migration,reviewWorkspace);
   }
   // Only a completed operation may retire the staging reservation. Preserve
   // the exact evidence without recursive deletion or reusing an old stage.
@@ -190,18 +225,19 @@ public static class InstallerCoordinatorCandidate
     InstallerExecutableAuthenticity.Review(receipt.Executable,binding.DesktopSha256,binding.DesktopPublisherSha256);
   });
  }
- public static int Run(IReadOnlyList<string> args)
+ public static int Run(IReadOnlyList<string> args)=>Run(args,null);
+ internal static int Run(IReadOnlyList<string> args,Func<InstallerReleaseEvidence.Evidence,string,IDisposable?>? reviewWorkspace)
  {
   try
   {
    var action=Parse(args);
-   if(!InstalledReleaseAuthorization.TrustProvisioned||action==Operation.Upgrade)
+   if(!InstalledReleaseAuthorization.TrustProvisioned||(action==Operation.Upgrade&&reviewWorkspace==null))
    {
     Console.Error.WriteLine("CRC installer is held. No installation changes were made.");
     return 3;
    }
    if(!OperatingSystem.IsWindows())return 2;
-   if(action==Operation.Remove)DispatchRemove();else DispatchFresh();
+   if(action==Operation.Remove)DispatchRemove();else DispatchInstall(action,reviewWorkspace);
    return 0;
   }
   catch(Exception)
