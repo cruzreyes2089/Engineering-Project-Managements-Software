@@ -221,6 +221,46 @@ internal static class ProductionStorageBoundaryTests
    check(offline.VerifyBackupDestination()==offlineBackup,"restored protected backup path qualifies without settings change");
    // Keep nested acceptance + recovery staging fixture paths within SQLite's
    // ordinary Windows path budget. Long-path support is not assumed.
+   // Fixed-profile startup is exercised only under disposable roots.
+   var startupProfile=Directory.CreateDirectory(Path.Combine(parent,"ps")).FullName;
+   var startupProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"ps-projects"));
+   var startupBackups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"ps-backups"));
+   var startupControl=Path.Combine(startupProfile,"CRC Practice Manager WORKSPACE");
+   var startupData=Path.Combine(startupProfile,"CRC Practice Manager DATA");
+   Refuse(()=>ProductionWorkspaceStartupCandidate.Reopen(startupProfile),"first-run reopen does not silently initialize");
+   check(!Directory.Exists(startupControl)&&!Directory.Exists(startupData),"missing startup leaves control and data absent");
+   File.WriteAllText(Path.Combine(startupProjects,"existing.txt"),"retain");
+   Refuse(()=>ProductionWorkspaceStartupCandidate.CreateNew(startupProfile,startupProjects,startupBackups),"first-run refuses existing project contents");
+   check(!Directory.Exists(startupControl)&&!Directory.Exists(startupData),"invalid roots leave startup unchanged");
+   File.Delete(Path.Combine(startupProjects,"existing.txt")); // disposable test only
+   var firstRun=ProductionWorkspaceStartupCandidate.CreateNew(startupProfile,startupProjects,startupBackups);
+   check(!firstRun.Service.IsInitialized(),"first-run fixed profile creates blank company workspace");
+   firstRun.Service.Bootstrap("Independent synthetic firm","owner",pw,"ENG");
+   check(firstRun.Service.Login("owner",pw)&&firstRun.Service.FirmName()=="Independent synthetic firm","first-run retains operator-supplied company and credentials");
+   firstRun.Service.Logout();
+   var startupDatabase=Path.Combine(startupData,"practice.db");
+   var startupBytes=File.ReadAllBytes(startupDatabase);
+   Refuse(()=>ProductionWorkspaceStartupCandidate.CreateNew(startupProfile,startupProjects,startupBackups),"existing fixed profile cannot be reinitialized");
+   check(File.ReadAllBytes(startupDatabase).SequenceEqual(startupBytes),"repeat first-run preserves database bytes");
+   var firstReopen=ProductionWorkspaceStartupCandidate.Reopen(startupProfile);
+   check(firstReopen.Identity==firstRun.Identity&&firstReopen.Service.IsInitialized()&&firstReopen.Service.Login("owner",pw),"fixed startup reopens original company");
+   firstReopen.Service.Logout();
+   Directory.Move(startupBackups,startupBackups+"-offline");
+   check(ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Identity==firstRun.Identity,"offline backup does not redirect or recreate workspace");
+   check(!Directory.Exists(startupBackups),"offline backup path is not recreated");
+   Directory.Move(startupBackups+"-offline",startupBackups); // disposable fixture only
+   var startupBinding=Path.Combine(startupControl,"workspace-identity.txt");
+   var bindingBytes=File.ReadAllBytes(startupBinding);
+   File.WriteAllText(startupBinding,"CRC-WORKSPACE-STARTUP-V1:"+Guid.NewGuid().ToString("N"));
+   var beforeRefusal=File.ReadAllBytes(startupDatabase);
+   Refuse(()=>ProductionWorkspaceStartupCandidate.Reopen(startupProfile),"independent startup binding mismatch refuses reopen");
+   check(File.ReadAllBytes(startupDatabase).SequenceEqual(beforeRefusal),"binding refusal preserves original database");
+   File.WriteAllBytes(startupBinding,bindingBytes); // disposable fixture only
+   File.Delete(startupBinding);
+   Refuse(()=>ProductionWorkspaceStartupCandidate.Reopen(startupProfile),"interrupted startup binding cannot reopen");
+   Refuse(()=>ProductionWorkspaceStartupCandidate.CreateNew(startupProfile,startupProjects,startupBackups),"interrupted setup cannot be initialized over");
+   check(File.ReadAllBytes(startupDatabase).SequenceEqual(beforeRefusal),"interrupted setup preserves existing records");
+   File.WriteAllBytes(startupBinding,bindingBytes); // disposable fixture only
    var desktopProfile=Directory.CreateDirectory(Path.Combine(parent,"pa")).FullName;
    var session=ProductionAcceptanceStartup.Open(desktopProfile,new[]{"--production-acceptance-new"});
    check(session.Service.IsProductionAcceptance&&!session.Service.IsInitialized(),"explicit acceptance startup creates isolated empty fixture");
