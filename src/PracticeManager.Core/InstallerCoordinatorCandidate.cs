@@ -241,7 +241,12 @@ public static class InstallerCoordinatorCandidate
   try
   {
    var action=Parse(args);
-   if(!InstalledReleaseAuthorization.TrustProvisioned||(action==Operation.Upgrade&&reviewWorkspace==null))
+   // An approved key is not an approved release or an executable identity.
+   // Refuse library/fixture callers before accessing any installed workspace.
+   var expectedHost=action==Operation.Remove?"CRC.Uninstall.exe":"CRC.InstallerCoordinator.exe";
+   if(!InstalledReleaseAuthorization.TrustProvisioned||
+      !string.Equals(Path.GetFileName(Environment.ProcessPath),expectedHost,StringComparison.OrdinalIgnoreCase)||
+      (action==Operation.Upgrade&&reviewWorkspace==null))
    {
     Console.Error.WriteLine("CRC installer is held. No installation changes were made.");
     return 3;

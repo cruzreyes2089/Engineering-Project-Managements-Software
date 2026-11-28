@@ -1,0 +1,6 @@
+{
+  "format": "CRC-Project-Release-Public-Key-v1",
+  "algorithm": "ECDSA-P256-SHA256-P1363",
+  "sha256": "3d4333d471462cf45461362541871909ec6e7b7730f542c9564491cd4b23f317",
+  "spkiBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+OIEa3yoW12mg0InCUKf+rZTNdn1SfYTfXxSAF0AKG5lwznBKaMS0DDWn7gBdofgxOEohucDt65hKvnmhywR6A=="
+}

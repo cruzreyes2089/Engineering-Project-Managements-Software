@@ -71,6 +71,15 @@ jobs:
           $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'tools/security/Invoke-CandidateStaticScan.ps1').Path, [ref]$tokens, [ref]$errors)
           if (@($errors).Count -ne 0) { throw ($errors | Out-String) }
           Write-Host 'Local static scan procedure syntax checked; actual endpoint scan remains mandatory.'
+      - name: Parse local candidate build and key provisioning scripts (no execution)
+        shell: pwsh
+        run: |
+          foreach ($file in @('tools/release/Build-LocalQualificationCandidate.ps1','tools/release/Initialize-OwnerReleaseKey.ps1')) {
+            $tokens = $null
+            $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$errors)
+            if (@($errors).Count -ne 0) { throw ($errors | Out-String) }
+          }
       - name: Parse final exact-package Defender qualification (no scan)
         shell: pwsh
         run: |

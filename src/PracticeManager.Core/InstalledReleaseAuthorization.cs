@@ -5,10 +5,10 @@ namespace PracticeManager.Core;
 // Installed startup has no subscription, network activation or daily expiry.
 // The independent project trust anchor is part of reviewed source, never
 // accepted from the package, command line, environment or local registry.
-// No production anchor has been provisioned in this revision.
+// Owner-provisioned public metadata trust anchor. This is not an approval of any artifact.
 public sealed class InstalledReleaseAuthorization : IDisposable
 {
- internal static readonly string TrustedProjectKeySha256="";
+ internal static readonly string TrustedProjectKeySha256="3d4333d471462cf45461362541871909ec6e7b7730f542c9564491cd4b23f317";
  internal static bool TrustProvisioned=>Digest(TrustedProjectKeySha256);
  readonly IDisposable lease;
  bool disposed;
