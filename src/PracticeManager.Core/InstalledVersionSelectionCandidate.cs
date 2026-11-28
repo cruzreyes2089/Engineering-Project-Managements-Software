@@ -295,6 +295,22 @@ public static class InstalledVersionSelectionCandidate
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
  internal static void ReinstallRemovedRegistered(InstalledProgramBoundary boundary,string candidate,
   string extractedDirectory,byte[] inventoryBytes,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
+  =>ReinstallRemovedCore(boundary,candidate,candidate,extractedDirectory,inventoryBytes,expectedUninstallerHash,parent,shortcutDirectory);
+
+ // A different payload is an upgrade from the last removed release, not a
+ // fresh install. Caller must independently review release progression and
+ // workspace recovery/compatibility. Only a never-installed target and the
+ // unchanged retained helper are supported by this held backend.
+ [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+ internal static void ReinstallRemovedWithReviewedVersion(InstalledProgramBoundary boundary,string expectedRemoved,string candidate,
+  string extractedDirectory,byte[] inventoryBytes,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
+ {
+  if(expectedRemoved==candidate)throw new ArgumentException("Use the exact-version reinstall lifecycle.");
+  ReinstallRemovedCore(boundary,expectedRemoved,candidate,extractedDirectory,inventoryBytes,expectedUninstallerHash,parent,shortcutDirectory);
+ }
+ [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+ static void ReinstallRemovedCore(InstalledProgramBoundary boundary,string expectedRemoved,string candidate,
+  string extractedDirectory,byte[] inventoryBytes,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
  {
   using var lease=boundary.AcquireExistingLease();
   NoPending(boundary);
@@ -303,13 +319,21 @@ public static class InstalledVersionSelectionCandidate
   if(!Exists(ready))throw new ArgumentException("Completed removal evidence required.");
   var receipt=ReadReceiptFile(ready);
   if(receipt.Identity!=boundary.VerifyInitializedLayout()||receipt.ProgramRoot!=boundary.ProgramRoot||
-     receipt.Version!=candidate||receipt.UninstallerHash!=expectedUninstallerHash||
-     receipt.Executable!=Path.Combine(boundary.VersionDirectory(candidate),"CRC.PracticeManager.exe")||
+     receipt.Version!=expectedRemoved||receipt.UninstallerHash!=expectedUninstallerHash||
+     receipt.Executable!=Path.Combine(boundary.VersionDirectory(expectedRemoved),"CRC.PracticeManager.exe")||
      receipt.Uninstaller!=Path.Combine(boundary.ProgramRoot,"CRC.Uninstall.exe"))
    throw new ArgumentException("Reinstall identity requires review.");
   var historical=Directory.EnumerateFiles(boundary.ProgramRoot,"registration-history-*.json").Take(1001).ToArray();
   if(historical.Length>1000||!historical.Any(file=>ReadReceiptFile(file)==receipt))
    throw new ArgumentException("Retained removal history requires review.");
+  // Verify that the removed payload really is absent and its original
+  // manifest is unchanged. A prior installed candidate is never adopted.
+  if(Exists(boundary.VersionDirectory(expectedRemoved)))throw new ArgumentException("Removed program payload still exists.");
+  var priorManifest=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"manifests",expectedRemoved+".json"),mustExist:true,rejectSidecars:true);
+  if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(priorManifest))throw new ArgumentException("Retained manifest permissions require review.");
+  using(var prior=new FileStream(priorManifest,FileMode.Open,FileAccess.Read,FileShare.Read))
+   if(prior.Length is <=0 or >2*1024*1024||Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(prior)).ToLowerInvariant()!=expectedRemoved)
+    throw new ArgumentException("Removed version manifest requires review.");
   var helper=LocalStoragePath.FilePath(receipt.Uninstaller,mustExist:true,rejectSidecars:true);
   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(helper))throw new ArgumentException("Retained uninstaller permissions require review.");
   using(var input=new FileStream(helper,FileMode.Open,FileAccess.Read,FileShare.Read))
@@ -319,9 +343,10 @@ public static class InstalledVersionSelectionCandidate
    if(existing!=null)throw new ArgumentException("Existing Windows registration requires review.");
   _=LocalStoragePath.FilePath(Path.Combine(shortcutDirectory,WindowsRegistrationCandidate.ShortcutName),mustExist:false,mustBeNew:true,rejectSidecars:true);
   var raw=inventoryBytes.ToArray();
-  _=ReviewStagePreconditions(boundary,null,candidate,extractedDirectory,raw,true);
+  var exact=expectedRemoved==candidate;
+  _=ReviewStagePreconditions(boundary,null,candidate,extractedDirectory,raw,exact);
   WriteNew(boundary,"registration-pending.txt",candidate);
-  StageUnderLease(boundary,null,candidate,extractedDirectory,raw,true);
+  StageUnderLease(boundary,null,candidate,extractedDirectory,raw,exact);
   // RegisterUnderLease clears its pending record. Retire the completed-removal
   // receipt before that transition, while interruption still blocks startup.
   if(ReadReceiptFile(ready)!=receipt)throw new ArgumentException("Reinstall receipt changed.");

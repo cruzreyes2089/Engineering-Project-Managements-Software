@@ -505,6 +505,21 @@ internal static class InstalledProgramBoundaryTests
      check(File.ReadAllBytes(rotated.Uninstaller).SequenceEqual(File.ReadAllBytes(newHelper)),"installed helper matches exact replacement source");
      check(File.ReadAllBytes(Directory.EnumerateFiles(installed.ProgramRoot,"helper-history-*.bin").Single()).SequenceEqual(File.ReadAllBytes(helperSource)),"previous helper bytes retained as non-executable-named history");
      check(InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(installed,upgrade.Digest,registry,integratedShortcut)==17,"upgraded installation supports registered removal with replacement helper");
+     var newest=Extracted("extract-three");
+     var removedManifest=Path.Combine(installed.ProgramRoot,"manifests",upgrade.Digest+".json");
+     var removedBytes=File.ReadAllBytes(removedManifest);
+     Refuse(()=>InstalledVersionSelectionCandidate.ReinstallRemovedWithReviewedVersion(installed,extracted.Digest,newest.Digest,newest.Source,newest.Manifest,newHelperHash,registry,integratedShortcut),"different-version reinstall refuses stale removed identity");
+     Refuse(()=>InstalledVersionSelectionCandidate.ReinstallRemovedWithReviewedVersion(installed,upgrade.Digest,extracted.Digest,extracted.Source,extracted.Manifest,newHelperHash,registry,integratedShortcut),"different-version reinstall refuses previously installed target");
+     File.AppendAllText(removedManifest,"unexpected");
+     Refuse(()=>InstalledVersionSelectionCandidate.ReinstallRemovedWithReviewedVersion(installed,upgrade.Digest,newest.Digest,newest.Source,newest.Manifest,newHelperHash,registry,integratedShortcut),"different-version reinstall refuses altered removed manifest");
+     File.WriteAllBytes(removedManifest,removedBytes); // disposable fixture only
+     check(File.Exists(ready)&&!File.Exists(Path.Combine(installed.ProgramRoot,"registration-pending.txt"))&&InstalledVersionSelectionCandidate.ReviewCurrent(installed)==null,"invalid reinstall leaves removal evidence and no active version");
+     InstalledVersionSelectionCandidate.ReinstallRemovedWithReviewedVersion(installed,upgrade.Digest,newest.Digest,newest.Source,newest.Manifest,newHelperHash,registry,integratedShortcut);
+     var newestReceipt=System.Text.Json.JsonSerializer.Deserialize<WindowsRegistrationCandidate.Registration>(File.ReadAllBytes(Path.Combine(installed.ProgramRoot,"registration-receipt.json")))!;
+     WindowsRegistrationCandidate.VerifyOwnedRegistration(installed,registry,integratedShortcut,newestReceipt);
+     check(newestReceipt.Identity==receipt.Identity&&newestReceipt.Version==newest.Digest&&newestReceipt.UninstallerHash==newHelperHash,"different-version reinstall preserves identity and verified helper");
+     check(!File.Exists(ready)&&File.ReadAllBytes(removedManifest).SequenceEqual(removedBytes)&&InstalledVersionSelectionCandidate.ReviewCurrent(installed)==newest.Digest,"different-version reinstall preserves old manifest and selects exact new payload");
+     check(InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(installed,newest.Digest,registry,integratedShortcut)==17,"different-version reinstall supports registered removal");
 
      check(!Directory.Exists(Path.Combine(integratedProfile,"CRC Practice Manager DATA"))&&!Directory.Exists(Path.Combine(integratedProfile,"CRC Practice Manager DEV")),"integrated install and removal create no business database");
     }
