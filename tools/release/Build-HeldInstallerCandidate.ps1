@@ -37,6 +37,14 @@ $package = Join-Path $stage 'CRC-Practice-Manager-HELD-DO-NOT-RUN.exe'
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $package -PathType Leaf)) {
   throw 'Held installer compilation failed.'
 }
+# Compile the real extraction-only source as well, still runner-local,
+# without executing either executable or provisioning release trust.
+$productionSource = (Resolve-Path -LiteralPath 'tools/release/nsis/CRC-Practice-Manager.nsi').Path
+$extractionPackage = Join-Path $stage 'CRC-Practice-Manager-Setup.exe'
+& $compiler /V2 "/DCRC_PAYLOAD_ROOT=$root" "/DCRC_STAGE_ROOT=$stage" $productionSource
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $extractionPackage -PathType Leaf)) {
+  throw 'Extraction-only installer compilation failed.'
+}
 $report = [ordered]@{
   format='CRC-Held-Installer-Compile-v1'
   sourceCommit=(& git rev-parse HEAD | Out-String).Trim()
@@ -46,6 +54,9 @@ $report = [ordered]@{
   desktopSha256=(Get-FileHash -LiteralPath (Join-Path $root 'CRC.PracticeManager.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
   inventorySha256=(Get-FileHash -LiteralPath (Join-Path $stage 'inventory.json') -Algorithm SHA256).Hash.ToLowerInvariant()
   packageBytes=(Get-Item -LiteralPath $package).Length
+  extractionPackageSha256=(Get-FileHash -LiteralPath $extractionPackage -Algorithm SHA256).Hash.ToLowerInvariant()
+  extractionPackageBytes=(Get-Item -LiteralPath $extractionPackage).Length
+  extractionPackageExecuted=$false
   compiled=$true
   executed=$false
   signed=$false

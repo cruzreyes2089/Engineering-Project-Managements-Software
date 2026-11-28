@@ -73,22 +73,79 @@ public static class InstallerCoordinatorCandidate
   _=InstalledVersionSelectionCandidate.InstallFreshRegistered(profile,inventory,source,raw,helper,
     release.Release.Plan.UninstallerSha256,parent,shortcuts,launch);
  }
- // There is no approved release in this revision. This decision cannot be
- // overridden by command line, environment variable, registry or local file.
- static ReviewedPlan? ApprovedRelease(Operation action)=>null;
+ // The release coordinator is the entrypoint, with the separately signed
+ // NSIS extraction package and detached authorization in its protected
+ // distribution folder. No caller-defined paths, override or fallback.
+ internal const string FreshStagingName="CRC Practice Manager INSTALL STAGING";
+ [SupportedOSPlatform("windows")]
+ static void DispatchFresh()
+ {
+  var self=LocalStoragePath.FilePath(Environment.ProcessPath??throw new InvalidOperationException(),mustExist:true,rejectSidecars:true);
+  if(Path.GetFileName(self)!="CRC.InstallerCoordinator.exe")throw new ArgumentException("Coordinator identity requires review.");
+  var source=Path.GetDirectoryName(self)!;
+  if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(source))throw new ArgumentException("Release folder permissions require review.");
+  byte[] Read(string name,int maximum)
+  {
+   var path=LocalStoragePath.FilePath(Path.Combine(source,name),mustExist:true,rejectSidecars:true);
+   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(path))throw new ArgumentException("Release evidence permissions require review.");
+   using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+   if(stream.Length<=0||stream.Length>maximum)throw new ArgumentException("Release evidence length requires review.");
+   var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);return bytes;
+  }
+  var package=Path.Combine(source,"CRC-Practice-Manager-Setup.exe");
+  var document=Read("release.json",16384);var signature=Read("release.sig",64);var spki=Read("release.spki",512);
+  var launchDocument=Read("launch.json",16384);var launchSignature=Read("launch.sig",64);
+  var inventoryBytes=Read("inventory.json",2*1024*1024);
+  var inventory=Convert.ToHexString(SHA256.HashData(inventoryBytes)).ToLowerInvariant();
+  var launch=new InstalledReleaseAuthorization.LaunchRecord(launchDocument,launchSignature,spki,inventory);
+  var pin=InstalledReleaseAuthorization.TrustedProjectKeySha256;
+  var now=DateTimeOffset.UtcNow;
+  var release=InstallerReleaseEvidence.VerifyPublicArtifacts(document,signature,spki,pin,Operation.Fresh,package,self,launch.Reviewed.Commit,now);
+  launch.Match(release);
+  var layout=InstalledPayloadVerification.ReviewInventory(inventoryBytes,inventory);
+  if(layout.Files["CRC.PracticeManager.exe"].Hash!=release.DesktopSha256)throw new ArgumentException("Desktop inventory binding requires review.");
+  using var packageLease=new InstallerExecutableAuthenticity.ArtifactLease(package,release.Release.PackageSha256);
+  using var selfLease=new InstallerExecutableAuthenticity.ArtifactLease(self,release.Release.CoordinatorSha256);
+  packageLease.ReviewPublisher(release.PackagePublisherSha256);
+  selfLease.ReviewPublisher(release.CoordinatorPublisherSha256);
+  var profile=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+  var staging=Path.Combine(profile,FreshStagingName);
+  if(ProjectFolderPolicy.Overlaps(staging,source))throw new ArgumentException("Release and staging locations must be separate.");
+  foreach(var target in new[]{staging,Path.Combine(profile,"Programs","CRC Practice Manager"),Path.Combine(profile,"CRC Practice Manager DATA"),Path.Combine(profile,"CRC Practice Manager WORKSPACE")})
+  {
+   try{_=File.GetAttributes(target);throw new ArgumentException("Existing installation or staging requires review.");}
+   catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+  }
+  WorkspaceConfidentiality.EnsureWorkspaceDirectory(staging);
+  using var reservation=InstallerExtractionReservation.Create(staging,release.Release);
+  var extraction=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(reservation.Envelope,"payload"));
+  foreach(var directory in layout.Subdirectories.Reverse())
+   WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(extraction,directory.Replace('/',Path.DirectorySeparatorChar)));
+  // The fixed NSIS package performs extraction only. No installation writes,
+  // registration, data access or app launch are delegated to it.
+  packageLease.ReviewBytes();selfLease.ReviewBytes();
+  var startInfo=new System.Diagnostics.ProcessStartInfo(package){UseShellExecute=false,WorkingDirectory=source};
+  startInfo.ArgumentList.Add("/CRCExtract");
+  using var child=System.Diagnostics.Process.Start(startInfo)??throw new InvalidOperationException("Cannot start reviewed extraction.");
+  if(!child.WaitForExit(300000)||child.ExitCode!=0)throw new ArgumentException("Package extraction did not complete; staging retained.");
+  packageLease.ReviewBytes();selfLease.ReviewBytes();
+  if(!ReadBoundedInventory(Path.Combine(reservation.Envelope,"inventory.json")).SequenceEqual(inventoryBytes))
+   throw new ArgumentException("Extracted inventory differs from reviewed inventory.");
+  _=reservation.SealForReview();
+  InstallAuthorizedFresh(reservation,document,signature,spki,launchDocument,launchSignature,package);
+ }
  public static int Run(IReadOnlyList<string> args)
  {
   try
   {
    var action=Parse(args);
-   var plan=ApprovedRelease(action);
-   if(plan==null||plan.Action!=action)
+   if(!InstalledReleaseAuthorization.TrustProvisioned||action!=Operation.Fresh)
    {
     Console.Error.WriteLine("CRC installer is held. No installation changes were made.");
     return 3;
    }
    if(!OperatingSystem.IsWindows())return 2;
-   ExecuteReviewedPlan(plan);
+   DispatchFresh();
    return 0;
   }
   catch(Exception)
@@ -111,52 +168,5 @@ public static class InstallerCoordinatorCandidate
   using var input=new FileStream(full,FileMode.Open,FileAccess.Read,FileShare.Read);
   if(input.Length is <=0 or >2*1024*1024)throw new ArgumentException("Invalid installer inventory.");
   var raw=new byte[(int)input.Length];input.ReadExactly(raw);return raw;
- }
- // Intentionally unreachable until independently approved release evidence is
- // implemented. Production invocation must also verify the executing signed
- // coordinator, extraction ownership and upgrade/backup compatibility.
- [SupportedOSPlatform("windows")]
- static void ExecuteReviewedPlan(ReviewedPlan plan)
- {
-  Validate(plan);
-  var profile=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
-  var shortcuts=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
-  using var hive=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64);
-  using var parent=hive.OpenSubKey(WindowsRegistrationCandidate.UninstallParent,true)
-   ??throw new InvalidOperationException("Windows registration parent unavailable.");
-  if(plan.Action==Operation.Remove)
-  {
-   var boundary=InstalledProgramBoundary.ReviewInitialized(profile);
-   var helper=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"CRC.Uninstall.exe"),mustExist:true,rejectSidecars:true);
-   var self=LocalStoragePath.FilePath(Environment.ProcessPath??throw new InvalidOperationException(),mustExist:true,rejectSidecars:true);
-   if(!string.Equals(self,helper,StringComparison.OrdinalIgnoreCase)||!WorkspaceConfidentiality.HasWorkspaceFileAcl(helper))
-    throw new ArgumentException("Installed uninstaller identity requires review.");
-   using(var input=new FileStream(helper,FileMode.Open,FileAccess.Read,FileShare.Read))
-    if(Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant()!=plan.UninstallerSha256)
-     throw new ArgumentException("Uninstaller identity requires review.");
-   _=InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(boundary,plan.Version,parent,shortcuts);
-   return;
-  }
-  // The package coordinator's private extraction root is its own directory.
-  // These exact names cannot be supplied or redirected by command line.
-  var extraction=LocalStoragePath.DirectoryPath(AppContext.BaseDirectory);
-  if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(extraction))throw new ArgumentException("Installer extraction permissions require review.");
-  var source=LocalStoragePath.DirectoryPath(Path.Combine(extraction,"payload"));
-  var raw=ReadBoundedInventory(Path.Combine(extraction,"inventory.json"));
-  if(plan.Action==Operation.Fresh)
-  {
-   _=InstalledVersionSelectionCandidate.InstallFreshRegistered(profile,plan.Version,source,raw,
-    Path.Combine(extraction,"CRC.Uninstall.exe"),plan.UninstallerSha256,parent,shortcuts);
-  }
-  else
-  {
-   var boundary=InstalledProgramBoundary.ReviewInitialized(profile);
-   var helper=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"CRC.Uninstall.exe"),mustExist:true,rejectSidecars:true);
-   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(helper))throw new ArgumentException("Uninstaller permissions require review.");
-   using(var input=new FileStream(helper,FileMode.Open,FileAccess.Read,FileShare.Read))
-    if(Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant()!=plan.UninstallerSha256)
-     throw new ArgumentException("Uninstaller identity requires review.");
-   InstalledVersionSelectionCandidate.UpgradeRegisteredInstallation(boundary,plan.PreviousVersion!,plan.Version,source,raw,parent,shortcuts);
-  }
  }
 }

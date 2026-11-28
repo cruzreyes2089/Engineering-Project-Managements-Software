@@ -55,9 +55,8 @@ public static class InstalledPayloadVerification
   return ReviewTree(version,raw,expectedDigest);
  }
  // Shared exact-tree verifier for an isolated source and installed destination.
- internal static VerifiedPayload ReviewTree(string version,byte[] raw,string expectedDigest)
+ internal static VerifiedPayload ReviewInventory(byte[] raw,string expectedDigest)
  {
-  version=LocalStoragePath.DirectoryPath(version);
   Require(raw.Length is >0 and <=MaxManifest&&Digest(expectedDigest));
   Require(Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant()==expectedDigest);
   using var json=JsonDocument.Parse(raw,new JsonDocumentOptions{MaxDepth=16});
@@ -90,6 +89,14 @@ public static class InstalledPayloadVerification
    total+=bytes;Require(total<=750L*1024*1024);
   }
   Require(total==ReadLong(root,"bytes")&&Required.All(rows.ContainsKey)&&!rows.Keys.Any(dirs.Contains));
+  return new("",rows,dirs.OrderByDescending(x=>x.Count(c=>c=='/')).ThenBy(x=>x,StringComparer.Ordinal).ToArray());
+ }
+ internal static VerifiedPayload ReviewTree(string version,byte[] raw,string expectedDigest)
+ {
+  version=LocalStoragePath.DirectoryPath(version);
+  var layout=ReviewInventory(raw,expectedDigest);
+  var rows=layout.Files;
+  var dirs=layout.Subdirectories.ToHashSet(StringComparer.Ordinal);
   void Census()
   {
    var found=new HashSet<string>(StringComparer.Ordinal);
@@ -120,6 +127,6 @@ public static class InstalledPayloadVerification
    Require(stream.Length==pair.Value.Bytes&&Hash(stream)==pair.Value.Hash&&stream.Length==pair.Value.Bytes);
   }
   Census();
-  return new(version,rows,dirs.OrderByDescending(x=>x.Count(c=>c=='/')).ThenBy(x=>x,StringComparer.Ordinal).ToArray());
+  return layout with {Directory=version};
  }
 }
