@@ -60,6 +60,24 @@ internal static class InstalledProgramBoundaryTests
    Refuse(()=>InstallerReleaseEvidence.Verify(document,signature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now.AddMinutes(2)),"expired release evidence rejected");
    var duplicate=System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(document)[..^1]+",\"operation\":\"--upgrade\"}");
    Refuse(()=>InstallerReleaseEvidence.Verify(duplicate,Sign(duplicate),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"duplicate signed evidence property rejected");
+   byte[] PublicDocument(string desktopHash,string desktopPublisher)=>System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{
+    format="CRC-Detached-Installer-Evidence-v2",product="CRC.PracticeManager.win-x64",operation="--upgrade",
+    commit,inventory=expectedDigest,previousInventory=previousDigest,uninstallerSha256=expectedDigest,
+    packageSha256=package,coordinatorSha256=coordinator,notBeforeUnix=1899999900L,expiresUnix=1900000100L,
+    desktopSha256=desktopHash,packagePublisherSha256=new string('1',64),coordinatorPublisherSha256=new string('2',64),
+    uninstallerPublisherSha256=new string('3',64),desktopPublisherSha256=desktopPublisher});
+   var publicDocument=PublicDocument(new string('d',64),new string('4',64));
+   var publicSignature=Sign(publicDocument);
+   var bound=InstallerReleaseEvidence.VerifyPublic(publicDocument,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now);
+   check(bound.Release==verified&&bound.DesktopSha256==new string('d',64)&&bound.DesktopPublisherSha256==new string('4',64)&&bound.PackagePublisherSha256==new string('1',64)&&bound.CoordinatorPublisherSha256==new string('2',64)&&bound.UninstallerPublisherSha256==new string('3',64),"public detached authorization binds distinct exact publisher leaves and desktop digest");
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublic(document,signature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"legacy evidence cannot qualify as public publisher binding");
+   Refuse(()=>InstallerReleaseEvidence.Verify(publicDocument,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"public format cannot silently downgrade to legacy verifier");
+   var changedPublisher=PublicDocument(new string('d',64),new string('5',64));
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublic(changedPublisher,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"changed publisher requires new project signature");
+   var invalidPublisher=PublicDocument(new string('d',64),"publisher name");
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublic(invalidPublisher,Sign(invalidPublisher),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"signed public evidence rejects publisher name instead of leaf digest");
+   var changedDesktop=PublicDocument(new string('e',64),new string('4',64));
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublic(changedDesktop,publicSignature,publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"changed desktop digest requires new project signature");
    check(InstallerCoordinatorCandidate.Run(new[]{"--upgrade"})==3,"synthetic signature does not change release hold");
   }
 

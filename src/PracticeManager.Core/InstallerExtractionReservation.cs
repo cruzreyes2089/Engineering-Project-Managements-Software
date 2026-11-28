@@ -131,6 +131,36 @@ internal sealed class InstallerExtractionReservation : IDisposable
   helperLease.ReviewBytes();
   return second;
  }
+ // Public-release candidate review. Verify the exact signed authorization
+ // here, not a caller-constructed PublicEvidence record. No trusted key is
+ // provisioned by this method; caller must obtain it independently.
+ internal InstallerExtractionEvidence.Witness ReviewPublicAuthenticHandoff(
+  byte[] document,byte[] signature,byte[] publicKey,string independentlyTrustedReleaseKeySha256,
+  string packagePath,string coordinatorPath,string expectedCommit,DateTimeOffset now)
+ {
+  var package=LocalStoragePath.FilePath(packagePath,mustExist:true,rejectSidecars:true);
+  var coordinator=LocalStoragePath.FilePath(coordinatorPath,mustExist:true,rejectSidecars:true);
+  Require(!string.Equals(package,coordinator,StringComparison.OrdinalIgnoreCase)&&
+   !ProjectFolderPolicy.Overlaps(root,package)&&!ProjectFolderPolicy.Overlaps(root,coordinator));
+  using var packageLease=new InstallerExecutableAuthenticity.ArtifactLease(package,evidence.PackageSha256);
+  using var coordinatorLease=new InstallerExecutableAuthenticity.ArtifactLease(coordinator,evidence.CoordinatorSha256);
+  var approved=InstallerReleaseEvidence.VerifyPublic(document,signature,publicKey,independentlyTrustedReleaseKeySha256,
+   evidence.Plan.Action,evidence.PackageSha256,evidence.CoordinatorSha256,expectedCommit,now);
+  Require(approved.Release==evidence);
+  var first=ReviewForHandoff(approved.Release,now);
+  var helper=LocalStoragePath.FilePath(Path.Combine(Envelope,"CRC.Uninstall.exe"),mustExist:true,rejectSidecars:true);
+  var desktop=LocalStoragePath.FilePath(Path.Combine(Envelope,"payload","CRC.PracticeManager.exe"),mustExist:true,rejectSidecars:true);
+  using var helperLease=new InstallerExecutableAuthenticity.ArtifactLease(helper,evidence.Plan.UninstallerSha256);
+  using var desktopLease=new InstallerExecutableAuthenticity.ArtifactLease(desktop,approved.DesktopSha256);
+  packageLease.ReviewPublisher(approved.PackagePublisherSha256);
+  coordinatorLease.ReviewPublisher(approved.CoordinatorPublisherSha256);
+  helperLease.ReviewPublisher(approved.UninstallerPublisherSha256);
+  desktopLease.ReviewPublisher(approved.DesktopPublisherSha256);
+  var second=ReviewForHandoff(approved.Release,now);
+  Require(first==second);
+  packageLease.ReviewBytes();coordinatorLease.ReviewBytes();helperLease.ReviewBytes();desktopLease.ReviewBytes();
+  return second; // Read-only review, never execution approval.
+ }
  public void Dispose()
  {
   if(disposed)return;

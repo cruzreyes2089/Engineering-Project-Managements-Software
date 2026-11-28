@@ -11,6 +11,10 @@ internal static class InstallerReleaseEvidence
 {
  internal sealed record Evidence(InstallerCoordinatorCandidate.ReviewedPlan Plan,string Commit,string PackageSha256,
   string CoordinatorSha256,long NotBeforeUnix,long ExpiresUnix);
+ // Version 2 binds every exact executable to its own verified leaf. The
+ // project authorization signer is a separate independently pinned key.
+ internal sealed record PublicEvidence(Evidence Release,string DesktopSha256,
+  string PackagePublisherSha256,string CoordinatorPublisherSha256,string UninstallerPublisherSha256,string DesktopPublisherSha256);
  static bool Hex(string? value,int length)=>value!=null&&value.Length==length&&value.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
  static void Require(bool ok)
  {if(!ok)throw new ArgumentException("Detached installer evidence requires review.");}
@@ -48,6 +52,16 @@ internal static class InstallerReleaseEvidence
  internal static Evidence Verify(byte[] document,byte[] signature,byte[] publicKeySpki,string independentlyTrustedKeySha256,
   InstallerCoordinatorCandidate.Operation requestedOperation,string observedPackageSha256,string observedCoordinatorSha256,
   string expectedCommit,DateTimeOffset now)
+  =>VerifyCore(document,signature,publicKeySpki,independentlyTrustedKeySha256,requestedOperation,
+   observedPackageSha256,observedCoordinatorSha256,expectedCommit,now,false).Release;
+ internal static PublicEvidence VerifyPublic(byte[] document,byte[] signature,byte[] publicKeySpki,string independentlyTrustedKeySha256,
+  InstallerCoordinatorCandidate.Operation requestedOperation,string observedPackageSha256,string observedCoordinatorSha256,
+  string expectedCommit,DateTimeOffset now)
+  =>VerifyCore(document,signature,publicKeySpki,independentlyTrustedKeySha256,requestedOperation,
+   observedPackageSha256,observedCoordinatorSha256,expectedCommit,now,true);
+ static PublicEvidence VerifyCore(byte[] document,byte[] signature,byte[] publicKeySpki,string independentlyTrustedKeySha256,
+  InstallerCoordinatorCandidate.Operation requestedOperation,string observedPackageSha256,string observedCoordinatorSha256,
+  string expectedCommit,DateTimeOffset now,bool publicFormat)
  {
   Require(document.Length is >0 and <=16384&&signature.Length==64&&publicKeySpki.Length is >0 and <=512);
   Require(Hex(independentlyTrustedKeySha256,64)&&Hash(publicKeySpki)==independentlyTrustedKeySha256);
@@ -61,8 +75,10 @@ internal static class InstallerReleaseEvidence
   Require(root.ValueKind==JsonValueKind.Object);
   var names=root.EnumerateObject().Select(x=>x.Name).ToArray();
   string[] expected=["format","product","operation","commit","inventory","previousInventory","uninstallerSha256","packageSha256","coordinatorSha256","notBeforeUnix","expiresUnix"];
+  string[] publisherFields=["desktopSha256","packagePublisherSha256","coordinatorPublisherSha256","uninstallerPublisherSha256","desktopPublisherSha256"];
+  if(publicFormat)expected=[..expected,..publisherFields];
   Require(names.Length==expected.Length&&names.ToHashSet(StringComparer.Ordinal).SetEquals(expected));
-  Require(ReadString(root,"format")=="CRC-Detached-Installer-Evidence-v1"&&ReadString(root,"product")=="CRC.PracticeManager.win-x64");
+  Require(ReadString(root,"format")==(publicFormat?"CRC-Detached-Installer-Evidence-v2":"CRC-Detached-Installer-Evidence-v1")&&ReadString(root,"product")=="CRC.PracticeManager.win-x64");
   var action=InstallerCoordinatorCandidate.Parse([ReadString(root,"operation")]);
   Require(action==requestedOperation);
   var previous=root.GetProperty("previousInventory");
@@ -75,6 +91,11 @@ internal static class InstallerReleaseEvidence
   var start=ReadLong(root,"notBeforeUnix");var end=ReadLong(root,"expiresUnix");var current=now.ToUnixTimeSeconds();
   // Limit validity to 30 days and avoid arithmetic overflow.
   Require(start>=0&&end<=253402300799L&&end>start&&end-start<=30L*86400&&current>=start&&current<end);
-  return new(plan,commit,package,coordinator,start,end);
+  var release=new Evidence(plan,commit,package,coordinator,start,end);
+  // V1 remains for existing isolated review only; it cannot qualify as V2.
+  if(!publicFormat)return new(release,"","","","","");
+  var fields=publisherFields.Select(name=>ReadString(root,name)).ToArray();
+  Require(fields.All(value=>Hex(value,64)));
+  return new(release,fields[0],fields[1],fields[2],fields[3],fields[4]);
  }
 }
