@@ -95,7 +95,8 @@ public static class InstalledVersionSelectionCandidate
  // reviewed payload and helper digests; no executable is invoked here.
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
  internal static InstalledProgramBoundary InstallFreshRegistered(string localAppData,string candidate,string extractedDirectory,
-  byte[] inventoryBytes,string uninstallerSource,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
+  byte[] inventoryBytes,string uninstallerSource,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
+  InstalledReleaseAuthorization.LaunchRecord? launchRecord=null)
  {
   var profile=LocalStoragePath.DirectoryPath(localAppData);
   var source=LocalStoragePath.DirectoryPath(extractedDirectory);
@@ -128,6 +129,9 @@ public static class InstalledVersionSelectionCandidate
    if(verified.Length!=input.Length||Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(verified)).ToLowerInvariant()!=expectedUninstallerHash)
     throw new ArgumentException("Staged uninstaller content requires review.");
   StageUnderLease(boundary,null,candidate,source,raw);
+  // Normal installed startup requires the independent launch record.
+  // Persist before registration and before releasing the interruption marker.
+  launchRecord?.Persist(boundary,candidate);
   RegisterUnderLease(boundary,candidate,expectedUninstallerHash,parent,shortcutDirectory);
   return boundary;
  }

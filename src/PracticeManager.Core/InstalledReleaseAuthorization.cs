@@ -8,7 +8,8 @@ namespace PracticeManager.Core;
 // No production anchor has been provisioned in this revision.
 public sealed class InstalledReleaseAuthorization : IDisposable
 {
- static readonly string TrustedProjectKeySha256="";
+ internal static readonly string TrustedProjectKeySha256="";
+ internal static bool TrustProvisioned=>Digest(TrustedProjectKeySha256);
  readonly IDisposable lease;
  bool disposed;
  public string Profile {get;}
@@ -48,6 +49,44 @@ public sealed class InstalledReleaseAuthorization : IDisposable
   var commit=Read("commit");var inventory=Read("inventory");var desktop=Read("desktopSha256");var publisher=Read("desktopPublisherSha256");
   Require(commit.Length==40&&commit.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')&&inventory==expectedInventory&&Digest(desktop)&&Digest(publisher));
   return new(commit,inventory,desktop,publisher);
+ }
+ // Carry the exact authenticated launch record through the installation
+ // transaction. Copies are private and rechecked before persistence.
+ internal sealed class LaunchRecord
+ {
+  readonly byte[] document,signature,spki;
+  internal Binding Reviewed {get;}
+  internal LaunchRecord(byte[] document,byte[] signature,byte[] spki,string inventory)
+  {
+   this.document=document.ToArray();this.signature=signature.ToArray();this.spki=spki.ToArray();
+   Reviewed=Verify(this.document,this.signature,this.spki,TrustedProjectKeySha256,inventory);
+  }
+  internal void Match(InstallerReleaseEvidence.PublicEvidence release)
+  {
+   Require(Reviewed.Commit==release.Release.Commit&&Reviewed.Inventory==release.Release.Plan.Version&&
+    Reviewed.DesktopSha256==release.DesktopSha256&&Reviewed.DesktopPublisherSha256==release.DesktopPublisherSha256);
+  }
+  // Must be called under the existing program lease and registration intent,
+  // before the registration routine clears that intent. Never overwrite.
+  internal void Persist(InstalledProgramBoundary boundary,string inventory)
+  {
+   Require(Verify(document,signature,spki,TrustedProjectKeySha256,inventory)==Reviewed);
+   var executable=Path.Combine(boundary.ReviewExistingVersion(inventory),"CRC.PracticeManager.exe");
+   InstallerExecutableAuthenticity.Review(executable,Reviewed.DesktopSha256,Reviewed.DesktopPublisherSha256);
+   InstalledPayloadVerification.Verify(boundary,inventory);
+   var manifests=LocalStoragePath.DirectoryPath(Path.Combine(boundary.ProgramRoot,"manifests"));
+   Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(manifests));
+   var basis=Path.Combine(manifests,inventory+".launch");
+   var records=new[]{(Path:basis+".json",Bytes:document,Max:16384),(Path:basis+".sig",Bytes:signature,Max:64),(Path:basis+".spki",Bytes:spki,Max:512)};
+   foreach(var row in records)_=LocalStoragePath.FilePath(row.Path,mustExist:false,mustBeNew:true,rejectSidecars:true);
+   foreach(var row in records)
+   {
+    using(var stream=new FileStream(row.Path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+    {stream.Write(row.Bytes);stream.Flush(true);}
+    Require(ReadBounded(row.Path,row.Max).SequenceEqual(row.Bytes));
+   }
+   Require(Verify(ReadBounded(basis+".json",16384),ReadBounded(basis+".sig",64),ReadBounded(basis+".spki",512),TrustedProjectKeySha256,inventory)==Reviewed);
+  }
  }
  // Called only from ordinary installed startup. The returned object owns
  // the existing program launch lease for the entire application lifetime.

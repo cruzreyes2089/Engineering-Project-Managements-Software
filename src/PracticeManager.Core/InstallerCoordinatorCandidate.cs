@@ -22,6 +22,57 @@ public static class InstallerCoordinatorCandidate
    _=>throw new ArgumentException("Unsupported installer operation.")
   };
  }
+ // Production fresh-install integration. The same process that owns the
+ // sealed extraction must call this after independently qualifying the
+ // parent/child handoff. A detached release and launch record must match.
+ // The public entrypoint below remains held pending that dispatch wiring.
+ [SupportedOSPlatform("windows")]
+ internal static void InstallAuthorizedFresh(InstallerExtractionReservation reservation,
+  byte[] releaseDocument,byte[] releaseSignature,byte[] projectSpki,
+  byte[] launchDocument,byte[] launchSignature,string packagePath)
+ {
+  if(!InstalledReleaseAuthorization.TrustProvisioned)
+   throw new ArgumentException("Production release trust not provisioned.");
+  var coordinator=LocalStoragePath.FilePath(Environment.ProcessPath??throw new InvalidOperationException(),mustExist:true,rejectSidecars:true);
+  if(!string.Equals(Path.GetFileName(coordinator),"CRC.InstallerCoordinator.exe",StringComparison.OrdinalIgnoreCase))
+   throw new ArgumentException("Executing coordinator identity requires review.");
+  var raw=ReadBoundedInventory(Path.Combine(reservation.Envelope,"inventory.json"));
+  var inventory=Convert.ToHexString(SHA256.HashData(raw)).ToLowerInvariant();
+  var launch=new InstalledReleaseAuthorization.LaunchRecord(launchDocument,launchSignature,projectSpki,inventory);
+  var pin=InstalledReleaseAuthorization.TrustedProjectKeySha256;
+  var now=DateTimeOffset.UtcNow;
+  var release=InstallerReleaseEvidence.VerifyPublicArtifacts(releaseDocument,releaseSignature,projectSpki,pin,
+    Operation.Fresh,packagePath,coordinator,launch.Reviewed.Commit,now);
+  launch.Match(release);
+  _=InstallerIntegrationReview.ReviewPublic(reservation,Operation.Fresh,releaseDocument,releaseSignature,projectSpki,pin,
+    packagePath,coordinator,launch.Reviewed.Commit,now,null);
+  // Retain executable read leases throughout the installation mutation.
+  var helper=Path.Combine(reservation.Envelope,"CRC.Uninstall.exe");
+  var source=Path.Combine(reservation.Envelope,"payload");
+  using var packageLease=new InstallerExecutableAuthenticity.ArtifactLease(packagePath,release.Release.PackageSha256);
+  using var selfLease=new InstallerExecutableAuthenticity.ArtifactLease(coordinator,release.Release.CoordinatorSha256);
+  using var helperLease=new InstallerExecutableAuthenticity.ArtifactLease(helper,release.Release.Plan.UninstallerSha256);
+  using var desktopLease=new InstallerExecutableAuthenticity.ArtifactLease(Path.Combine(source,"CRC.PracticeManager.exe"),release.DesktopSha256);
+  packageLease.ReviewPublisher(release.PackagePublisherSha256);
+  selfLease.ReviewPublisher(release.CoordinatorPublisherSha256);
+  helperLease.ReviewPublisher(release.UninstallerPublisherSha256);
+  desktopLease.ReviewPublisher(release.DesktopPublisherSha256);
+  _=reservation.ReviewForHandoff(release.Release,DateTimeOffset.UtcNow);
+  var profile=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+  var shortcuts=LocalStoragePath.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.Programs));
+  // A fresh install is not a recovery or upgrade path. Refuse retained
+  // workspace state rather than opening or reinitializing business records.
+  foreach(var name in new[]{"CRC Practice Manager DATA","CRC Practice Manager WORKSPACE"})
+  {
+   try{_=File.GetAttributes(Path.Combine(profile,name));throw new ArgumentException("Existing workspace requires the reviewed recovery or upgrade route.");}
+   catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+  }
+  using var hive=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64);
+  using var parent=hive.OpenSubKey(WindowsRegistrationCandidate.UninstallParent,true)
+   ??throw new InvalidOperationException("Windows registration parent unavailable.");
+  _=InstalledVersionSelectionCandidate.InstallFreshRegistered(profile,inventory,source,raw,helper,
+    release.Release.Plan.UninstallerSha256,parent,shortcuts,launch);
+ }
  // There is no approved release in this revision. This decision cannot be
  // overridden by command line, environment variable, registry or local file.
  static ReviewedPlan? ApprovedRelease(Operation action)=>null;
