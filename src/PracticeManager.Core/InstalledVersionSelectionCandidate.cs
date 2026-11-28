@@ -178,21 +178,86 @@ public static class InstalledVersionSelectionCandidate
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
  internal static void UpgradeRegisteredInstallation(InstalledProgramBoundary boundary,string expectedPrevious,string candidate,
   string extractedDirectory,byte[] inventoryBytes,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
+  =>UpgradeRegisteredCore(boundary,expectedPrevious,candidate,extractedDirectory,inventoryBytes,parent,shortcutDirectory,null,null);
+
+ // A new helper is optional only in this held backend; its exact approved
+ // digest must originate in separately authenticated release evidence.
+ [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+ internal static void UpgradeRegisteredWithReviewedHelper(InstalledProgramBoundary boundary,string expectedPrevious,string candidate,
+  string extractedDirectory,byte[] inventoryBytes,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
+  string newHelperSource,string newHelperHash)
+ {
+  if(string.IsNullOrEmpty(newHelperSource)||newHelperHash is not {Length:64}||
+     newHelperHash.Any(c=>c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+   throw new ArgumentException("Exact replacement helper identity required.");
+  UpgradeRegisteredCore(boundary,expectedPrevious,candidate,extractedDirectory,inventoryBytes,parent,shortcutDirectory,newHelperSource,newHelperHash);
+ }
+ static void ReviewHelperBytes(FileStream stream,string expected)
+ {
+  stream.Position=0;
+  var length=stream.Length;
+  if(length is <=0 or >250L*1024*1024||
+     Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant()!=expected||stream.Length!=length)
+   throw new ArgumentException("Uninstaller content requires review.");
+  stream.Position=0;
+ }
+ [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+ static void UpgradeRegisteredCore(InstalledProgramBoundary boundary,string expectedPrevious,string candidate,
+  string extractedDirectory,byte[] inventoryBytes,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,
+  string? newHelperSource,string? newHelperHash)
  {
   using var lease=boundary.AcquireExistingLease();
   NoPending(boundary);
   if(Current(boundary)!=expectedPrevious)throw new ArgumentException("Selected program changed.");
   var receipt=ReadRegistration(boundary,expectedPrevious);
   WindowsRegistrationCandidate.VerifyOwnedRegistration(boundary,parent,shortcutDirectory,receipt);
-  // Complete non-mutating preflight before starting the transaction. Keep
-  // one outer pending record across staging, selection and registration.
   var raw=inventoryBytes.ToArray();
   ReviewStagePreconditions(boundary,expectedPrevious,candidate,extractedDirectory,raw);
+  // Preflight all new input before writing a pending marker. Hold the source
+  // open with no write/delete sharing until the new helper is staged.
+  string? helperSource=null;
+  if(newHelperSource!=null)
+  {
+   helperSource=LocalStoragePath.FilePath(newHelperSource,mustExist:true,rejectSidecars:true);
+   if(ProjectFolderPolicy.Overlaps(helperSource,boundary.ProgramRoot)||
+      ProjectFolderPolicy.Overlaps(helperSource,LocalStoragePath.DirectoryPath(extractedDirectory))||
+      newHelperHash==receipt.UninstallerHash)
+    throw new ArgumentException("Use a separate, distinct reviewed replacement helper.");
+  }
+  using var source=helperSource==null?null:new FileStream(helperSource,FileMode.Open,FileAccess.Read,FileShare.Read);
+  if(source!=null)ReviewHelperBytes(source,newHelperHash!);
+  string? staged=null,retained=null;
+  if(source!=null)
+  {
+   staged=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"helper-staging-"+Guid.NewGuid().ToString("N")+".bin"),mustExist:false,mustBeNew:true,rejectSidecars:true);
+   retained=LocalStoragePath.FilePath(Path.Combine(boundary.ProgramRoot,"helper-history-"+Guid.NewGuid().ToString("N")+".bin"),mustExist:false,mustBeNew:true,rejectSidecars:true);
+  }
+  // One outer intent covers both executable replacement and registration.
   WriteNew(boundary,"registration-pending.txt",candidate);
+  if(source!=null)
+  {
+   using(var output=new FileStream(staged!,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+   {source.CopyTo(output);output.Flush(true);}
+   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(staged!))throw new ArgumentException("Replacement helper permissions require review.");
+   using var check=new FileStream(staged!,FileMode.Open,FileAccess.Read,FileShare.Read);
+   ReviewHelperBytes(check,newHelperHash!);
+  }
   StageUnderLease(boundary,expectedPrevious,candidate,extractedDirectory,raw);
   WindowsRegistrationCandidate.RemoveOwnedRegistration(boundary,parent,shortcutDirectory,receipt);
   ArchiveRegistration(boundary,receipt);
-  var replacement=WindowsRegistrationCandidate.RegisterFresh(boundary,candidate,receipt.UninstallerHash,parent,shortcutDirectory);
+  if(source!=null)
+  {
+   var old=LocalStoragePath.FilePath(receipt.Uninstaller,mustExist:true,rejectSidecars:true);
+   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(old))throw new ArgumentException("Installed helper permissions require review.");
+   using(var oldStream=new FileStream(old,FileMode.Open,FileAccess.Read,FileShare.Read))ReviewHelperBytes(oldStream,receipt.UninstallerHash);
+   File.Move(old,retained!,false);
+   using(var previous=new FileStream(retained!,FileMode.Open,FileAccess.Read,FileShare.Read))ReviewHelperBytes(previous,receipt.UninstallerHash);
+   File.Move(staged!,old,false);
+   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(old))throw new ArgumentException("Replacement helper permissions require review.");
+   using var installed=new FileStream(old,FileMode.Open,FileAccess.Read,FileShare.Read);
+   ReviewHelperBytes(installed,newHelperHash!);
+  }
+  var replacement=WindowsRegistrationCandidate.RegisterFresh(boundary,candidate,newHelperHash??receipt.UninstallerHash,parent,shortcutDirectory);
   var path=LocalStoragePath.FilePath(ReceiptPath(boundary),mustExist:false,mustBeNew:true,rejectSidecars:true);
   using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
   {stream.Write(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(replacement));stream.Flush(true);}

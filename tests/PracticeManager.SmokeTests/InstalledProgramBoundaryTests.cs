@@ -471,7 +471,20 @@ internal static class InstalledProgramBoundaryTests
      var reinstalledReceipt=System.Text.Json.JsonSerializer.Deserialize<WindowsRegistrationCandidate.Registration>(File.ReadAllBytes(Path.Combine(installed.ProgramRoot,"registration-receipt.json")))!;
      WindowsRegistrationCandidate.VerifyOwnedRegistration(installed,registry,integratedShortcut,reinstalledReceipt);
      check(reinstalledReceipt.Identity==receipt.Identity,"reinstall preserves installation identity");
-     check(InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(installed,extracted.Digest,registry,integratedShortcut)==17,"reinstalled program supports registered removal");
+     var newHelper=Path.Combine(parent,"synthetic-uninstaller-v2.bin");
+     File.WriteAllText(newHelper,"Synthetic replacement uninstaller source, never executed");
+     var newHelperHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(newHelper))).ToLowerInvariant();
+     Refuse(()=>InstalledVersionSelectionCandidate.UpgradeRegisteredWithReviewedHelper(installed,extracted.Digest,upgrade.Digest,upgrade.Source,upgrade.Manifest,registry,integratedShortcut,newHelper,new string('0',64)),"replacement helper digest mismatch refuses upgrade");
+     check(InstalledVersionSelectionCandidate.ReviewCurrent(installed)==extracted.Digest&&!File.Exists(Path.Combine(installed.ProgramRoot,"registration-pending.txt")),"invalid helper leaves prior selection without interruption");
+     Refuse(()=>InstalledVersionSelectionCandidate.UpgradeRegisteredWithReviewedHelper(installed,extracted.Digest,upgrade.Digest,upgrade.Source,upgrade.Manifest,registry,integratedShortcut,receipt.Uninstaller,helperHash),"installed helper cannot be adopted as a replacement source");
+     InstalledVersionSelectionCandidate.UpgradeRegisteredWithReviewedHelper(installed,extracted.Digest,upgrade.Digest,upgrade.Source,upgrade.Manifest,registry,integratedShortcut,newHelper,newHelperHash);
+     var rotated=System.Text.Json.JsonSerializer.Deserialize<WindowsRegistrationCandidate.Registration>(File.ReadAllBytes(Path.Combine(installed.ProgramRoot,"registration-receipt.json")))!;
+     WindowsRegistrationCandidate.VerifyOwnedRegistration(installed,registry,integratedShortcut,rotated);
+     check(rotated.Version==upgrade.Digest&&rotated.UninstallerHash==newHelperHash,"upgrade registration binds new helper and new selected payload");
+     check(File.ReadAllBytes(rotated.Uninstaller).SequenceEqual(File.ReadAllBytes(newHelper)),"installed helper matches exact replacement source");
+     check(File.ReadAllBytes(Directory.EnumerateFiles(installed.ProgramRoot,"helper-history-*.bin").Single()).SequenceEqual(File.ReadAllBytes(helperSource)),"previous helper bytes retained as non-executable-named history");
+     check(InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(installed,upgrade.Digest,registry,integratedShortcut)==17,"upgraded installation supports registered removal with replacement helper");
+
      check(!Directory.Exists(Path.Combine(integratedProfile,"CRC Practice Manager DATA"))&&!Directory.Exists(Path.Combine(integratedProfile,"CRC Practice Manager DEV")),"integrated install and removal create no business database");
     }
     finally{registry.DeleteSubKey(WindowsRegistrationCandidate.ProductKey,false);}
