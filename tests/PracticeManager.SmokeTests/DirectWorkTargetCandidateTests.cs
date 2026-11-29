@@ -131,6 +131,23 @@ internal static class DirectWorkTargetCandidateTests
   check(detail.Summary.Total==270m&&detail.Lines.Count==2&&detail.Lines.Any(x=>x.SourceId==billable)&&admin.CreateInvoiceDraft(draftInput)==draft,"shared invoice draft preserves source IDs, exact pricing and retry");
   Invalid(()=>admin.CreateInvoiceDraft(draftInput with{OperationKey=Guid.NewGuid()}),"direct and planned sources cannot be billed twice");
   check(admin.DecideInvoiceDraft(active,draft,detail.Summary.PayloadHash,false,"Synthetic unsent cancellation")=="Cancelled"&&admin.ReadInvoiceCandidates(active,day).Any(x=>x.SourceId==billable&&x.Status=="Eligible"),"unsent cancellation releases direct allocation under existing rules");
+  var erroneous=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),newAccess,"Correction test",day,20,"Synthetic erroneous time"));
+  check(admin.ReviewWork(erroneous,true,"Synthetic review")=="Approved","direct invalidation fixture approved");
+  Denied(()=>worker.InvalidateApprovedWork(erroneous,"Unauthorized",true),"employee cannot invalidate approved direct time");
+  Invalid(()=>admin.InvalidateApprovedWork(billable,"Allocated fact",true),"cancelled invoice allocation still requires reconciliation evidence");
+  var invalidation=admin.InvalidateApprovedWork(erroneous,"Synthetic duplicate correction",true);
+  check(invalidation.SubmissionId==erroneous&&admin.ReadWorkInvalidation(erroneous)!=null,"direct invalidation preserves independent audit evidence");
+  var correct=new DirectTimeInput(Guid.NewGuid(),newAccess,"Correction test",day,10,"Synthetic corrected time");
+  Invalid(()=>worker.ReplaceDirectTimeCandidate(erroneous,correct with{Activity="Different activity"}),"direct replacement cannot change activity");
+  var replacement=worker.ReplaceDirectTimeCandidate(erroneous,correct);
+  check(worker.ReplaceDirectTimeCandidate(erroneous,correct)==replacement&&worker.ReadMyWorkReplacement(erroneous)?.ReplacementId==replacement,"direct replacement preserves original identity and exact retry");
+  Invalid(()=>worker.ReplaceDirectTimeCandidate(erroneous,correct with{OperationKey=Guid.NewGuid()}),"second direct replacement rejected");
+  var rejected=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),newAccess,"Rejected time",day,12,"Synthetic rejected entry"));
+  check(admin.ReviewWork(rejected,false,"Synthetic correction required")=="Rejected","direct rejected time retained");
+  var corrected=worker.ReplaceDirectTimeCandidate(rejected,new(Guid.NewGuid(),newAccess,"Rejected time",day,8,"Synthetic replacement"));
+  check(worker.ReadMyWorkReplacement(rejected)?.ReplacementId==corrected,"rejected direct time can be replaced once");
+  var correctedReport=admin.ReadProjectOperations(active,day,day);
+  check(correctedReport.ApprovedMinutes==195&&correctedReport.InvalidatedMinutes==20&&correctedReport.RejectedMinutes==12&&correctedReport.PendingMinutes==18,"correction reports preserve history without counting replaced time as approved");
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
