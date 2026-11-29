@@ -27,7 +27,6 @@ try{
  }
  DevelopmentWorkspaceTests.Run(Path.GetDirectoryName(path)!,Check);
  ProductionStorageBoundaryTests.Run(Path.GetDirectoryName(path)!,Check);
- InstalledSchema53Tests.Run(Path.GetDirectoryName(path)!,pw,Check);
  InstalledProgramBoundaryTests.Run(Path.GetDirectoryName(path)!,Check);
  var s=new LocalPractice(path);
  // Inspect actual private application connection, not an independently configured test connection.
@@ -44,6 +43,7 @@ try{
  }
  using(var db=new SqliteConnection($"Data Source={path}")){db.Open(); using var version=db.CreateCommand(); version.CommandText="SELECT sqlite_version()"; var native=Version.Parse(Convert.ToString(version.ExecuteScalar())!); Console.WriteLine($"SQLite runtime: {native}"); Check(native>=new Version(3,50,2),"native SQLite meets GHSA-2m69-gcr7-jv3q fixed-version floor");}
   const string pw="Synthetic-test-passphrase-0001";
+ InstalledSchema53Tests.Run(Path.GetDirectoryName(path)!,pw,Check);
  Check(!s.IsInitialized(),"empty first run");
  Check(!s.CanTestAccountingConnection(),"unauthenticated accounting diagnostic denied");
  Denied(()=>s.SearchClients(""),"unauthenticated list denied");
