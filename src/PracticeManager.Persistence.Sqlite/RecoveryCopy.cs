@@ -31,11 +31,11 @@ public sealed partial class LocalPractice
   var folder=Path.GetDirectoryName(target)??throw new ArgumentException("Choose an existing folder.");
   if(!Directory.Exists(folder)||File.Exists(target)||Directory.Exists(target))throw new ArgumentException("Choose a new file in an existing folder; existing files are never overwritten.");
   using var c=Open();
-  long actor;long schema;EffortBudgetVerification? budget=null;DocumentRegisterWitness? documentRegister=null;
+  long actor;long schema;string? firmPolicy=null;EffortBudgetVerification? budget=null;DocumentRegisterWitness? documentRegister=null;
   using(var t=c.BeginTransaction(deferred:false)){
    actor=Require(c,t,"Administration.RecoveryCopy");
    schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
-   if(schema is not (47 or 48 or 49))throw new ArgumentException("Unsupported recovery schema.");
+   if(schema is not (47 or 48 or 49 or 50))throw new ArgumentException("Unsupported recovery schema.");if(schema==50)firmPolicy=VerifyFirmComplianceLayout(c,t);
    Audit(c,t,actor,"RecoveryCopyRequested","Firm",1);
    t.Commit();
   }
@@ -52,7 +52,7 @@ public sealed partial class LocalPractice
      if(generation!=sessionGeneration||Require(copy,t,"Administration.RecoveryCopy")!=actor)throw new UnauthorizedAccessException();
      _=HistoricalRows(copy,t); // Refuse incomplete or inconsistent sealed archive before publishing.
      if(Convert.ToInt64(Scalar(copy,t,"PRAGMA user_version"))!=schema)throw new InvalidOperationException("Recovery schema changed.");
-     if(schema>=48){EffortBudgetMigrationCandidate.VerifyLayout(copy,t);budget=EffortBudgetStore.VerifyDatabase(copy,t);}
+     if(schema is 48 or 49){EffortBudgetMigrationCandidate.VerifyLayout(copy,t);budget=EffortBudgetStore.VerifyDatabase(copy,t);}if(schema==50&&VerifyFirmComplianceLayout(copy,t)!=firmPolicy)throw new InvalidOperationException("Recovery policy changed.");
      if(schema==49){DocumentRegisterMigrationCandidate.VerifyLayout(copy,t);documentRegister=DocumentRegisterVerification.Verify(copy,t);}
      if(productionFixtureLayout!=null)
      {
@@ -71,7 +71,8 @@ public sealed partial class LocalPractice
     using(var q=copy.CreateCommand()){q.CommandText="VACUUM";q.ExecuteNonQuery();}
     using(var q=copy.CreateCommand()){q.CommandText="PRAGMA integrity_check";using var r=q.ExecuteReader();if(!r.Read()||r.GetString(0)!="ok"||r.Read())throw new InvalidOperationException("Recovery integrity check failed.");}
     using(var q=copy.CreateCommand()){q.CommandText="PRAGMA foreign_key_check";using var r=q.ExecuteReader();if(r.Read())throw new InvalidOperationException("Recovery foreign-key check failed.");}
-    if(schema>=48){using var t=copy.BeginTransaction(deferred:true);EffortBudgetMigrationCandidate.VerifyLayout(copy,t);if(EffortBudgetStore.VerifyDatabase(copy,t)!=budget)throw new InvalidOperationException("Recovery budget history changed during isolation.");
+    if(schema==50){using var t=copy.BeginTransaction(deferred:true);if(VerifyFirmComplianceLayout(copy,t)!=firmPolicy)throw new InvalidOperationException("Recovery policy changed during isolation.");}
+    if(schema is 48 or 49){using var t=copy.BeginTransaction(deferred:true);EffortBudgetMigrationCandidate.VerifyLayout(copy,t);if(EffortBudgetStore.VerifyDatabase(copy,t)!=budget)throw new InvalidOperationException("Recovery budget history changed during isolation.");
      if(schema==49){DocumentRegisterMigrationCandidate.VerifyLayout(copy,t);if(DocumentRegisterVerification.Verify(copy,t)!=documentRegister)throw new InvalidOperationException("Recovery document register changed during isolation.");}}
    }
    string hash;long bytes;

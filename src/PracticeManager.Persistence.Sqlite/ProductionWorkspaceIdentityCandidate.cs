@@ -15,10 +15,11 @@ internal static class ProductionWorkspaceIdentityCandidate
  internal static void VerifyRecoveryIdentity(SqliteConnection c,SqliteTransaction? tx,string expected)
  {
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"))!=RecoveryApplicationId||
-     Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))!=BaseSchema||
+     Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")) is not (47 or 50)||
      Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM production_workspace_identity"))!=1||
      Scalar(c,tx,"SELECT workspace_id FROM production_workspace_identity WHERE singleton=1") is not string actual||actual!=expected)
    throw new ArgumentException("Recovery copy belongs to a different workspace or format.");
+  if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==50)_=LocalPractice.VerifyFirmComplianceLayout(c,tx);
  }
  const int BaseSchema=47;
  static string Marker(Guid id)=>MarkerPrefix+id.ToString("N");
@@ -57,11 +58,12 @@ internal static class ProductionWorkspaceIdentityCandidate
  internal static void VerifyConnectionIdentity(SqliteConnection c,SqliteTransaction? tx,string expected)
  {
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"))!=ApplicationId||
-     Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))!=BaseSchema||
+     Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")) is not (47 or 50)||
      Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='production_workspace_identity'"))!=1||
      Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM production_workspace_identity"))!=1||
      Scalar(c,tx,"SELECT workspace_id FROM production_workspace_identity WHERE singleton=1") is not string actual||actual!=expected)
    throw new ArgumentException("Production database identity or schema changed.");
+  if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==50)_=LocalPractice.VerifyFirmComplianceLayout(c,tx);
  }
  // Explicit schema-specific review for isolated upgrade/recovery qualification.
  // Normal startup and existing recovery routes retain their schema-47 gate.

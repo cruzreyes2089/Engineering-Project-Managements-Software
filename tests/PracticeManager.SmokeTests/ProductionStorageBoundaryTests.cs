@@ -235,7 +235,7 @@ internal static class ProductionStorageBoundaryTests
    File.Delete(Path.Combine(startupProjects,"existing.txt")); // disposable test only
    var firstRun=ProductionWorkspaceStartupCandidate.CreateNew(startupProfile,startupProjects,startupBackups);
    check(!firstRun.Service.IsInitialized(),"first-run fixed profile creates blank company workspace");
-   firstRun.Service.Bootstrap("Independent synthetic firm","owner",pw,"ENG");
+   firstRun.Service.BootstrapConfiguredFirm("Independent synthetic firm","owner",pw,"ENG","Standard");
    check(firstRun.Service.Login("owner",pw)&&firstRun.Service.FirmName()=="Independent synthetic firm","first-run retains operator-supplied company and credentials");
    firstRun.Service.Logout();
    var startupDatabase=Path.Combine(startupData,"practice.db");
@@ -244,6 +244,9 @@ internal static class ProductionStorageBoundaryTests
    check(File.ReadAllBytes(startupDatabase).SequenceEqual(startupBytes),"repeat first-run preserves database bytes");
    var firstReopen=ProductionWorkspaceStartupCandidate.Reopen(startupProfile);
    check(firstReopen.Identity==firstRun.Identity&&firstReopen.Service.IsInitialized()&&firstReopen.Service.Login("owner",pw),"fixed startup reopens original company");
+   check(firstReopen.Service.ReadFirmComplianceMode()=="Standard","first-run standard policy persists across ordinary reopen");
+   var standardBackup=firstReopen.Service.CreateConfiguredAcceptanceBackup();var standardRestore=firstReopen.Service.VerifyConfiguredAcceptanceBackup(standardBackup.Path,standardBackup.Sha256);
+   check(standardRestore.Sha256==standardBackup.Sha256&&standardRestore.Projects==0,"standard workspace backup and isolated restore verified");
    firstReopen.Service.Logout();
    Directory.Move(startupBackups,startupBackups+"-offline");
    check(ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Identity==firstRun.Identity,"offline backup does not redirect or recreate workspace");
