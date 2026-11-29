@@ -41,8 +41,7 @@ public sealed partial class LocalPractice
  public ConfiguredFolderPreferences ReadConfiguredFolderPreferences()
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);
-  if(!Can("Administration.Manage")){RequireProjectView(c,t);Require(c,t,"Projects.Setup");}
-  else RequireAdministration(c,t);
+  try{RequireAdministration(c,t);}catch(UnauthorizedAccessException){RequireProjectView(c,t);Require(c,t,"Projects.Setup");}
   return LoadFolderPreferences();
  }
  public string ReadConfiguredProjectRoot()
@@ -77,7 +76,7 @@ public sealed partial class LocalPractice
    if(OperationalState(c,t,project)!="Active"||!ConflictCleared(c,t,project))throw new ArgumentException("Current authorized active project required.");
   }
   var settings=ReadConfiguredFolderPreferences();if(!settings.Automatic)return "Automatic folder creation is disabled.";
-  var result=SetupProductionFixtureFolders(project,settings.Template);
+  var result=SetupProductionFixtureFolders(project,settings.Template,true,settings.Revision);
   return $"Project folders ready: {result.ProjectDirectory}";
  }
 }
