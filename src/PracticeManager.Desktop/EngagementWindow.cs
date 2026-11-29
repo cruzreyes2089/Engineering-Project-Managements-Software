@@ -5,8 +5,20 @@ using System.Windows.Data;
 using PracticeManager.Core;
 using PracticeManager.Persistence;
 namespace PracticeManager.Desktop;
+// Keep a modal wrapper for callers outside the primary shell; the shell hosts the page directly.
 internal sealed class EngagementWindow:Window
 {
+ public EngagementWindow(LocalPractice service)
+ {
+  Title="Projects & proposals";Width=1060;Height=650;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Content=new EngagementPage(service,this);
+ }
+}
+internal sealed class EngagementPage:UserControl
+{
+ readonly Window owner;
+ public bool HasOpenProposalForm=>!ReferenceEquals(proposalBody.Content,proposals);
+ public void RefreshPage(){if(!HasOpenProposalForm)Refresh();}
  readonly LocalPractice service;
  readonly DataGrid proposals=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
  readonly DataGrid projects=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
@@ -18,9 +30,9 @@ internal sealed class EngagementWindow:Window
  readonly StackPanel proposalTools=new();
  TabItem? projectTab;
  readonly Button edit=new(){Content="Edit draft"},issue=new(){Content="Record issued"},accept=new(){Content="Record accepted / create project"},reject=new(){Content="Record rejected"},snapshot=new(){Content="View issued proposal"};
- public EngagementWindow(LocalPractice service)
+ public EngagementPage(LocalPractice service,Window owner)
  {
-  this.service=service;Title="Projects & proposals";Width=1060;Height=650;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  this.service=service;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var header=new StackPanel();
   header.Children.Add(new TextBlock{Text="Projects & proposals",FontSize=24,FontWeight=FontWeights.SemiBold});
   header.Children.Add(new TextBlock{Text="Track proposals prepared outside the application. Record issue and acceptance to create a pending project; review the agreement before starting work.",TextWrapping=TextWrapping.Wrap});
@@ -33,8 +45,8 @@ internal sealed class EngagementWindow:Window
   var create=new Button{Content="New proposal",IsEnabled=service.Can("Engagements.Edit")&&service.Can("Engagements.View")&&service.Can("Clients.View")};
   var refresh=new Button{Content="Refresh"};create.Click+=(_,_)=>Run(()=>Edit(null));edit.Click+=(_,_)=>Run(()=>Edit(Selected()));issue.Click+=(_,_)=>Run(Issue);accept.Click+=(_,_)=>Run(()=>Decision(true));reject.Click+=(_,_)=>Run(()=>Decision(false));snapshot.Click+=(_,_)=>Run(()=>ShowSnapshot(Selected()));refresh.Click+=(_,_)=>Refresh();
   var compliance=new Button{Content="Conflict review",IsEnabled=service.Can("Compliance.View")};compliance.Click+=(_,_)=>Run(()=>{var d=Selected();if(d.State!="Draft")throw new ArgumentException("Select draft.");ShowProposalTask(new ConflictReviewPanel(service,d.Id,d.Revision,ReturnToProposals,()=>Run(UpdateButtons)));});
-  var reviewDoc=new Button{Content="Save review copy",IsEnabled=service.Can("Engagements.Export")};reviewDoc.Click+=(_,_)=>Run(()=>{var x=Selected();ReviewDocumentSave.Save(this,"proposal-review.docx",()=>service.PrepareProposalReviewDocx(x.Id,x.Revision,x.SnapshotHash));});
-  var history=new Button{Content="Review document history",IsEnabled=service.Can("Engagements.Export")};history.Click+=(_,_)=>Run(()=>{var x=Selected();new ReviewDocumentHistoryWindow(()=>service.ReadProposalReviewDocuments(x.Id),d=>service.RetrieveProposalReviewDocument(x.Id,d.Id,d.Sha256)){Owner=this}.ShowDialog();});
+  var reviewDoc=new Button{Content="Save review copy",IsEnabled=service.Can("Engagements.Export")};reviewDoc.Click+=(_,_)=>Run(()=>{var x=Selected();ReviewDocumentSave.Save(owner,"proposal-review.docx",()=>service.PrepareProposalReviewDocx(x.Id,x.Revision,x.SnapshotHash));});
+  var history=new Button{Content="Review document history",IsEnabled=service.Can("Engagements.Export")};history.Click+=(_,_)=>Run(()=>{var x=Selected();new ReviewDocumentHistoryWindow(()=>service.ReadProposalReviewDocuments(x.Id),d=>service.RetrieveProposalReviewDocument(x.Id,d.Id,d.Sha256)){Owner=owner}.ShowDialog();});
   foreach(var b in new[]{create,edit,compliance,issue,accept,reject,refresh}){b.Margin=new Thickness(2);buttons.Children.Add(b);}
   var proposalExtra=new WrapPanel();foreach(var b in new[]{reviewDoc,history,snapshot}){b.Margin=new Thickness(2);proposalExtra.Children.Add(b);}
   proposalTools.Children.Add(buttons);proposalTools.Children.Add(nextStep);proposalTools.Children.Add(new Expander{Header="Proposal copies and history",Content=proposalExtra,IsExpanded=false});
@@ -44,14 +56,14 @@ internal sealed class EngagementWindow:Window
   if(service.Can("Engagements.View")&&service.Can("Clients.View"))tabs.Items.Add(new TabItem{Header="Proposals",Content=pp});
   var projectPanel=new DockPanel();var openProject=new Button{Content="Open project",Margin=new Thickness(2),IsEnabled=false};
   projects.SelectionChanged+=(_,_)=>openProject.IsEnabled=projects.SelectedItem is PendingProject;
-  openProject.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is PendingProject p){new ProjectHandoffWindow(service,p.Id){Owner=this}.ShowDialog();Refresh();}});
+  openProject.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is PendingProject p){new ProjectHandoffWindow(service,p.Id){Owner=owner}.ShowDialog();Refresh();}});
   var actions=new WrapPanel();actions.Children.Add(new TextBlock{Text="Project status:",VerticalAlignment=VerticalAlignment.Center});actions.Children.Add(projectState);actions.Children.Add(openProject);
   var plan=new Button{Content="Tasks & schedule",Margin=new Thickness(2)};plan.IsEnabled=service.Can("Projects.Plan")&&service.Can("Employees.View");
-  plan.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectPlanningWindow(service,p.Id){Owner=this}.ShowDialog();});
+  plan.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectPlanningWindow(service,p.Id){Owner=owner}.ShowDialog();});
   actions.Children.Add(plan);
   var documents=new Button{Content="Document register (optional)",Margin=new Thickness(2),IsEnabled=false};
-  documents.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectDocumentsWindow(service,p.Id){Owner=this}.ShowDialog();});
-  var folderTemplate=new Button{Content="Preview folder template",Margin=new Thickness(2)};folderTemplate.Click+=(_,_)=>Run(()=>new ProjectFolderTemplateWindow(){Owner=this}.ShowDialog());if(!service.IsProductionAcceptance)actions.Children.Add(folderTemplate);
+  documents.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectDocumentsWindow(service,p.Id){Owner=owner}.ShowDialog();});
+  var folderTemplate=new Button{Content="Preview folder template",Margin=new Thickness(2)};folderTemplate.Click+=(_,_)=>Run(()=>new ProjectFolderTemplateWindow(){Owner=owner}.ShowDialog());if(!service.IsProductionAcceptance)actions.Children.Add(folderTemplate);
   var folderPath=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(2,4,2,4)};
   var openFolder=new Button{Content="Open project folder",Margin=new Thickness(2),IsEnabled=false};
   var createFolder=new Button{Content="Create project folders",Margin=new Thickness(2),IsEnabled=false};
@@ -60,7 +72,7 @@ internal sealed class EngagementWindow:Window
    actions.Children.Add(openFolder);
    if(service.Can("Projects.Setup"))actions.Children.Add(createFolder);
    openFolder.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");var path=service.ReadConfiguredProjectFolder(p.Id)??throw new ArgumentException("Project folders have not been created.");System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo{FileName=path,UseShellExecute=true});});
-   createFolder.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectFolderTemplateWindow(service,p.Id,p.ReportLabel){Owner=this}.ShowDialog();UpdateFolder();});
+   createFolder.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectFolderTemplateWindow(service,p.Id,p.ReportLabel){Owner=owner}.ShowDialog();UpdateFolder();});
   }
   void UpdateFolder()
   {
@@ -73,14 +85,14 @@ internal sealed class EngagementWindow:Window
    }catch(UnauthorizedAccessException){folderPath.Text="Project folder access denied.";}catch(Exception){folderPath.Text="Project folder unavailable; review storage configuration.";}
   }
   var quality=new Button{Content="QA/QC and scope",Margin=new Thickness(2),IsEnabled=service.Can("QA.View")};
-  quality.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectQualityWindow(service,p.Id){Owner=this}.ShowDialog();});actions.Children.Add(quality);
+  quality.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectQualityWindow(service,p.Id){Owner=owner}.ShowDialog();});actions.Children.Add(quality);
   void UpdateProjectActions(){var selected=projects.SelectedItem is PendingProject;openProject.IsEnabled=selected;plan.IsEnabled=selected&&service.Can("Projects.Plan")&&service.Can("Employees.View");documents.IsEnabled=selected&&service.Can("Documents.View");quality.IsEnabled=selected&&service.Can("QA.View");}
   projects.SelectionChanged+=(_,_)=>Run(()=>{UpdateProjectActions();UpdateFolder();});UpdateProjectActions();UpdateFolder();
   var projectTools=new StackPanel();projectTools.Children.Add(actions);if(service.IsProductionAcceptance)projectTools.Children.Add(folderPath);
-  if(service.Can("Documents.View")&&service.Can("Projects.View")&&service.Can("Clients.View")){var optional=new StackPanel();optional.Children.Add(new TextBlock{Text="Use only if a project needs formal file and revision tracking. Ordinary project files stay in your project folders.",TextWrapping=TextWrapping.Wrap});optional.Children.Add(documents);if(service.IsDocumentAcceptance&&service.Can("Administration.Manage")){var sendOuts=new WrapPanel();WorkWindowFields.Button(sendOuts,"Send Outs history (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new TransmittalAcceptanceWindow(service,p.Id){Owner=this}.ShowDialog();}));optional.Children.Add(sendOuts);}projectTools.Children.Add(new Expander{Header="Optional document management",Content=optional,IsExpanded=false});}
+  if(service.Can("Documents.View")&&service.Can("Projects.View")&&service.Can("Clients.View")){var optional=new StackPanel();optional.Children.Add(new TextBlock{Text="Use only if a project needs formal file and revision tracking. Ordinary project files stay in your project folders.",TextWrapping=TextWrapping.Wrap});optional.Children.Add(documents);if(service.IsDocumentAcceptance&&service.Can("Administration.Manage")){var sendOuts=new WrapPanel();WorkWindowFields.Button(sendOuts,"Send Outs history (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new TransmittalAcceptanceWindow(service,p.Id){Owner=owner}.ShowDialog();}));optional.Children.Add(sendOuts);}projectTools.Children.Add(new Expander{Header="Optional document management",Content=optional,IsExpanded=false});}
   if(service.IsDocumentAcceptance&&service.Can("Administration.Manage")&&service.Can("Documents.View")){
-   WorkWindowFields.Button(actions,"Create folders (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectFolderTemplateWindow(service,p.Id,p.ReportLabel){Owner=this}.ShowDialog();}));
-   var advanced=new WrapPanel();WorkWindowFields.Button(advanced,"Advanced folder settings (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new DocumentFolderAcceptanceWindow(service,p.Id){Owner=this}.ShowDialog();}));projectTools.Children.Add(new Expander{Header="Advanced folder settings",Content=advanced,IsExpanded=false});
+   WorkWindowFields.Button(actions,"Create folders (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectFolderTemplateWindow(service,p.Id,p.ReportLabel){Owner=owner}.ShowDialog();}));
+   var advanced=new WrapPanel();WorkWindowFields.Button(advanced,"Advanced folder settings (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new DocumentFolderAcceptanceWindow(service,p.Id){Owner=owner}.ShowDialog();}));projectTools.Children.Add(new Expander{Header="Advanced folder settings",Content=advanced,IsExpanded=false});
   }
   DockPanel.SetDock(projectTools,Dock.Top);projectPanel.Children.Add(projectTools);projectPanel.Children.Add(projects);if(service.Can("Projects.View")&&service.Can("Clients.View")){projectTab=new TabItem{Header="Projects",Content=projectPanel};tabs.Items.Insert(0,projectTab);tabs.SelectedItem=projectTab;}
   root.Children.Add(tabs);Content=root;search.TextChanged+=(_,_)=>Refresh(false);projectState.SelectionChanged+=(_,_)=>Refresh(false);proposals.SelectionChanged+=(_,_)=>Run(UpdateButtons);Refresh(false);
@@ -137,8 +149,8 @@ internal sealed class EngagementWindow:Window
   save.Click+=(_,_)=>{try{var cid=x?.ClientId??(client.SelectedItem as Client)?.Id??throw new ArgumentException("Select an active client.");if(!decimal.TryParse(fee.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var amount))throw new ArgumentException("Enter fee as 1200.00.");var input=new ProposalInput(cid,title.Text,site.Text,x?.Scope??externalScope,amount);if(x==null)savedId=service.CreateProposal(input);else service.EditProposal(x.Id,x.Revision,input);ReturnToProposals();proposals.SelectedItem=(proposals.ItemsSource as IEnumerable<ProposalSummary>)?.FirstOrDefault(row=>row.Id==savedId);}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed; no success assumed.";}};
   ShowProposalTask(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
  }
- void Issue(){var x=Selected();if(MessageBox.Show(this,"Freeze this draft as issued? This only records the event; it does not send a proposal.","Record issue",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;service.RecordProposalIssued(x.Id,x.Revision);Refresh();}
- void ShowSnapshot(ProposalSummary x){var w=new Window{Owner=this,Title="Frozen proposal data — not a signed agreement",Width=700,Height=420,Content=new TextBox{Text=service.ReadIssuedProposalSnapshot(x.Id),IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},WindowStartupLocation=WindowStartupLocation.CenterOwner};w.ShowDialog();}
+ void Issue(){var x=Selected();if(MessageBox.Show(owner,"Freeze this draft as issued? This only records the event; it does not send a proposal.","Record issue",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;service.RecordProposalIssued(x.Id,x.Revision);Refresh();}
+ void ShowSnapshot(ProposalSummary x){var w=new Window{Owner=owner,Title="Frozen proposal data — not a signed agreement",Width=700,Height=420,Content=new TextBox{Text=service.ReadIssuedProposalSnapshot(x.Id),IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},WindowStartupLocation=WindowStartupLocation.CenterOwner};w.ShowDialog();}
  void Decision(bool accepted)
  {
   var x=Selected();var p=new StackPanel{Margin=new Thickness(16),MaxWidth=650,HorizontalAlignment=HorizontalAlignment.Left};
