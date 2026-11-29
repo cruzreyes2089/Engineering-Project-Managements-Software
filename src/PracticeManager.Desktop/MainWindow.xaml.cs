@@ -251,7 +251,7 @@ public partial class MainWindow : Window
    BackupHealth.Visibility=Visibility.Visible;BackupHealth.Text="Checking backup";
    var receipt=S.CreateManagedBackupIfDue();
    if(!CheckSession())return;
-   BackupHealth.Text=receipt==null?"Managed backup is current":"Backup verified "+receipt.CreatedUtc.ToLocalTime().ToString("g");
+   BackupHealth.Text=receipt==null?"Managed backup is current":"Backup verified "+LocalTimestampConverter.Display(receipt.CreatedUtc);
   }
   catch(Exception){if(CheckSession()){BackupHealth.Visibility=Visibility.Visible;BackupHealth.Text="Backup needs attention";}}
  }
@@ -318,13 +318,13 @@ public partial class MainWindow : Window
     p.Children.Add(new TextBlock{Text="Managed backups run daily while an authorized backup user is signed in. Automatic retention keeps seven daily and four weekly recovery points; manual and older unclassified backups are retained. Keep an independent protected copy on another drive. Recovery copies never replace the active database.",TextWrapping=TextWrapping.Wrap});
     var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
     var history=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,Height=210,SelectionMode=DataGridSelectionMode.Single};
-    history.Columns.Add(new DataGridTextColumn{Header="Created (UTC)",Binding=new System.Windows.Data.Binding("CreatedUtc"){StringFormat="g"},Width=150});
+    history.Columns.Add(new DataGridTextColumn{Header="Created (local)",Binding=LocalTimestampConverter.Bind("CreatedUtc"),Width=150});
     history.Columns.Add(new DataGridTextColumn{Header="Backup file",Binding=new System.Windows.Data.Binding("FileName"),Width=new DataGridLength(1,DataGridLengthUnitType.Star),MinWidth=200});
     history.Columns.Add(new DataGridCheckBoxColumn{Header="Automatic",Binding=new System.Windows.Data.Binding("Automatic"),Width=85});
     history.Columns.Add(new DataGridTextColumn{Header="Status",Binding=new System.Windows.Data.Binding("RetirementState"),Width=145});
     var bar=new WrapPanel();var restore=new Button{Content="Verify selected backup",IsEnabled=false};
     void LoadHistory(){history.ItemsSource=null;restore.IsEnabled=false;try{history.ItemsSource=S.ReadManagedBackupHistory();}catch(Exception){feedback.Text="Backup history unavailable; review storage or access.";}}
-    var backup=new Button{Content="Backup now"};backup.Click+=(_,_)=>Run(()=>{try{var saved=S.CreateManagedBackup();feedback.Text="Backup saved and verified: "+saved.FileName;BackupHealth.Text="Backup verified "+saved.CreatedUtc.ToLocalTime().ToString("g");BackupHealth.Visibility=Visibility.Visible;LoadHistory();}catch(Exception){feedback.Text="Backup not confirmed. Check storage and history before retrying.";BackupHealth.Text="Backup needs attention";BackupHealth.Visibility=Visibility.Visible;}});bar.Children.Add(backup);
+    var backup=new Button{Content="Backup now"};backup.Click+=(_,_)=>Run(()=>{try{var saved=S.CreateManagedBackup();feedback.Text="Backup saved and verified: "+saved.FileName;BackupHealth.Text="Backup verified "+LocalTimestampConverter.Display(saved.CreatedUtc);BackupHealth.Visibility=Visibility.Visible;LoadHistory();}catch(Exception){feedback.Text="Backup not confirmed. Check storage and history before retrying.";BackupHealth.Text="Backup needs attention";BackupHealth.Visibility=Visibility.Visible;}});bar.Children.Add(backup);
     var refresh=new Button{Content="Refresh history"};refresh.Click+=(_,_)=>Run(LoadHistory);bar.Children.Add(refresh);
     if(admin){history.SelectionChanged+=(_,_)=>restore.IsEnabled=history.SelectedItem is ManagedBackupReceipt selected&&selected.RetirementState=="Active";restore.Click+=(_,_)=>Run(()=>{if(history.SelectedItem is not ManagedBackupReceipt selected)return;if(MessageBox.Show(this,"Verify this backup into a new separate file? The active database will not be replaced.","Verify recovery",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;try{var result=S.VerifyManagedBackup(selected.FileName);feedback.Text=$"Isolated restore verified. Clients: {result.Clients}; projects: {result.Projects}. Active database unchanged. Saved: {result.Path}"+(result.WorkflowPreferencesPath==null?" — Older backup; company settings bundle unavailable.":" — Company settings bundle verified: "+result.WorkflowPreferencesPath);}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Restore not confirmed. Review the selected backup.";}});bar.Children.Add(restore);var external=new Button{Content="Verify other backup (advanced)"};external.Click+=(_,_)=>Run(()=>RestoreBackup(this));bar.Children.Add(external);}
     p.Children.Add(bar);p.Children.Add(history);p.Children.Add(feedback);LoadHistory();
@@ -354,7 +354,7 @@ public partial class MainWindow : Window
  {
   if(!S.Can("Administration.RecoveryCopy"))throw new UnauthorizedAccessException();
   if(MessageBox.Show(owner,"This confidential backup contains firm records, password hashes and documents. Save only to protected local storage. Accounting credentials are removed. The active database remains unchanged.","Create backup",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
-  var dialog=new Microsoft.Win32.SaveFileDialog{Title="Save confidential recovery copy",Filter="SQLite recovery copy (*.db)|*.db",FileName="CRC-recovery-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".db",AddExtension=true,DefaultExt=".db",OverwritePrompt=true};
+  var dialog=new Microsoft.Win32.SaveFileDialog{Title="Save confidential recovery copy",Filter="SQLite recovery copy (*.db)|*.db",FileName="CRC-recovery-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".db",AddExtension=true,DefaultExt=".db",OverwritePrompt=true};
   if(!S.IsProductionAcceptance&&dialog.ShowDialog(owner)!=true)return;
   var result=S.IsProductionAcceptance?S.CreateConfiguredAcceptanceBackup():S.CreateRecoveryCopy(dialog.FileName);
   var receipt=new Window{Owner=owner,Title="Backup verified",Width=620,Height=340,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(18)};
