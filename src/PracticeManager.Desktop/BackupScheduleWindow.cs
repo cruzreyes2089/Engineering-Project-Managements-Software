@@ -9,12 +9,16 @@ internal sealed class BackupScheduleWindow:Window
 {
  public BackupScheduleWindow(LocalPractice service)
  {
-  Title="Backup settings";Width=560;Height=610;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Title="Backup settings";Width=600;Height=650;WindowStartupLocation=WindowStartupLocation.CenterOwner;
   var saved=service.ReadManagedBackupSchedule();var settings=saved.Schedule;
   var p=new StackPanel{Margin=new Thickness(18)};
   p.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});
   if(saved.Revision==0)p.Children.Add(new TextBlock{Text="Suggested settings below. Your existing daily policy stays in effect until you save.",TextWrapping=TextWrapping.Wrap});
-  var enabled=new CheckBox{Content="Enable automatic backups",IsChecked=settings.Enabled};p.Children.Add(enabled);
+  p.Children.Add(new TextBlock{Text="Backup method",Margin=new Thickness(0,8,0,4)});
+  var enabled=new RadioButton{Content="While application is running",IsChecked=settings.Enabled,GroupName="BackupMethod"};
+  var manual=new RadioButton{Content="Manual only",IsChecked=!settings.Enabled,GroupName="BackupMethod"};
+  var unattended=new RadioButton{Content="Unattended — dedicated computer or server (not available yet)",IsEnabled=false,GroupName="BackupMethod"};
+  p.Children.Add(enabled);p.Children.Add(manual);p.Children.Add(unattended);
   p.Children.Add(new TextBlock{Text="Back up on these days",Margin=new Thickness(0,12,0,4)});
   var days=new WrapPanel();var checks=new Dictionary<DayOfWeek,CheckBox>();
   foreach(var day in new[]{DayOfWeek.Monday,DayOfWeek.Tuesday,DayOfWeek.Wednesday,DayOfWeek.Thursday,DayOfWeek.Friday,DayOfWeek.Saturday,DayOfWeek.Sunday})
@@ -29,11 +33,11 @@ internal sealed class BackupScheduleWindow:Window
   var keep=new TextBox{Text=settings.KeepCount.ToString(CultureInfo.InvariantCulture),MaxLength=3};p.Children.Add(keep);
   var catchUp=new CheckBox{Content="Run missed backup when next available",IsChecked=settings.CatchUp,Margin=new Thickness(0,12,0,4)};p.Children.Add(catchUp);
   p.Children.Add(new TextBlock{Text="Manual backups are not automatically removed. Older automatic backups are removed only after a new verified backup, with administrator authorization. If missed backups are off, the application has 30 minutes after the selected time to start.",TextWrapping=TextWrapping.Wrap});
-  p.Children.Add(new TextBlock{Text="For now, the computer and application must be running with an authorized signed-in user. Closed-app scheduling is not enabled.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,8)});
+  p.Children.Add(new TextBlock{Text="Unattended mode requires separate administrator setup and qualification. For running-app mode, an authorized user must be signed in. Manual backups remain available in either supported mode.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,8)});
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);
   var buttons=new WrapPanel();var save=new Button{Content="Save settings"};var cancel=new Button{Content="Cancel",IsCancel=true};buttons.Children.Add(save);buttons.Children.Add(cancel);p.Children.Add(buttons);
   void State(){days.IsEnabled=time.IsEnabled=keep.IsEnabled=catchUp.IsEnabled=enabled.IsChecked==true;}
-  enabled.Checked+=(_,_)=>State();enabled.Unchecked+=(_,_)=>State();State();
+  enabled.Checked+=(_,_)=>State();enabled.Unchecked+=(_,_)=>State();manual.Checked+=(_,_)=>State();State();
   save.Click+=(_,_)=>{
    try
    {
