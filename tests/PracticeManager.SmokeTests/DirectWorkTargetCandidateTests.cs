@@ -28,6 +28,7 @@ internal static class DirectWorkTargetCandidateTests
   var task=admin.CreateProjectTask(active,new ProjectTaskPlan(phase,employee,"Legacy structural task",day,day.AddDays(2),120));
   worker.AdvanceMyTask(task,1,"InProgress");
   var submission=worker.SubmitWork(new WorkSubmissionInput(Guid.NewGuid(),task,day,"Time",60,null,null,"Synthetic actual time"));
+  check(admin.ReviewWork(submission,true,"Synthetic approved legacy fact")=="Approved"&&admin.ClassifyWork(submission,true,"Synthetic billing classification")=="Billable","legacy approval and classification exist before common ledger migration");
   worker.Logout();admin.Logout();
   using(var db=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
   {
@@ -62,6 +63,43 @@ internal static class DirectWorkTargetCandidateTests
    DirectWorkTargetMigrationCandidate.Verify(db,tx);tx.Commit();
   }
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified direct work schema");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated direct work schema");}
+  using(var db=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+  {
+   db.Open();DirectWorkLedgerMigrationCandidate.Apply(db);
+   using var tx=db.BeginTransaction(deferred:true);
+   long Count(string sql){using var q=db.CreateCommand();q.Transaction=tx;q.CommandText=sql;return Convert.ToInt64(q.ExecuteScalar());}
+   check(Count("PRAGMA user_version")==52&&Count("PRAGMA foreign_keys")==1,"common ledger rebuild restores foreign key enforcement");
+   check(Count($"SELECT count(*) FROM direct_work_common_ledger WHERE submission_id={submission} AND target_kind='Task' AND review_state='Approved' AND classification='Billable' AND minutes=60")==1,"common ledger preserves old submission, approval and classification");
+  }
+  // Existing fixture service objects only; no ordinary opener for schema 52.
+  check(admin.Login("admin",pw)&&worker.Login("direct-worker","Synthetic-direct-password-0001"),"existing synthetic sessions authenticate for direct ledger rehearsal");
+  void Invalid(Action action,string label){try{action();}catch(ArgumentException){check(true,label);return;}throw new Exception("FAIL: "+label);}
+  void Denied(Action action,string label){try{action();}catch(UnauthorizedAccessException){check(true,label);return;}throw new Exception("FAIL: "+label);}
+  Denied(()=>worker.GrantDirectWorkCandidate(active,employee,null,day,null,"Synthetic"),"employee cannot grant direct project access");
+  Invalid(()=>admin.GrantDirectWorkCandidate(pending,employee,null,day,null,"Synthetic"),"service denies pending project access");
+  Invalid(()=>admin.GrantDirectWorkCandidate(active,employee,scope,day,null,"Synthetic"),"service denies unapproved scope");
+  var baseAccess=admin.GrantDirectWorkCandidate(active,employee,null,day,null,"Synthetic base scope");
+  check(worker.ReadOwnDirectWorkChoicesCandidate(day).Count==2&&worker.ReadOwnDirectWorkChoicesCandidate(day.AddDays(-1)).Count==0,"own choices include authorized base and additional scope without task assignment");
+  var input=new DirectTimeInput(Guid.NewGuid(),baseAccess,"Engineering calculations",day,90,"Synthetic calculations");
+  var direct=worker.SubmitDirectTimeCandidate(input);
+  check(direct!=submission&&worker.SubmitDirectTimeCandidate(input)==direct,"direct time uses common submission ID and exact retry is idempotent");
+  Invalid(()=>worker.SubmitDirectTimeCandidate(input with{Minutes=91}),"changed direct replay is refused");
+  Invalid(()=>worker.SubmitDirectTimeCandidate(input with{OperationKey=Guid.NewGuid(),Minutes=1291}),"combined legacy and direct time cannot exceed 24 hours");
+  Invalid(()=>worker.SubmitDirectTimeCandidate(input with{OperationKey=Guid.NewGuid(),Date=day.AddDays(-1)}),"direct actual time before grant refused");
+  Denied(()=>worker.ReviewWork(direct,true,"Unauthorized"),"ordinary employee cannot approve direct time");
+  check(admin.ReviewWork(direct,true,"Synthetic independent approval")=="Approved"&&admin.ClassifyWork(direct,false,"Synthetic nonbillable")=="Nonbillable","existing independent approval and billing decisions use direct submission ID");
+  check(worker.ReadOwnDirectTimeCandidate(day,day).Single().ReviewState=="Approved"&&worker.ReadOwnDirectTimeCandidate(day,day).Single().Classification=="Nonbillable","direct work projection reads shared review and classification");
+  admin.RevokeDirectWorkCandidate(baseAccess,"Synthetic revoke");
+  Invalid(()=>worker.SubmitDirectTimeCandidate(input with{OperationKey=Guid.NewGuid()}),"revoked grant cannot submit new time");
+  check(worker.SubmitDirectTimeCandidate(input)==direct,"revocation preserves exact original operation readback");
+  using(var db=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+  {
+   db.Open();using var tx=db.BeginTransaction(deferred:true);DirectWorkLedgerMigrationCandidate.Verify(db,tx);
+   using var q=db.CreateCommand();q.Transaction=tx;q.CommandText="SELECT count(*) FROM project_tasks";check(Convert.ToInt64(q.ExecuteScalar())==1,"direct submission never creates artificial scheduled tasks");
+   q.CommandText=$"SELECT minutes FROM combined_daily_time WHERE employee_id={employee} AND work_date='{day:yyyy-MM-dd}'";check(Convert.ToInt64(q.ExecuteScalar())==150,"combined daily total includes direct and planned time exactly once");
+  }
+  worker.Logout();admin.Logout();
+  try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
   standard.QualifyInitialFirmComplianceMode("Standard",true);standard.Logout();
   using var standardDb=new SqliteConnection($"Data Source={standardPath};Foreign Keys=True;Pooling=False");standardDb.Open();
@@ -69,5 +107,7 @@ internal static class DirectWorkTargetCandidateTests
   _=DirectWorkTargetMigrationCandidate.Apply(standardDb,standardTx);
   using(var q=standardDb.CreateCommand()){q.Transaction=standardTx;q.CommandText="SELECT mode FROM firm_compliance_policy WHERE id=1";check((string?)q.ExecuteScalar()=="Standard","direct work candidate preserves Standard policy evidence");}
   standardTx.Commit();
+  DirectWorkLedgerMigrationCandidate.Apply(standardDb);
+  using(var verify=standardDb.CreateCommand()){verify.CommandText="SELECT mode FROM firm_compliance_policy WHERE id=1";check((string?)verify.ExecuteScalar()=="Standard","common work ledger preserves Standard policy");}
  }
 }
