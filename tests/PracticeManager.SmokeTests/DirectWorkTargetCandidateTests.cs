@@ -506,6 +506,26 @@ internal static class DirectWorkTargetCandidateTests
   var expenseDetail=admin.ReadInvoiceDraft(active,expenseInvoice);
   check(expenseDetail.Summary.Total==125m&&expenseDetail.Lines.Single().SourceId==replacementExpense&&admin.CreateInvoiceDraft(expenseInvoiceInput)==expenseInvoice,"draft invoice contains one expense at exact amount and retries safely");
   Invalid(()=>admin.CreateInvoiceDraft(expenseInvoiceInput with{OperationKey=Guid.NewGuid()}),"direct expense cannot be allocated twice");
+  var mileageInput=new MileageInput(Guid.NewGuid(),newAccess,day,20.25m,"Synthetic business travel");
+  Invalid(()=>worker.SubmitMileageCandidate(mileageInput),"mileage requires explicit applicable company rate");
+  Denied(()=>worker.AddMileageRate(0,day,0.6m),"employee cannot configure mileage rate");
+  Denied(()=>worker.ReadMileageRateHistory(),"employee cannot read firm-wide rate history");
+  check(admin.AddMileageRate(0,day,0.6m).Revision==1,"synthetic mileage rate configured, not a default");
+  Invalid(()=>admin.AddMileageRate(1,day,0.7m),"rate changes cannot overwrite same date");
+  Invalid(()=>worker.SubmitMileageCandidate(mileageInput with{Miles=0}),"zero mileage refused");
+  Invalid(()=>worker.SubmitMileageCandidate(mileageInput with{Miles=1.001m}),"fractional hundredth mile refused");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{OperationKey=Guid.NewGuid(),Activity="Mileage"}),"manual mileage amount bypass refused");
+  var mileageId=worker.SubmitMileageCandidate(mileageInput);
+  check(worker.SubmitMileageCandidate(mileageInput)==mileageId&&worker.ReadMyMileageDetails(mileageId)?.Reimbursement==12.15m,"mileage exact retry and calculated cents preserved");
+  Invalid(()=>worker.SubmitMileageCandidate(mileageInput with{Miles=20.26m}),"changed mileage intent refused even when rounding might coincide");
+  check(admin.AddMileageRate(1,day.AddDays(1),0.7m).Revision==2&&worker.ReadMyMileageDetails(mileageId)?.DollarsPerMile==0.6m,"new rate retains historical mileage snapshot");
+  check(admin.ReviewWork(mileageId,false,"Synthetic trip correction")=="Rejected","mileage can be returned for correction");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{OperationKey=Guid.NewGuid()},mileageId),"mileage cannot be replaced by manual expense");
+  var mileageReplacement=worker.SubmitMileageCandidate(mileageInput with{OperationKey=Guid.NewGuid(),Miles=25m},mileageId);
+  check(worker.ReadMyMileageDetails(mileageReplacement)?.Reimbursement==15m&&worker.ReadMyMileageDetails(mileageReplacement)?.DollarsPerMile==0.6m,"mileage correction uses original rate snapshot");
+  check(admin.ReviewWork(mileageReplacement,true,"Synthetic verified trip")=="Approved"&&admin.ClassifyWork(mileageReplacement,false,"Synthetic nonbillable business travel")=="Nonbillable","reimbursable business miles can remain nonbillable");
+  check(admin.ReadInvoiceCandidates(active,day).All(x=>x.SourceId!=mileageReplacement),"nonbillable mileage excluded from client invoice");
+
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject schema-54 rehearsal");}catch(InvalidOperationException){check(true,"ordinary startup rejects unqualified direct expense schema");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
