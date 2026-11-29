@@ -33,7 +33,7 @@ internal sealed class EmployeeRequestsWindow:Window
   else
   {
    tabs.Items.Add(new TabItem{Header="Schedule changes",Content=Page(schedules,("Approve schedule",()=>DecideSchedule(true)),("Decline",()=>DecideSchedule(false)))});
-   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Acknowledge request",AcknowledgeLeave),("Review pay and protection",ReviewLeave),("Record leave taken",RecordLeaveUsage))});
+   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Acknowledge request",AcknowledgeLeave),("Review pay and protection",ReviewLeave),("Approve for timesheet",ApproveLeaveTimesheet),("Record leave taken",RecordLeaveUsage))});
   }
   root.Children.Add(tabs);Content=root;Run(Refresh);
  }
@@ -159,6 +159,15 @@ internal sealed class EmployeeRequestsWindow:Window
   int Minutes(TextBox box)=>string.IsNullOrWhiteSpace(box.Text)||box.Text.Trim()=="0"?0:WorkWindowFields.DecimalMinutes(box.Text);
   SaveAction(w,p,"Save actual leave",()=>service.RecordEmployeeLeaveUsage(employee.Id,prior?.Revision??0,request.ReviewRevision,new(request.Id,WorkWindowFields.Day(day),Minutes(paid),Minutes(unpaid))));
   if(w.ShowDialog()==true)Refresh();
+ }
+
+ void ApproveLeaveTimesheet()
+ {
+  var request=SelectedLeave();
+  var revision=service.ReadEmployeeLeavePlanRevision(employee!.Id,request.Id);
+  if(!Confirm("Approve this reviewed time-off request for automatic timesheet display? Scheduled hours will be included by date. Unpaid leave will not count toward compensated hours."))return;
+  service.ApproveEmployeeLeaveForTimesheet(employee.Id,request.Id,request.ReviewRevision,revision);
+  Refresh();status.Text="Leave approved for automatic timesheet display.";
  }
 
 }
