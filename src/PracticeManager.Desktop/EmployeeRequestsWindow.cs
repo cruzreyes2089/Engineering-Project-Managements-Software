@@ -33,7 +33,7 @@ internal sealed class EmployeeRequestsWindow:Window
   else
   {
    tabs.Items.Add(new TabItem{Header="Schedule changes",Content=Page(schedules,("Approve schedule",()=>DecideSchedule(true)),("Decline",()=>DecideSchedule(false)))});
-   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Review and approve",ApproveLeaveTimesheet),("Acknowledge only",AcknowledgeLeave),("Review pay and protection",ReviewLeave),("Correct leave taken",RecordLeaveUsage))});
+   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Review and approve",ApproveLeaveTimesheet),("Acknowledge only",AcknowledgeLeave),("Review pay and protection",ReviewLeave),("Correct leave taken",RecordLeaveUsage),("Cancel future leave",CancelFutureLeave))});
   }
   root.Children.Add(tabs);Content=root;Run(Refresh);
   if(selectedRequest!=null&&employee?.Id==selectedRequest.EmployeeId)
@@ -160,7 +160,7 @@ internal sealed class EmployeeRequestsWindow:Window
    state.Text=prior==null?"Record actual leave, not the original estimate.":"Existing record revision "+prior.Revision+(prior.ReviewChanged?" — pay review changed; confirm current treatment.":"");
   }
   day.SelectedDateChanged+=(_,_)=>Load();Load();
-  p.Children.Add(new TextBlock{Text="Leave blank or enter 0 for no hours in either field. Set both to zero only to correct an existing entry to no leave. Work hours and payroll remain separate.",TextWrapping=TextWrapping.Wrap});
+  p.Children.Add(new TextBlock{Text="Leave blank or enter 0 for no hours in either field. Set both to zero to correct an approved allocation or existing entry to no leave. Work hours and payroll remain separate.",TextWrapping=TextWrapping.Wrap});
   int Minutes(TextBox box)=>string.IsNullOrWhiteSpace(box.Text)||box.Text.Trim()=="0"?0:WorkWindowFields.DecimalMinutes(box.Text);
   SaveAction(w,p,"Save actual leave",()=>service.RecordEmployeeLeaveUsage(employee.Id,prior?.Revision??0,request.ReviewRevision,new(request.Id,WorkWindowFields.Day(day),Minutes(paid),Minutes(unpaid))));
   if(w.ShowDialog()==true)Refresh();
@@ -184,6 +184,23 @@ internal sealed class EmployeeRequestsWindow:Window
   SaveAction(w,p,"Approve request",()=>service.ReviewAndApproveEmployeeLeave(employee.Id,request.Id,request.State,request.ReviewRevision,revision,(string)pay.SelectedItem,(string)protection.SelectedItem,note.Text));
   if(w.ShowDialog()==true){Refresh();status.Text="Time off approved; employee timesheet updated automatically.";}
 
+ }
+
+ void CancelFutureLeave()
+ {
+  var request=SelectedLeave();
+  var revision=service.ReadEmployeeLeavePlanRevision(employee!.Id,request.Id);
+  if(revision==0)throw new ArgumentException("Select approved leave.");
+  var tomorrow=DateOnly.FromDateTime(DateTime.Today).AddDays(1);
+  var first=request.Input.Start>tomorrow?request.Input.Start:tomorrow;
+  if(first>request.Input.End)throw new ArgumentException("No future dates remain. Correct actual leave instead.");
+  var p=new StackPanel{Margin=new Thickness(16)};var w=Dialog("Cancel future leave",p);
+  p.Children.Add(new TextBlock{Text="Cancel the selected date and all later dates in this request. Earlier records stay unchanged. A new request is needed to restore cancelled future leave.",TextWrapping=TextWrapping.Wrap});
+  var from=new DatePicker{SelectedDate=first.ToDateTime(TimeOnly.MinValue),DisplayDateStart=first.ToDateTime(TimeOnly.MinValue),DisplayDateEnd=request.Input.End.ToDateTime(TimeOnly.MinValue)};
+  var note=new TextBox{MaxLength=1000,TextWrapping=TextWrapping.Wrap,Height=70};
+  Field(p,"Cancel from",from);Field(p,"Comments",note);
+  SaveAction(w,p,"Confirm cancellation",()=>service.CancelFutureEmployeeLeave(employee.Id,request.Id,revision,WorkWindowFields.Day(from),note.Text));
+  if(w.ShowDialog()==true)Refresh();
  }
 
 }
