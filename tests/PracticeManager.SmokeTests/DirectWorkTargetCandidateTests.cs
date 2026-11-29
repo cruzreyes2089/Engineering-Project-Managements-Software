@@ -283,7 +283,17 @@ internal static class DirectWorkTargetCandidateTests
   Invalid(()=>worker.RequestMyLeave(partialLeave with{Key=Guid.NewGuid(),End=partialLeave.End.AddDays(1)}),"multi-date partial leave requires explicit per-day request");
   check(LocalPractice.LeaveRequestCategories.SequenceEqual(new[]{"Vacation","Sick leave","Unpaid leave"}),"employee request choices are simplified to three types");
   Invalid(()=>worker.RequestMyLeave(partialLeave with{Key=Guid.NewGuid(),Category="Jury duty"}),"legacy leave type is not a new request category");
-  Invalid(()=>worker.RequestMyLeave(partialLeave with{Key=Guid.NewGuid(),Reason="Unrestricted sensitive text"}),"leave reason limited to optional non-medical choices");
+  Invalid(()=>worker.RequestMyLeave(partialLeave with{Key=Guid.NewGuid(),Reason=new string('a',301)}),"leave reason length bounded");
+  Invalid(()=>worker.RequestMyLeave(partialLeave with{Key=Guid.NewGuid(),Reason="Personal\tappointment"}),"leave reason control characters refused");
+  var customReason=partialLeave with{Key=Guid.NewGuid(),Reason="  Personal appointment, returning after lunch  "};
+  var customReasonId=worker.RequestMyLeave(customReason);
+  check(worker.ReadMyLeaveRequests().Single(x=>x.Id==customReasonId).Input.Reason=="Personal appointment, returning after lunch","arbitrary brief employee reason persists after trimming");
+  check(worker.RequestMyLeave(customReason with{Reason="Personal appointment, returning after lunch"})==customReasonId,"normalized reason supports exact retry");
+  var blankReason=partialLeave with{Key=Guid.NewGuid(),Reason="   "};
+  var blankReasonId=worker.RequestMyLeave(blankReason);
+  check(worker.ReadMyLeaveRequests().Single(x=>x.Id==blankReasonId).Input.Reason==null&&worker.RequestMyLeave(blankReason with{Reason=null})==blankReasonId,"blank reason remains optional and canonical");
+  worker.WithdrawMyLeaveRequest(customReasonId);
+  worker.WithdrawMyLeaveRequest(blankReasonId);
   var votingRequest=new LeaveRequestInput(Guid.NewGuid(),"Unpaid leave",day,day,120,"Voting");
   var votingId=worker.RequestMyLeave(votingRequest);
   check(worker.RequestMyLeave(votingRequest)==votingId&&worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId).PayReview=="Needs review","requested unpaid leave does not automatically determine pay");
