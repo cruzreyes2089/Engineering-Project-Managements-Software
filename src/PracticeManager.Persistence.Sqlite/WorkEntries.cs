@@ -234,13 +234,17 @@ public sealed partial class LocalPractice
  public string ReviewWork(long id,bool approved,string note,bool confirmOwnerException=false)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireWorkReview(c,t,"Work.Review");
+  var result=ReviewWorkCore(c,t,actor,id,approved,note,confirmOwnerException);t.Commit();return result;
+ }
+ private string ReviewWorkCore(SqliteConnection c,SqliteTransaction t,long actor,long id,bool approved,string note,bool confirmOwnerException)
+ {
   var submitter=Scalar(c,t,"SELECT submitted_by FROM work_submissions WHERE id=$i",("$i",id));
   if(submitter is not long owner)return "NotRecorded";
   long? exception=null;if(owner==actor){if(!approved)throw new UnauthorizedAccessException("Self rejection not authorized.");exception=RequireOwnerException(c,t,actor,confirmOwnerException);}
   if(Scalar(c,t,"SELECT submission_id FROM work_invalidations WHERE submission_id=$i",("$i",id))!=null)return "Invalidated";
   if(Scalar(c,t,"SELECT decision FROM work_reviews WHERE submission_id=$i",("$i",id)) is string prior)return "Already"+prior;
   var n=Validation.Text(note,1000,"Review evidence",true);var state=approved?"Approved":"Rejected";
-  Exec(c,t,"INSERT INTO work_reviews(submission_id,decision,note,reviewed_by,reviewed_utc,owner_exception_event_id) VALUES($i,$s,$n,$a,$u,$x)",("$i",id),("$s",state),("$n",n),("$a",actor),("$u",UtcNow()),("$x",exception));Audit(c,t,actor,exception.HasValue?"OwnerSelfReview"+state:"Review"+state,"WorkSubmission",id);t.Commit();return state;
+  Exec(c,t,"INSERT INTO work_reviews(submission_id,decision,note,reviewed_by,reviewed_utc,owner_exception_event_id) VALUES($i,$s,$n,$a,$u,$x)",("$i",id),("$s",state),("$n",n),("$a",actor),("$u",UtcNow()),("$x",exception));Audit(c,t,actor,exception.HasValue?"OwnerSelfReview"+state:"Review"+state,"WorkSubmission",id);return state;
  }
  public IReadOnlyList<WorkBillingRow> ReadBillingWork(DateOnly start,DateOnly end,bool unclassifiedOnly=true)
  {
