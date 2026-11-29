@@ -20,6 +20,18 @@ internal static class TimesheetWeekTests
   Invalid(()=>new RecurringWorkSchedule(monday,new[]{0,0,0,0,0,0,1441}),"schedule rejects more than 24 hours per day");
   var custom=new[]{300,0,300,0,300,0,0};var part=new RecurringWorkSchedule(monday,custom);custom[0]=999;
   check(part.ScheduledWeekMinutes(monday)==900,"custom part-time schedule is copied and retains 15 hours");
+  var history=new EmployeeScheduleHistory(new[]{new EffectiveWorkSchedule(monday,standard),new EffectiveWorkSchedule(monday.AddDays(7),four)});
+  check(history.ScheduledMinutes(monday.AddDays(-1))==null&&history.ScheduledMinutes(monday.AddDays(4))==480&&history.ScheduledMinutes(monday.AddDays(11))==0,"schedule revisions preserve prior week and never invent historical hours");
+  var leave=LeavePlanning.Preview(history,monday.AddDays(4),monday.AddDays(7));
+  check(leave.TotalRequestedMinutes==1080&&!leave.HasUnknownSchedule,"leave estimate spans old and new schedule with weekend excluded");
+  var alternating=new EmployeeScheduleHistory(new[]{new EffectiveWorkSchedule(monday,nine)});
+  check(LeavePlanning.Preview(alternating,monday.AddDays(4),monday.AddDays(11)).TotalRequestedMinutes==2640,"9/80 absence estimate respects alternating Friday");
+  var partial=LeavePlanning.Preview(history,monday.AddDays(7),monday.AddDays(7),new Dictionary<DateOnly,int>{{monday.AddDays(7),180}});
+  check(partial.TotalRequestedMinutes==180&&!partial.Days.Single().ExceedsScheduled,"partial-day leave estimate remains explicit");
+  var exception=LeavePlanning.Preview(history,monday.AddDays(11),monday.AddDays(11),new Dictionary<DateOnly,int>{{monday.AddDays(11),60}});
+  check(exception.TotalRequestedMinutes==60&&exception.Days.Single().ExceedsScheduled,"off-day leave request flagged rather than silently changed or denied");
+  check(LeavePlanning.Preview(history,monday.AddDays(-1),monday).TotalRequestedMinutes==null,"unknown schedule prevents invented leave total");
+  Invalid(()=>new EmployeeScheduleHistory(new[]{new EffectiveWorkSchedule(monday,four),new EffectiveWorkSchedule(monday,nine)}),"duplicate schedule effective dates rejected");
   check(TimesheetWeekSummary.MondayOf(monday.AddDays(6))==monday,"Sunday belongs to correct display week");
   OwnWorkSubmission Time(long id,int minutes,string state,DateOnly date,long? replacement=null)=>new(id,"26-0001","Design","Time",date,minutes,null,null,"Synthetic",state,ReplacementId:replacement);
   var actual=new[]{Time(1,150,"Approved",monday),Time(2,90,"Submitted",monday.AddDays(1)),Time(3,60,"Rejected",monday,4),Time(4,45,"Approved",monday),Time(5,15,"Invalidated",monday),Time(6,60,"Approved",monday.AddDays(7)),new OwnWorkSubmission(7,"26-0001","Design","Expense",monday,null,150m,"Travel","Synthetic","Approved")};
