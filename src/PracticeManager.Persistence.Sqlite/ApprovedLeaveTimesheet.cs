@@ -29,6 +29,26 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);Require(c,t,"Employees.View");Require(c,t,"Employees.Edit");
   if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM employees WHERE id=$e AND (user_id IS NULL OR user_id!=$a)",("$e",employee),("$a",actor)))!=1)throw new UnauthorizedAccessException("Independent employee review required.");
+  var plan=ApproveEmployeeLeaveCore(c,t,actor,employee,requestId,expectedReview,expectedPlanRevision);t.Commit();return plan;
+ }
+ // The request review can be completed immediately, independent of weekly review.
+ public ApprovedLeavePlan ReviewAndApproveEmployeeLeave(long employee,long requestId,string expectedState,int expectedReview,int expectedPlanRevision,string pay,string protection,string note)
+ {
+  if(pay is not ("Paid" or "Unpaid")||protection is not ("Protected" or "Not protected"))throw new ArgumentException("Confirm pay and protection treatment; mixed or unresolved cases require individual review.");
+  var reason=Validation.Text(note,1000,"Review comments (no medical details)",true);
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);Require(c,t,"Employees.View");Require(c,t,"Employees.Edit");
+  if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM employees WHERE id=$e AND (user_id IS NULL OR user_id!=$a)",("$e",employee),("$a",actor)))!=1)throw new UnauthorizedAccessException("Independent employee review required.");
+  var requests=ReadLeaveRequests(c,t,employee);
+  var request=requests.SingleOrDefault(x=>x.Id==requestId)??throw new ArgumentException("Request unavailable.");
+  var plans=ReadApprovedLeavePlans(c,t,employee,requests);
+  if(request.State!=expectedState||request.State is not ("Pending" or "Acknowledged")||request.ReviewRevision!=expectedReview||expectedReview<0||expectedReview>=1000||(plans.GetValueOrDefault(requestId)?.Revision??0)!=expectedPlanRevision)throw new ArgumentException("Request changed. Refresh before reviewing.");
+  if(request.State=="Pending")Audit(c,t,actor,LeaveDecisionPrefix+JsonSerializer.Serialize(new LeaveDecisionEvidence(requestId,"Acknowledged",reason)),"Employee",employee);
+  Audit(c,t,actor,LeaveReviewPrefix+JsonSerializer.Serialize(new LeaveReviewEvidence(requestId,expectedReview+1,pay,protection,reason)),"Employee",employee);
+  var result=ApproveEmployeeLeaveCore(c,t,actor,employee,requestId,expectedReview+1,expectedPlanRevision);
+  t.Commit();return result;
+ }
+ private ApprovedLeavePlan ApproveEmployeeLeaveCore(SqliteConnection c,SqliteTransaction t,long actor,long employee,long requestId,int expectedReview,int expectedPlanRevision)
+ {
   var requests=ReadLeaveRequests(c,t,employee);
   var request=requests.SingleOrDefault(x=>x.Id==requestId&&x.State=="Acknowledged")??throw new ArgumentException("Acknowledge the request first.");
   if(request.ReviewRevision!=expectedReview||expectedReview<1||request.PayReview is not ("Paid" or "Unpaid")||request.ProtectionReview=="Needs review")throw new ArgumentException("Complete pay and protection review first. Mixed pay requires individual actual leave recording.");
@@ -44,7 +64,7 @@ public sealed partial class LocalPractice
   var otherDates=plans.Values.Where(x=>x.RequestId!=requestId).SelectMany(x=>x.Days.Where(d=>d.PaidMinutes+d.UnpaidMinutes>0).Select(d=>d.Date)).Concat(actual.Where(x=>x.Input.RequestId!=requestId&&x.TotalMinutes>0).Select(x=>x.Input.Date)).ToHashSet();
   if(days.Any(x=>x.PaidMinutes+x.UnpaidMinutes>0&&otherDates.Contains(x.Date)))throw new ArgumentException("Overlapping leave requires individual review. No automatic duplicate leave added.");
   var plan=new ApprovedLeavePlan(requestId,expectedPlanRevision+1,expectedReview,days);
-  Audit(c,t,actor,LeavePlanPrefix+JsonSerializer.Serialize(plan),"Employee",employee);t.Commit();return plan;
+  Audit(c,t,actor,LeavePlanPrefix+JsonSerializer.Serialize(plan),"Employee",employee);return plan;
  }
  public int ReadEmployeeLeavePlanRevision(long employee,long request)
  {
