@@ -252,9 +252,26 @@ internal static class ProductionStorageBoundaryTests
    check(firstReopen.Service.ReadFirmComplianceMode()=="Standard","first-run standard policy persists across ordinary reopen");
    var standardBackup=firstReopen.Service.CreateConfiguredAcceptanceBackup();var standardRestore=firstReopen.Service.VerifyConfiguredAcceptanceBackup(standardBackup.Path,standardBackup.Sha256);
    check(standardRestore.Sha256==standardBackup.Sha256&&standardRestore.Projects==0,"standard workspace backup and isolated restore verified");
+   check(firstReopen.Service.ReadManagedBackupHistory().Count==0,"legacy backups do not gain invented original digests");
+   var managed=firstReopen.Service.CreateManagedBackupIfDue();
+   check(managed!=null&&firstReopen.Service.ReadManagedBackupHistory().Count==1,"due managed backup saves original digest in protected history");
+   check(firstReopen.Service.CreateManagedBackupIfDue()==null,"daily backup avoids duplicate copy within interval");
+   var managedRestore=firstReopen.Service.VerifyManagedBackup(managed!.FileName);
+   check(managedRestore.Sha256==managed.Sha256&&managedRestore.Projects==0,"managed restore retrieves original digest without manual entry");
+   var managedSource=Path.Combine(startupBackups,managed.FileName);
+   File.Move(managedSource,managedSource+".offline");
+   Refuse(()=>firstReopen.Service.CreateManagedBackupIfDue(),"missing recent backup is not reported current");
+   File.Move(managedSource+".offline",managedSource);
+   Refuse(()=>firstReopen.Service.VerifyManagedBackup("../practice.db"),"managed restore rejects caller path");
+
    firstReopen.Service.Logout();
    Directory.Move(startupBackups,startupBackups+"-offline");
    check(ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Identity==firstRun.Identity,"offline backup does not redirect or recreate workspace");
+   var historyReopen=ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Service;
+   try{historyReopen.ReadManagedBackupHistory();throw new Exception("FAIL: unauthenticated backup history");}catch(UnauthorizedAccessException){check(true,"managed backup history requires authorization");}
+   check(historyReopen.Login("owner",pw)&&historyReopen.ReadManagedBackupHistory().Single()==managed,"managed original digest survives restart and offline backup media");
+   historyReopen.Logout();
+
    check(!Directory.Exists(startupBackups),"offline backup path is not recreated");
    Directory.Move(startupBackups+"-offline",startupBackups); // disposable fixture only
    var startupBinding=Path.Combine(startupControl,"workspace-identity.txt");
