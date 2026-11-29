@@ -87,7 +87,7 @@ internal sealed class AccountingConnectionWindow : Window
     private void RefreshProfile(bool fillEndpoint)
     {
         var p=service.ReadAccountingProfile();
-        profileStatus.Text=p==null?"No saved connection.":$"Saved endpoint: {p.Endpoint}\nLast successful test (UTC): {p.LastSuccessUtc}";
+        profileStatus.Text=p==null?"No saved connection.":$"Saved endpoint: {p.Endpoint}\nLast successful test (local): {LocalTimestampConverter.Display(p.LastSuccessUtc)}";
         if(fillEndpoint&&p!=null)endpoint.Text=p.Endpoint;
         save.IsEnabled=service.CanManageAccountingConnection();
         remove.IsEnabled=p!=null&&service.CanManageAccountingConnection();
