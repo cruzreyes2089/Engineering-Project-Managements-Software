@@ -326,6 +326,26 @@ internal static class ProductionStorageBoundaryTests
    Refuse(()=>folderService.VerifyManagedBackup(customManaged.FileName),"missing companion rejected before recovery");
    File.Move(customBundlePath+".offline",customBundlePath);
    check(folderService.ReadConfiguredFolderPreferences().Revision==3,"recovery never changes current company settings");
+   var autoSecond=folderService.CreateManagedBackupCore(true);
+   var autoNewest=folderService.CreateManagedBackupCore(true);
+   var beforeRetention=folderService.ReadManagedBackupHistory();
+   var candidates=ManagedBackupRetention.Candidates(beforeRetention);
+   check(candidates.Count>=1&&candidates.All(x=>x.Automatic&&x.FileName!=autoNewest.FileName),"retention selects redundant automatic copies and keeps replacement");
+   folderService.RetainManagedAutomaticBackups(autoNewest);
+   var afterRetention=folderService.ReadManagedBackupHistory();
+   check(afterRetention.Count==beforeRetention.Count&&afterRetention.Single(x=>x.FileName==customManaged.FileName).RetirementState=="Active"&&File.Exists(Path.Combine(startupBackups,customManaged.FileName)),"retention keeps manual backup and original history records");
+   foreach(var retired in candidates)
+   {
+    var retiredPath=Path.Combine(startupBackups,retired.FileName);
+    check(afterRetention.Single(x=>x.FileName==retired.FileName).RetirementState=="Retired"&&!File.Exists(retiredPath)&&!File.Exists(retiredPath+".workflow.json"),"retired automatic database and companion removed with retained audit evidence");
+    Refuse(()=>folderService.VerifyManagedBackup(retired.FileName),"retired backup cannot be restored from history");
+   }
+   check(folderService.VerifyManagedBackup(autoNewest.FileName).WorkflowPreferencesPath!=null,"replacement remains recoverable after retention");
+   var retentionDate=new DateTimeOffset(2026,11,28,12,0,0,TimeSpan.Zero);
+   var syntheticHistory=Enumerable.Range(0,42).Select(i=>autoNewest with{FileName="fixture-"+i,CreatedUtc=retentionDate.AddDays(-i)}).ToArray();
+   var removed=ManagedBackupRetention.Candidates(syntheticHistory);
+   var kept=syntheticHistory.Except(removed).ToArray();
+   check(kept.Length>=7&&kept.Length<=11&&syntheticHistory.Take(7).All(kept.Contains)&&kept.Select(x=>System.Globalization.ISOWeek.GetWeekOfYear(x.CreatedUtc.UtcDateTime)).Distinct().Count()>=4,"retention keeps seven recent daily and four represented weekly points");
 
 
 
@@ -335,7 +355,7 @@ internal static class ProductionStorageBoundaryTests
    check(ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Identity==firstRun.Identity,"offline backup does not redirect or recreate workspace");
    var historyReopen=ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Service;
    try{historyReopen.ReadManagedBackupHistory();throw new Exception("FAIL: unauthenticated backup history");}catch(UnauthorizedAccessException){check(true,"managed backup history requires authorization");}
-   check(historyReopen.Login("owner",pw)&&historyReopen.ReadManagedBackupHistory().Count==2&&historyReopen.ReadManagedBackupHistory().Contains(managed)&&historyReopen.ReadManagedBackupHistory().Contains(customManaged),"managed original digest survives restart and offline backup media");
+   check(historyReopen.Login("owner",pw)&&historyReopen.ReadManagedBackupHistory().Count==4&&historyReopen.ReadManagedBackupHistory().Any(x=>x.FileName==managed.FileName&&x.Sha256==managed.Sha256)&&historyReopen.ReadManagedBackupHistory().Contains(customManaged),"managed original digest survives restart and offline backup media");
    historyReopen.Logout();
 
    check(!Directory.Exists(startupBackups),"offline backup path is not recreated");
