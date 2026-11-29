@@ -1,0 +1,105 @@
+using System.Text;
+using PracticeManager.Core;
+
+namespace PracticeManager.Persistence;
+
+// Fixed-profile first-run lifecycle for the future installed application.
+// Internal only: current callers are disposable tests. A production caller
+// must first establish exact release approval and retain its installed launch
+// lease. This class does not authorize execution or change fixture-only holds.
+internal static class ProductionWorkspaceStartupCandidate
+{
+ const string ControlName="CRC Practice Manager WORKSPACE";
+ const string LockName="workspace.lock";
+ const string BindingName="workspace-identity.txt";
+ const string Prefix="CRC-WORKSPACE-STARTUP-V1:";
+ internal sealed record Opened(string Identity,LocalPractice Service);
+ static void Require(bool condition)
+ {if(!condition)throw new ArgumentException("Workspace setup or recovery requires review. Existing records were not replaced.");}
+ static bool Exists(string path)
+ {
+  try{_=File.GetAttributes(path);return true;}
+  catch(FileNotFoundException){return false;}
+  catch(DirectoryNotFoundException){return false;}
+ }
+ static string Control(string profile)=>Path.Combine(profile,ControlName);
+ static void ReviewControl(string directory,bool bound)
+ {
+  Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(LocalStoragePath.DirectoryPath(directory)));
+  var names=Directory.EnumerateFileSystemEntries(directory).Take(3).Select(Path.GetFileName).ToArray();
+  var expected=bound?new[]{LockName,BindingName}:new[]{LockName};
+  Require(names.Length==expected.Length&&names.ToHashSet(StringComparer.Ordinal).SetEquals(expected));
+ }
+ static FileStream Acquire(string directory,bool create)
+ {
+  Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(LocalStoragePath.DirectoryPath(directory)));
+  var path=LocalStoragePath.FilePath(Path.Combine(directory,LockName),mustExist:!create,mustBeNew:create,rejectSidecars:true);
+  var lease=new FileStream(path,create?FileMode.CreateNew:FileMode.Open,FileAccess.ReadWrite,FileShare.None);
+  try
+  {
+   Require(lease.Length==0&&WorkspaceConfidentiality.HasRestrictedWorkspaceFileHandleAcl(lease));
+   if(create)lease.Flush(true);
+   ReviewControl(directory,!create);
+   return lease;
+  }
+  catch{lease.Dispose();throw;}
+ }
+ static string ReadBinding(string directory)
+ {
+  var path=LocalStoragePath.FilePath(Path.Combine(directory,BindingName),mustExist:true,rejectSidecars:true);
+  Require(WorkspaceConfidentiality.HasWorkspaceFileAcl(path));
+  using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+  Require(input.Length==Prefix.Length+32);
+  var bytes=new byte[(int)input.Length];input.ReadExactly(bytes);
+  var text=Encoding.ASCII.GetString(bytes);
+  Require(text.StartsWith(Prefix,StringComparison.Ordinal));
+  var id=text[Prefix.Length..];
+  Require(Guid.TryParseExact(id,"N",out var parsed)&&parsed!=Guid.Empty&&parsed.ToString("N")==id);
+  return id;
+ }
+ // The UI must ask for the two storage roots explicitly. Existing protected
+ // directories are required, never silently relocated or repaired.
+ internal static Opened CreateNew(string localAppData,string projectRoot,string backupRoot)
+ {
+  if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("Windows workspace setup required.");
+  var profile=LocalStoragePath.DirectoryPath(localAppData);
+  var control=Control(profile);
+  var layout=ProductionStorageBoundary.Review(profile,projectRoot,backupRoot);
+  Require(!Exists(control)&&!Exists(layout.DataRoot));
+  Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(layout.ProjectRoot)&&
+          WorkspaceConfidentiality.HasRestrictedDirectoryAcl(layout.BackupRoot));
+  // Do not adopt existing project or recovery contents during a new setup.
+  Require(!Directory.EnumerateFileSystemEntries(layout.ProjectRoot).Any()&&
+          !Directory.EnumerateFileSystemEntries(layout.BackupRoot).Any());
+  WorkspaceConfidentiality.EnsureWorkspaceDirectory(control);
+  using var lease=Acquire(control,true);
+  Require(!Exists(layout.DataRoot));
+  var id=ProductionWorkspaceIdentityCandidate.InitializeNewFixture(layout);
+  var binding=LocalStoragePath.FilePath(Path.Combine(control,BindingName),mustExist:false,mustBeNew:true,rejectSidecars:true);
+  using(var output=new FileStream(binding,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+  {output.Write(Encoding.ASCII.GetBytes(Prefix+id));output.Flush(true);}
+  // The binding is last. A partial setup is not a new workspace on restart.
+  return OpenUnderLease(profile,control);
+ }
+ internal static Opened Reopen(string localAppData,Action<ProductionStorageBoundary>? reviewLayout=null)
+ {
+  if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("Windows workspace setup required.");
+  var profile=LocalStoragePath.DirectoryPath(localAppData);
+  var control=Control(profile);
+  using var lease=Acquire(control,false);
+  return OpenUnderLease(profile,control,reviewLayout);
+ }
+ static Opened OpenUnderLease(string profile,string control,Action<ProductionStorageBoundary>? reviewLayout=null)
+ {
+  ReviewControl(control,true);
+  var id=ReadBinding(control);
+  var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,id);
+  reviewLayout?.Invoke(layout);
+  Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(layout.ProjectRoot));
+  // Existing backup may be offline; no substitute destination is created.
+  var service=LocalPractice.OpenProductionFixture(layout,id);
+  Require(ReadBinding(control)==id);
+  ReviewControl(control,true);
+  return new(id,service);
+ }
+}
