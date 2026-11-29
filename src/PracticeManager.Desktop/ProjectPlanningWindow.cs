@@ -7,14 +7,23 @@ using PracticeManager.Persistence;
 namespace PracticeManager.Desktop;
 internal sealed class ProjectPlanningWindow:Window
 {
+ public ProjectPlanningWindow(LocalPractice service,long project)
+ {
+  Title="Project phases and tasks";Width=1000;Height=670;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Content=new ProjectPlanningPage(service,project,this);
+ }
+}
+internal sealed class ProjectPlanningPage:UserControl
+{
+ readonly Window owner;
  readonly LocalPractice service;readonly long project;
  readonly DataGrid phases=new(){IsReadOnly=true,AutoGenerateColumns=false,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
  readonly DataGrid tasks=new(){IsReadOnly=true,AutoGenerateColumns=false,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
  readonly Dictionary<string,Button> actions=new();string? planningState;
- public ProjectPlanningWindow(LocalPractice service,long project)
+ public ProjectPlanningPage(LocalPractice service,long project,Window owner)
  {
-  this.service=service;this.project=project;Title="Project phases and tasks";Width=1000;Height=670;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  this.service=service;this.project=project;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Project planning",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Planning is allowed while Pending; employees may start work only after explicit project authorization. Estimate is original total task hours, not allocated daily capacity. Cancelled and discontinued assignments remain visible for history and are excluded from operational estimate totals.",TextWrapping=TextWrapping.Wrap});head.Children.Add(status);
   var buttons=new WrapPanel();void Add(string label,Action a){var b=new Button{Content=label,Margin=new Thickness(2)};b.Click+=(_,_)=>Run(a);buttons.Children.Add(b);actions.Add(label,b);}
   Add("New phase",()=>EditPhase(null));Add("Edit phase",()=>EditPhase(phases.SelectedItem as ProjectPhase??throw new ArgumentException("Select phase.")));Add("New task",()=>EditTask(null));Add("Edit planned task",()=>EditTask(tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.")));Add("Cancel planned task",CancelTask);Add("Cancellation evidence",ViewCancellation);Add("Discontinue started task",DiscontinueTask);Add("Discontinuation evidence",ViewDiscontinuation);Add("Refresh",Refresh);head.Children.Add(buttons);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
@@ -48,7 +57,7 @@ internal sealed class ProjectPlanningWindow:Window
  static DateOnly Day(DatePicker d)=>d.SelectedDate.HasValue?DateOnly.FromDateTime(d.SelectedDate.Value):throw new ArgumentException("Select a date.");
  void Editor(string title,StackPanel panel,Action save)
  {
-  var w=new Window{Owner=this,Title=title,Width=500,Height=500,WindowStartupLocation=WindowStartupLocation.CenterOwner};var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=System.Windows.Media.Brushes.DarkRed};panel.Children.Add(feedback);var b=new Button{Content="Save"};panel.Children.Add(b);w.Content=new ScrollViewer{Content=panel};b.Click+=(_,_)=>{feedback.Text="";try{save();w.DialogResult=true;}catch(UnauthorizedAccessException){w.DialogResult=false;ClearPlanning();status.Text="Access denied.";}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed. Refresh before retrying.";}};if(w.ShowDialog()==true)Refresh();
+  var w=new Window{Owner=owner,Title=title,Width=500,Height=500,WindowStartupLocation=WindowStartupLocation.CenterOwner};var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=System.Windows.Media.Brushes.DarkRed};panel.Children.Add(feedback);var b=new Button{Content="Save"};panel.Children.Add(b);w.Content=new ScrollViewer{Content=panel};b.Click+=(_,_)=>{feedback.Text="";try{save();w.DialogResult=true;}catch(UnauthorizedAccessException){w.DialogResult=false;ClearPlanning();status.Text="Access denied.";}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed. Refresh before retrying.";}};if(w.ShowDialog()==true)Refresh();
  }
  void CancelTask()
  {
@@ -63,7 +72,7 @@ internal sealed class ProjectPlanningWindow:Window
  {
   var x=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.");
   var evidence=service.ReadTaskCancellation(project,x.Id)??throw new ArgumentException("No cancellation recorded.");
-  MessageBox.Show(this,$"Task: {x.Title}\nPlan revision: {evidence.PlanRevision}\nRecorded by ID: {evidence.ActorId}\nUTC: {evidence.RecordedUtc}\nReason: {evidence.Reason}","Cancellation evidence");
+  MessageBox.Show(owner,$"Task: {x.Title}\nPlan revision: {evidence.PlanRevision}\nRecorded by ID: {evidence.ActorId}\nUTC: {evidence.RecordedUtc}\nReason: {evidence.Reason}","Cancellation evidence");
  }
  void DiscontinueTask()
  {
@@ -78,7 +87,7 @@ internal sealed class ProjectPlanningWindow:Window
  {
   var x=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.");
   var evidence=service.ReadTaskDiscontinuation(project,x.Id)??throw new ArgumentException("No discontinuation recorded.");
-  MessageBox.Show(this,$"Task: {x.Title}\nRevision: {evidence.TaskRevision}\nStop date: {evidence.StoppedOn:yyyy-MM-dd}\nRecorded by ID: {evidence.ActorId}\nUTC: {evidence.RecordedUtc}\nReason: {evidence.Reason}","Discontinuation evidence");
+  MessageBox.Show(owner,$"Task: {x.Title}\nRevision: {evidence.TaskRevision}\nStop date: {evidence.StoppedOn:yyyy-MM-dd}\nRecorded by ID: {evidence.ActorId}\nUTC: {evidence.RecordedUtc}\nReason: {evidence.Reason}","Discontinuation evidence");
  }
  ComboBox SuggestedName(StackPanel p,string label,string value,IReadOnlyList<string> suggestions)
  {
@@ -109,15 +118,24 @@ internal sealed class ProjectPlanningWindow:Window
 }
 internal sealed class WorkScheduleWindow:Window
 {
+ public WorkScheduleWindow(LocalPractice service,bool own)
+ {
+  Title=own?"My work":"Staff schedule";Width=1050;Height=590;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Content=new WorkSchedulePage(service,own,this);
+ }
+}
+internal sealed class WorkSchedulePage:UserControl
+{
+ readonly Window owner;
  readonly LocalPractice service;readonly bool own;
  readonly DataGrid grid=new(){IsReadOnly=true,AutoGenerateColumns=false,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
  readonly DatePicker start=new(){SelectedDate=DateTime.Today.AddDays(-30)},end=new(){SelectedDate=DateTime.Today.AddDays(60)};
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
  readonly Button taskAction=new(){Content="Start task",IsEnabled=false};
- public WorkScheduleWindow(LocalPractice service,bool own)
+ public WorkSchedulePage(LocalPractice service,bool own,Window owner)
  {
-  this.service=service;this.own=own;Title=own?"My work":"Staff schedule";Width=1050;Height=590;WindowStartupLocation=WindowStartupLocation.CenterOwner;
-  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text=own?"Select a task to start or complete it. Contact your reviewer if work is on hold.":"Task estimates are total hours, not daily allocations. Cancelled and stopped tasks remain in history.",TextWrapping=TextWrapping.Wrap});var bar=new WrapPanel();bar.Children.Add(new TextBlock{Text="From"});bar.Children.Add(start);bar.Children.Add(new TextBlock{Text="Through"});bar.Children.Add(end);void Add(string label,Action action){var b=new Button{Content=label,Margin=new Thickness(2)};b.Click+=(_,_)=>Run(action);bar.Children.Add(b);}Add("Refresh",Refresh);if(own){taskAction.Click+=(_,_)=>Run(AdvanceSelected);bar.Children.Add(taskAction);}else Add("Workload scenario",()=>{if(start.SelectedDate is not DateTime a||end.SelectedDate is not DateTime b)throw new ArgumentException("Select both dates.");new StaffWorkloadWindow(service,DateOnly.FromDateTime(a),DateOnly.FromDateTime(b)){Owner=this}.ShowDialog();});head.Children.Add(bar);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+  this.service=service;this.own=own;this.owner=owner;
+  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text=own?"My work":"Staff schedule",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text=own?"Select a task to start or complete it. Contact your reviewer if work is on hold.":"Task estimates are total hours, not daily allocations. Cancelled and stopped tasks remain in history.",TextWrapping=TextWrapping.Wrap});var bar=new WrapPanel();bar.Children.Add(new TextBlock{Text="From"});bar.Children.Add(start);bar.Children.Add(new TextBlock{Text="Through"});bar.Children.Add(end);void Add(string label,Action action){var b=new Button{Content=label,Margin=new Thickness(2)};b.Click+=(_,_)=>Run(action);bar.Children.Add(b);}Add("Refresh",Refresh);if(own){taskAction.Click+=(_,_)=>Run(AdvanceSelected);bar.Children.Add(taskAction);}else Add("Workload scenario",()=>{if(start.SelectedDate is not DateTime a||end.SelectedDate is not DateTime b)throw new ArgumentException("Select both dates.");new StaffWorkloadWindow(service,DateOnly.FromDateTime(a),DateOnly.FromDateTime(b)){Owner=owner}.ShowDialog();});head.Children.Add(bar);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   foreach(var (label,prop) in new[]{("Project","ProjectNumber"),("Project state","ProjectState"),("Phase","Phase"),("Task","Title"),("Employee","Employee"),("Start","Start"),("End","End"),("Estimate hours","EstimatedHours"),("Scope status","ScopeState"),("Conflict screening","ConflictStatus"),("State","State"),("Stopped on","StoppedOn")})grid.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(prop),Width=DataGridLength.Auto});
   root.Children.Add(grid);Content=root;grid.SelectionChanged+=(_,_)=>UpdateAction();start.SelectedDateChanged+=(_,_)=>ClearForFilter();end.SelectedDateChanged+=(_,_)=>ClearForFilter();Run(Refresh);
  }
@@ -125,5 +143,5 @@ internal sealed class WorkScheduleWindow:Window
  void ClearForFilter(){grid.ItemsSource=null;UpdateAction();status.Text="Refresh to view the selected dates.";}
  void Run(Action action){try{action();}catch(UnauthorizedAccessException){grid.ItemsSource=null;status.Text="Access denied or no active employee link.";}catch(ArgumentException e){grid.ItemsSource=null;status.Text=e.Message;}catch(Exception){grid.ItemsSource=null;status.Text="Operation failed. Refresh before retrying.";}finally{UpdateAction();}}
  void Refresh(){grid.ItemsSource=null;if(start.SelectedDate==null||end.SelectedDate==null)throw new ArgumentException("Select both dates.");var a=DateOnly.FromDateTime(start.SelectedDate.Value);var b=DateOnly.FromDateTime(end.SelectedDate.Value);grid.ItemsSource=own?service.ReadMyWork(a,b):service.ReadStaffSchedule(a,b);status.Text="";UpdateAction();}
- void AdvanceSelected(){if(grid.SelectedItem is not ProjectTask x||!(x.CanStart||x.CanComplete))throw new ArgumentException("Select an available task.");var next=x.CanStart?"InProgress":"Completed";if(next=="Completed"&&MessageBox.Show(this,$"Mark {x.Title} as complete?","Complete task",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;service.AdvanceMyTask(x.Id,x.Revision,next);try{Refresh();status.Text=next=="InProgress"?"Task started.":"Task completed.";}catch{grid.ItemsSource=null;status.Text="Task update saved. Refresh to view current tasks.";}}
+ void AdvanceSelected(){if(grid.SelectedItem is not ProjectTask x||!(x.CanStart||x.CanComplete))throw new ArgumentException("Select an available task.");var next=x.CanStart?"InProgress":"Completed";if(next=="Completed"&&MessageBox.Show(owner,$"Mark {x.Title} as complete?","Complete task",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;service.AdvanceMyTask(x.Id,x.Revision,next);try{Refresh();status.Text=next=="InProgress"?"Task started.":"Task completed.";}catch{grid.ItemsSource=null;status.Text="Task update saved. Refresh to view current tasks.";}}
 }
