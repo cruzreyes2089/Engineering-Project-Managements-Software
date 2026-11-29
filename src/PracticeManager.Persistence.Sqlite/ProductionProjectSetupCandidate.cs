@@ -1,16 +1,48 @@
 using PracticeManager.Core;
+using Microsoft.Data.Sqlite;
 namespace PracticeManager.Persistence;
 
 public sealed partial class LocalPractice
 {
  public bool IsProductionAcceptance=>productionFixtureLayout!=null;
+ const string FolderPlacementPrefix="ProjectFolderPlacement:";
+ (bool? ByYear,string? Path) ReadProjectFolderPlacement(SqliteConnection c,SqliteTransaction t,long project,string number)
+ {
+  var layout=productionFixtureLayout??throw new UnauthorizedAccessException();
+  var identity=productionFixtureIdentity!;
+  var flat=ProductionProjectFolderPolicy.RelativeProjectDirectory(number,false);
+  var annual=ProductionProjectFolderPolicy.RelativeProjectDirectory(number,true);
+  string? binding=null;
+  using(var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Project' AND entity_id=$p AND action LIKE 'ProjectFolderPlacement:%' ORDER BY id",("$p",project)))
+  using(var rows=q.ExecuteReader())
+  {
+   if(rows.Read())binding=rows.GetString(0);
+   if(rows.Read())throw new ArgumentException("Project folder location history requires review.");
+  }
+  bool completed=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity='Project' AND entity_id=$p AND action='ProductionFixtureFolderSetupCompleted'",("$p",project)))>0;
+  if(binding!=null)
+  {
+   if(binding!=FolderPlacementPrefix+flat&&binding!=FolderPlacementPrefix+annual)throw new ArgumentException("Project folder location binding requires review.");
+   var byYear=annual!=flat&&binding==FolderPlacementPrefix+annual;
+   var path=ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,byYear);
+   if(path==null&&completed)throw new ArgumentException("Recorded project folder unavailable. Restore or reconcile its location before retrying.");
+   return(byYear,path);
+  }
+  var flatPath=ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,false);
+  var annualPath=annual==flat?null:ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,true);
+  if(flatPath!=null&&annualPath!=null)throw new ArgumentException("Multiple verified project folders require review.");
+  if(flatPath!=null)return(false,flatPath);
+  if(annualPath!=null)return(true,annualPath);
+  if(completed)throw new ArgumentException("Recorded project folder unavailable. Restore or reconcile its location before retrying.");
+  return(null,null);
+ }
  public string? ReadConfiguredProjectFolder(long project)
  {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
   using var c=Open();using var t=c.BeginTransaction(deferred:true);
   RequireProjectView(c,t);
   var p=ProjectRow(c,t,project);
-  return ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,productionFixtureIdentity!,p.Number);
+  return ReadProjectFolderPlacement(c,t,project,p.Number).Path;
  }
 
  public (string ProjectDirectory,int Created,int Existing) SetupProductionAcceptanceFolders(long project,IReadOnlyList<ProjectFolderTemplateItem> selection,int? expectedPreferences=null)
@@ -25,12 +57,12 @@ public sealed partial class LocalPractice
   _=ProjectFolderTemplate.Preview(frozen);
   EffectiveProjectFolderPreferences settings;
   var generation=sessionGeneration;
-  string number;long actor;
+  string number;long actor;bool byYear;
   using(var c=Open())using(var t=c.BeginTransaction(deferred:false))
   {
    actor=Require(c,t,"Projects.Setup");RequireProjectView(c,t);
    var p=ProjectRow(c,t,project);ActiveClient(c,t,p.Client);
-   settings=EffectiveFolderPreferences(LoadFolderPreferences(c,t),project);
+   var company=LoadFolderPreferences(c,t);settings=EffectiveFolderPreferences(company,project);
    if(expectedPreferences.HasValue&&settings.Revision!=expectedPreferences.Value)throw new ArgumentException("Folder preferences changed. Retry from project folder settings.");
    if(automatic&&(!settings.Automatic||p.State!="Active"||!ConflictCleared(c,t,project)))throw new ArgumentException("Automatic setup requires current authorized active project.");
    var allowed=settings.Template.Select(x=>x.Name).ToHashSet(StringComparer.Ordinal);
@@ -38,7 +70,13 @@ public sealed partial class LocalPractice
    if(p.State is not ("Pending" or "Active")||OperationalState(c,t,project)=="OperationalClosed")
     throw new ArgumentException("Current open project required.");
    number=p.Number;
-   _=ProductionProjectFolderPolicy.ResolveTemplateDirectories(layout,number,frozen);
+   var placement=ReadProjectFolderPlacement(c,t,project,number);
+   var flat=ProductionProjectFolderPolicy.RelativeProjectDirectory(number,false);
+   var annual=ProductionProjectFolderPolicy.RelativeProjectDirectory(number,true);
+   byYear=annual!=flat&&(placement.ByYear??company.OrganizeByYear);
+   _=ProductionProjectFolderPolicy.ResolveTemplateDirectories(layout,number,frozen,byYear);
+   if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity='Project' AND entity_id=$p AND action LIKE 'ProjectFolderPlacement:%'",("$p",project)))==0)
+    Audit(c,t,actor,FolderPlacementPrefix+ProductionProjectFolderPolicy.RelativeProjectDirectory(number,byYear),"Project",project);
    Audit(c,t,actor,"ProductionFixtureFolderSetupRequested","Project",project);t.Commit();
   }
   using var connection=Open();using var transaction=connection.BeginTransaction(deferred:false);
@@ -51,7 +89,9 @@ public sealed partial class LocalPractice
   var latest=EffectiveFolderPreferences(LoadFolderPreferences(connection,transaction),project);
   if(latest.Revision!=settings.Revision||latest.InheritsCompany!=settings.InheritsCompany||latest.Automatic!=settings.Automatic||!latest.Template.SequenceEqual(settings.Template))throw new ArgumentException("Folder preferences changed; reload.");
   if(automatic&&(!latest.Automatic||current.State!="Active"||!ConflictCleared(connection,transaction,project)))throw new ArgumentException("Automatic setup requires current authorized active project.");
-  var result=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(layout,identity,number,frozen,latest.Template);
+  var currentPlacement=ReadProjectFolderPlacement(connection,transaction,project,number);
+  if(currentPlacement.ByYear!=byYear)throw new ArgumentException("Project folder location changed. Reload.");
+  var result=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(layout,identity,number,frozen,latest.Template,byYear);
   if(sessionGeneration!=generation||Require(connection,transaction,"Projects.Setup")!=actor)
    throw new UnauthorizedAccessException("Folder outcome requires reconciliation.");
   Audit(connection,transaction,actor,"ProductionFixtureFolderSetupCompleted","Project",project);
