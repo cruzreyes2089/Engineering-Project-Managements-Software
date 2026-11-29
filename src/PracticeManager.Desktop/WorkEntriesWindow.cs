@@ -90,7 +90,7 @@ internal sealed class WorkEntriesPage:UserControl
   var panel=new StackPanel{Margin=new Thickness(16)};
   var day=new DatePicker{SelectedDate=original?.Date.ToDateTime(TimeOnly.MinValue)??DateTime.Today,IsEnabled=original==null};
   var project=new ComboBox{DisplayMemberPath="Label",IsEnabled=original==null};
-  var activity=new ComboBox{IsEditable=original==null,ItemsSource=PlanningSuggestions.Activities,Text=original?.Task??""};
+  var activity=new ComboBox{IsEditable=true,IsReadOnly=original!=null,IsEnabled=original==null,ItemsSource=PlanningSuggestions.Activities,Text=original?.Task??""};
   var hours=new TextBox{MaxLength=12,Text=original?.Minutes is int m?(m/60m).ToString("0.########",CultureInfo.InvariantCulture):""};
   var note=new TextBox{MaxLength=1000,Height=85,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Text=original?.Description??""};
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content=original==null?"Save time":"Save correction"};

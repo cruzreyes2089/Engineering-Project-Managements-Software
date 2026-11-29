@@ -175,6 +175,20 @@ internal static class DirectWorkTargetCandidateTests
   Invalid(()=>worker.SubmitDirectTimeCandidate(correct with{OperationKey=Guid.NewGuid()}),"closed project refuses new ordinary direct work");
   var reopened=admin.RecordProjectLifecycle(active,closed.Id,false,"Synthetic authorized reopen",true);
   check(reopened.State=="Active"&&worker.ReadOwnDirectWorkChoicesCandidate(day).Any(x=>x.AccessId==newAccess),"authorized reopen restores current direct work eligibility");
+  var ownMixed=worker.ReadMySubmissions(day,day);
+  check(ownMixed.Any(x=>x.Id==submission&&!x.IsDirectActivity&&x.TaskId==task)&&ownMixed.Any(x=>x.Id==billable&&x.IsDirectActivity&&x.DirectAccessId==newAccess&&x.TaskId==0),"employee time register includes distinct direct and planned targets");
+  check(admin.ReadWorkReview(day,day,false).Any(x=>x.Id==billable&&x.Task=="Design")&&admin.ReadBillingWork(day,day,false).Any(x=>x.Id==billable&&x.Classification=="Billable"),"existing review and billing registers include direct facts");
+  Denied(()=>worker.ReadBillingWork(day,day,false),"employee cannot access unified billing register");
+  var beforeCombined=admin.ReadProjectOperations(active,day,day);
+  worker.Logout();admin.Logout();
+  using(var db=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+  {db.Open();ProposalIntakeMigrationCandidate.Apply(db);}
+  check(admin.Login("admin",pw)&&worker.Login("direct-worker","Synthetic-direct-password-0001")&&admin.SupportsProposalIntake&&worker.SupportsDirectWork,"combined schema retains both candidate capabilities");
+  var afterCombined=admin.ReadProjectOperations(active,day,day);
+  check(afterCombined.ApprovedMinutes==beforeCombined.ApprovedMinutes&&afterCombined.RejectedMinutes==beforeCombined.RejectedMinutes&&worker.ReadMySubmissions(day,day).SequenceEqual(ownMixed),"combined proposal migration preserves unified work registers");
+  var newDirect=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),newAccess,"Post-migration design",day,5,"Synthetic combined-schema time"));
+  check(admin.ReadWorkReview(day,day).Any(x=>x.Id==newDirect)&&admin.ReviewWork(newDirect,true,"Synthetic combined review")=="Approved","combined schema supports new direct submission and standard review");
+  check(admin.ReadProjectEffort(active).DirectApprovedMinutes==158&&admin.ReadProjectOperations(active,day,day).ApprovedMinutes==218,"combined direct activity counts remain correct after new work");
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
