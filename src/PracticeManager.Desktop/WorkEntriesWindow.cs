@@ -46,7 +46,7 @@ internal sealed class WorkEntriesPage:UserControl
  public WorkEntriesPage(LocalPractice service,Window owner)
  {
   this.service=service;this.owner=owner;
-  week=new TimesheetWeekPage(service,()=>Run(()=>{if(service.SupportsDirectWork)SubmitDirect();else Submit(false);}),()=>Run(()=>SubmitOverhead()));
+  week=new TimesheetWeekPage(service,day=>Run(()=>{if(service.SupportsDirectWork)SubmitDirect(entryDay:day);else Submit(false,entryDay:day);}),day=>Run(()=>SubmitOverhead(entryDay:day)));
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="My Timesheet",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Review your weekly project and office hours. Use the record tabs for expenses, corrections and attendance.",TextWrapping=TextWrapping.Wrap});var bar=new WrapPanel();bar.Children.Add(start);bar.Children.Add(end);WorkWindowFields.Button(bar,"Refresh",()=>Run(Refresh));head.Children.Add(bar);var clocks=new WrapPanel();clocks.Children.Add(clockIn);clocks.Children.Add(clockOut);clockIn.Click+=(_,_)=>Run(()=>RefreshAfterSave(service.ClockIn()));clockOut.Click+=(_,_)=>Run(()=>{var open=service.ReadMyOpenAttendance();if(open==null)throw new ArgumentException("No open attendance session.");RefreshAfterSave(service.ClockOut(open.Id));});head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   WorkWindowFields.Columns(entries,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Current closure","CurrentClosureId"),("Entry closure","ClosureId"),("Historical evidence","HistoricalReason"),("Project","ProjectNumber"),("Activity / task","Task"),("Kind","Kind"),("Date","Date"),("Hours","Hours"),("Expense USD","Amount"),("Category","Category"),("Description","Description"),("Review","ReviewState"));
   WorkWindowFields.Columns(overhead,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Date","Date"),("Hours","Hours"),("Category","Category"),("Description","Description"),("Review","ReviewState"));
@@ -86,17 +86,23 @@ internal sealed class WorkEntriesPage:UserControl
   if(records.Count==0){MessageBox.Show(owner,"No corrections recorded for this session.","My attendance");return;}
   dialog.ShowDialog();
  }
+ static void SetWeekBounds(DatePicker picker,DateOnly? entryDay)
+ {
+  if(entryDay==null)return;
+  var monday=TimesheetWeekSummary.MondayOf(entryDay.Value).ToDateTime(TimeOnly.MinValue);
+  picker.DisplayDateStart=monday;picker.DisplayDateEnd=monday.AddDays(6)<DateTime.Today?monday.AddDays(6):DateTime.Today;
+ }
  void ReplaceOverhead()
  {
   if(overhead.SelectedItem is not OwnOverheadTime x||(x.ReviewState!="Rejected"&&x.ReviewState!="Invalidated")||x.ReplacementId.HasValue)throw new ArgumentException("Select an unreplaced rejected or invalidated overhead record.");
   SubmitOverhead(x);
  }
- void SubmitOverhead(OwnOverheadTime? original=null)
+ void SubmitOverhead(OwnOverheadTime? original=null,DateOnly? entryDay=null)
  {
   var w=new Window{Owner=owner,Title=original==null?"Submit non-project overhead time":"Replace rejected / invalidated overhead",Width=560,Height=420,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(16)};
   p.Children.Add(new TextBlock{Text="Overhead is nonbillable and is never allocated to a client invoice. Actual minutes count toward the same daily limit as project work.",TextWrapping=TextWrapping.Wrap});
   if(original!=null)p.Children.Add(new TextBlock{Text=$"Original #{original.Id}. Original decision remains in history; correction requires new review.",TextWrapping=TextWrapping.Wrap});
-  var date=new DatePicker{SelectedDate=original?.Date.ToDateTime(TimeOnly.MinValue)??DateTime.Today};p.Children.Add(new TextBlock{Text="Date"});p.Children.Add(date);
+  var date=new DatePicker{SelectedDate=(original?.Date??entryDay)?.ToDateTime(TimeOnly.MinValue)??DateTime.Today};SetWeekBounds(date,entryDay);p.Children.Add(new TextBlock{Text="Date"});p.Children.Add(date);
   var category=new ComboBox{ItemsSource=LocalPractice.OverheadCategories,SelectedItem=original?.Category};p.Children.Add(new TextBlock{Text="Category"});p.Children.Add(category);
   var minutes=new TextBox{MaxLength=12,Text=original==null?"":(original.Minutes/60m).ToString("0.########",CultureInfo.InvariantCulture)};p.Children.Add(new TextBlock{Text="Hours (decimal, e.g. 1.5)"});p.Children.Add(minutes);
   var note=new TextBox{MaxLength=1000,Height=80,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Text=original?.Description??""};p.Children.Add(new TextBlock{Text="Description"});p.Children.Add(note);
@@ -109,11 +115,12 @@ internal sealed class WorkEntriesPage:UserControl
   if(x.IsDirectActivity){if(x.CurrentClosureId.HasValue)throw new ArgumentException("Closed-project direct time correction requires a reviewed procedure.");SubmitDirect(x);return;}
   Submit(x.Kind=="Expense",x,x.CurrentClosureId.HasValue);
  }
- void SubmitDirect(OwnWorkSubmission? original=null)
+ void SubmitDirect(OwnWorkSubmission? original=null,DateOnly? entryDay=null)
  {
   var w=new Window{Owner=owner,Title=original==null?"Add project time":"Correct project time",Width=570,Height=520,WindowStartupLocation=WindowStartupLocation.CenterOwner};
   var panel=new StackPanel{Margin=new Thickness(16)};
-  var day=new DatePicker{SelectedDate=original?.Date.ToDateTime(TimeOnly.MinValue)??DateTime.Today,IsEnabled=original==null};
+  var day=new DatePicker{SelectedDate=(original?.Date??entryDay)?.ToDateTime(TimeOnly.MinValue)??DateTime.Today,IsEnabled=original==null};
+  SetWeekBounds(day,entryDay);
   var project=new ComboBox{DisplayMemberPath="Label",IsEnabled=original==null};
   var activity=new ComboBox{IsEditable=true,IsReadOnly=original!=null,IsEnabled=original==null,ItemsSource=service.ReadOwnActivitySuggestions(),Text=original?.Task??""};
   var hours=new TextBox{MaxLength=12,Text=original?.Minutes is int m?(m/60m).ToString("0.########",CultureInfo.InvariantCulture):""};
@@ -127,10 +134,10 @@ internal sealed class WorkEntriesPage:UserControl
   save.Click+=(_,_)=>{try{if(project.SelectedItem is not DirectWorkChoice selected)throw new ArgumentException("Select an authorized project.");var minutes=WorkWindowFields.DecimalMinutes(hours.Text);var input=new DirectTimeInput(key,selected.AccessId,original?.Task??activity.Text,WorkWindowFields.Day(day),minutes,note.Text);if(original==null)service.SubmitDirectTimeCandidate(input);else service.ReplaceDirectTimeCandidate(original.Id,input);w.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}catch(Exception){feedback.Text="Save not confirmed. Check history before retrying.";save.IsEnabled=false;}};
   if(w.ShowDialog()==true)RefreshAfterSave("Project time saved.");
  }
- void Submit(bool expense,OwnWorkSubmission? original=null,bool historical=false)
+ void Submit(bool expense,OwnWorkSubmission? original=null,bool historical=false,DateOnly? entryDay=null)
  {
   var w=new Window{Owner=owner,Title=historical?(original!=null?"Correct historical record — closed project":"Report historical actual work — closed project"):original!=null?"Replace rejected or invalidated record":expense?"Submit expense":"Submit time",Width=570,Height=historical?620:470,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(16)};
-  var date=new DatePicker{SelectedDate=original?.Date.ToDateTime(TimeOnly.MinValue)??DateTime.Today};p.Children.Add(new TextBlock{Text="Work / expense date"});if(historical&&original!=null)date.IsEnabled=false;p.Children.Add(date);
+  var date=new DatePicker{SelectedDate=(original?.Date??entryDay)?.ToDateTime(TimeOnly.MinValue)??DateTime.Today};SetWeekBounds(date,entryDay);p.Children.Add(new TextBlock{Text="Work / expense date"});if(historical&&original!=null)date.IsEnabled=false;p.Children.Add(date);
   var task=new ComboBox{DisplayMemberPath="WorkEntryLabel"};var taskStatus=new TextBlock{TextWrapping=TextWrapping.Wrap};
   if(original==null){
    p.Children.Add(new TextBlock{Text="Task for selected date"});p.Children.Add(task);p.Children.Add(taskStatus);
