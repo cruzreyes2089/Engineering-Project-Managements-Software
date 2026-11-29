@@ -127,9 +127,9 @@ public sealed partial class LocalPractice
  public ConfiguredFolderPreferences ReadConfiguredFolderPreferences()
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);
-  try{RequireAdministration(c,t);}catch(UnauthorizedAccessException){RequireProjectView(c,t);Require(c,t,"Projects.Setup");}
+  bool admin=true;try{RequireAdministration(c,t);}catch(UnauthorizedAccessException){admin=false;RequireProjectView(c,t);Require(c,t,"Projects.Setup");}
   var result=LoadFolderPreferences(c,t);
-  return Can("Administration.Manage")?result:result with{AdministrativeRoot=null,AutomaticAdministrativeFolders=false};
+  return admin?result:result with{AdministrativeRoot=null,AutomaticAdministrativeFolders=false};
  }
  public string ReadConfiguredProjectRoot()
  {
