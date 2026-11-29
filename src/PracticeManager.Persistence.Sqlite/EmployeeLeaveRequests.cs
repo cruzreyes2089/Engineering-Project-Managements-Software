@@ -11,6 +11,7 @@ public sealed record EmployeeLeaveRequest(long Id,long EmployeeId,LeaveRequestIn
  public string ProtectionReview{get;init;}="Needs review";
  public int ReviewRevision{get;init;}
  public string ReviewNote{get;init;}="";
+ public string TimesheetStatus{get;init;}="Not approved";
 }
 public sealed partial class LocalPractice
 {
@@ -62,11 +63,11 @@ public sealed partial class LocalPractice
  }
  public IReadOnlyList<EmployeeLeaveRequest> ReadMyLeaveRequests()
  {
-  using var c=Open();using var t=c.BeginTransaction(deferred:true);return ReadLeaveRequests(c,t,OwnEmployee(c,t));
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);return ReadLeaveRequestsWithPlanStatus(c,t,OwnEmployee(c,t));
  }
  public IReadOnlyList<EmployeeLeaveRequest> ReadEmployeeLeaveRequests(long employee)
  {
-  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);Require(c,t,"Employees.View");return ReadLeaveRequests(c,t,employee);
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);Require(c,t,"Employees.View");return ReadLeaveRequestsWithPlanStatus(c,t,employee);
  }
  public long RequestMyLeave(LeaveRequestInput input)
  {
@@ -112,6 +113,12 @@ public sealed partial class LocalPractice
   if(prior.ReviewRevision!=expectedRevision||expectedRevision>=1000)throw new ArgumentException("Leave review changed. Refresh before recording a decision.");
   Audit(c,t,actor,LeaveReviewPrefix+JsonSerializer.Serialize(new LeaveReviewEvidence(request,expectedRevision+1,pay,protection,reason)),"Employee",employee);
   t.Commit();
+ }
+
+ private IReadOnlyList<EmployeeLeaveRequest> ReadLeaveRequestsWithPlanStatus(SqliteConnection c,SqliteTransaction t,long employee)
+ {
+  var requests=ReadLeaveRequests(c,t,employee);var plans=ReadApprovedLeavePlans(c,t,employee,requests);
+  return Array.AsReadOnly(requests.Select(x=>x with{TimesheetStatus=plans.TryGetValue(x.Id,out var plan)?plan.ReviewRevision==x.ReviewRevision?"Approved":"Review changed":x.State=="Withdrawn"?"Withdrawn":"Not approved"}).ToArray());
  }
 
 }
