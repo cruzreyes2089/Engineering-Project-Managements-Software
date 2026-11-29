@@ -264,7 +264,7 @@ public partial class MainWindow : Window
   var automatic=new CheckBox{Content="Automatically create folders when projects are authorized to start",IsChecked=settings.Automatic};
   content.Children.Add(automatic);
   var byYear=new CheckBox{Content="Organize new project folders by assigned project year (recommended)",IsChecked=settings.OrganizeByYear};content.Children.Add(byYear);
-  content.Children.Add(new TextBlock{Text=@"Example: Projects\\2026\\26-0001. Existing project folder locations remain unchanged.",TextWrapping=TextWrapping.Wrap});
+  content.Children.Add(new TextBlock{Text=@"Example: Projects\2026\26-0001. Existing project folder locations remain unchanged.",TextWrapping=TextWrapping.Wrap});
   content.Children.Add(new TextBlock{Text="Preferred folder names — one per line. Existing folders are never renamed or deleted.",TextWrapping=TextWrapping.Wrap});
   var names=new TextBox{AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Height=170,Text=string.Join("\n",settings.Template.Where(x=>x.IncludedByDefault).Select(x=>x.Name))};content.Children.Add(names);
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var buttons=new WrapPanel();
