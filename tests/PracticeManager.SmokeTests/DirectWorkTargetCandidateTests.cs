@@ -311,6 +311,9 @@ internal static class DirectWorkTargetCandidateTests
   Denied(()=>worker.ApproveEmployeeLeaveForTimesheet(employee,votingId,1,0),"employee cannot approve own leave");
   var approvedVoting=admin.ApproveEmployeeLeaveForTimesheet(employee,votingId,1,0);
   check(approvedVoting.Days.Single().PaidMinutes==120&&worker.ReadMyTimesheetLeave(displayMonday).Single().PaidMinutes==120&&worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId).TimesheetStatus=="Approved","approved leave automatically appears without employee time entry");
+  Denied(()=>worker.ReadWeeklyLeaveChecks(employee,displayMonday),"ordinary employee cannot access management reconciliation");
+  var approvedLeaveCheck=admin.ReadWeeklyLeaveChecks(employee,displayMonday).Single(x=>x.Date==day);
+  check(approvedLeaveCheck.ReviewRequired&&approvedLeaveCheck.PaidLeaveMinutes==120&&approvedLeaveCheck.WorkMinutes==worker.ReadMyTimesheetWeek(displayMonday).Days.Single(x=>x.Date==day).ActualMinutes,"weekly review flags unconfirmed approved leave while preserving recorded work");
   check(!admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==votingId),"completed request removed from pending inbox");
   Invalid(()=>admin.ApproveEmployeeLeaveForTimesheet(employee,votingId,1,0),"stale plan approval refused");
   var leaveTaken=new LeaveUsageInput(votingId,day,120,0);
@@ -345,6 +348,13 @@ internal static class DirectWorkTargetCandidateTests
   Invalid(()=>admin.ReviewAndApproveEmployeeLeave(employee,conflictingRequest,"Pending",0,0,"Paid","Protected","Synthetic overlap"),"conflicting approval rolls back receipt and review together");
   check(worker.ReadMyLeaveRequests().Single(x=>x.Id==conflictingRequest).State=="Pending"&&worker.ReadMyLeaveRequests().Single(x=>x.Id==conflictingRequest).ReviewRevision==0,"failed approval leaves request pending");
   worker.WithdrawMyLeaveRequest(conflictingRequest);
+  Denied(()=>worker.CancelFutureEmployeeLeave(employee,tomorrowRequest,1,tomorrow,"Unauthorized"),"employee cannot cancel approved leave directly");
+  Invalid(()=>admin.CancelFutureEmployeeLeave(employee,tomorrowRequest,1,day,"Synthetic retroactive cancellation"),"retroactive cancellation refused");
+  Invalid(()=>admin.CancelFutureEmployeeLeave(employee,tomorrowRequest,0,tomorrow,"Synthetic stale cancellation"),"stale cancellation refused");
+  admin.CancelFutureEmployeeLeave(employee,tomorrowRequest,1,tomorrow,"Synthetic return to work");
+  check(worker.ReadMyTimesheetLeave(tomorrowMonday).Single(x=>x.RequestId==tomorrowRequest).PaidMinutes==0&&worker.ReadMyLeaveRequests().Single(x=>x.Id==tomorrowRequest).TimesheetStatus.StartsWith("Cancelled from"),"future leave cancellation removes allocation but preserves request history");
+  Invalid(()=>admin.ReviewAndApproveEmployeeLeave(employee,tomorrowRequest,"Acknowledged",1,2,"Paid","Not protected","Synthetic reinstatement"),"cancelled leave cannot be implicitly reinstated");
+  check(!admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==tomorrowRequest),"cancelled future leave not reopened in inbox");
   var unpaidDate=day.AddDays(2);
   var unpaidRequest=worker.RequestMyLeave(new(Guid.NewGuid(),"Unpaid leave",unpaidDate,unpaidDate,60,"Synthetic absence"));
   admin.ReviewAndApproveEmployeeLeave(employee,unpaidRequest,"Pending",0,0,"Unpaid","Not protected","Synthetic immediate approval");
