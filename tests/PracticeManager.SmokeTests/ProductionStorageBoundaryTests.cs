@@ -89,11 +89,13 @@ internal static class ProductionStorageBoundaryTests
    var project=Path.Combine(writerProjects,"PRJ-000001");
    Refuse(()=>ProductionProjectFolderCreationCandidate.CreateFixtureFolders(writer,Guid.NewGuid().ToString("N"),"PRJ-000001",ProjectFolderTemplate.Defaults),"wrong workspace identity refuses folder creation");
    check(!Directory.Exists(project),"wrong workspace leaves project directory absent");
+   check(ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(writer,writerId,"PRJ-000001")==null&&!Directory.Exists(project),"read-only lookup does not create missing folder");
    WorkspaceConfidentiality.EnsureWorkspaceDirectory(project);
    var sentinel=Path.Combine(project,"existing-drawing.txt");
    File.WriteAllText(sentinel,"preserve this");
    Refuse(()=>ProductionProjectFolderCreationCandidate.CreateFixtureFolders(writer,writerId,"PRJ-000001",ProjectFolderTemplate.Defaults),"unmarked existing project directory not adopted");
    check(File.ReadAllText(sentinel)=="preserve this"&&!Directory.Exists(Path.Combine(project,"Calculations")),"unmarked project contents preserved");
+   Refuse(()=>ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(writer,writerId,"PRJ-000001"),"unmarked directory cannot be opened as project folder");
    var made=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(writer,writerId,"PRJ-000002",ProjectFolderTemplate.Defaults);
    check(made.Created==9&&made.Existing==0&&Directory.Exists(Path.Combine(made.ProjectDirectory,"Structural DWGs")),"marked project creates nine default directories");
    var drawing=Path.Combine(made.ProjectDirectory,"Structural DWGs","existing-drawing.txt");
@@ -122,6 +124,7 @@ internal static class ProductionStorageBoundaryTests
    var issued=ConflictReviewTests.Issue(service,proposal,1);
    var projectId=service.RecordProposalDecision(proposal,issued,true,"Synthetic").ProjectId!.Value;
    var setup=service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults);
+   check(service.ReadConfiguredProjectFolder(projectId)==setup.ProjectDirectory,"authorized folder lookup returns exact marked project path");
    check(setup.Created==9&&Path.GetFileName(setup.ProjectDirectory)==DateTime.Today.ToString("yy",System.Globalization.CultureInfo.InvariantCulture)+"-0001","authenticated project setup derives number from accepted project");
    check(service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults).Existing==9,"authorized retry preserves existing folders");
    Refuse(()=>service.SetupProductionFixtureFolders(long.MaxValue,ProjectFolderTemplate.Defaults),"unknown project cannot create folders");
@@ -138,6 +141,7 @@ internal static class ProductionStorageBoundaryTests
    service.Logout();
    try{service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults);throw new Exception("FAIL: unauthenticated setup");}
    catch(UnauthorizedAccessException){check(true,"logged out user cannot create folders");}
+   try{service.ReadConfiguredProjectFolder(projectId);throw new Exception("FAIL: unauthenticated folder lookup");}catch(UnauthorizedAccessException){check(true,"logged out user cannot read folder path");}
    var savedMarker=File.ReadAllText(workflow.IdentityMarkerPath);
    File.WriteAllText(workflow.IdentityMarkerPath,"CRC-PRACTICE-PRODUCTION-V1:"+Guid.NewGuid().ToString("N"));
    Refuse(()=>service.IsInitialized(),"subsequent connection refuses changed workspace marker");
