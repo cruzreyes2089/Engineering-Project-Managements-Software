@@ -13,8 +13,9 @@ public sealed class InstalledReleaseAuthorization : IDisposable
  readonly IDisposable lease;
  bool disposed;
  public string Profile {get;}
- InstalledReleaseAuthorization(string profile,IDisposable lease)
- {Profile=profile;this.lease=lease;}
+ internal Binding Reviewed{get;}
+ InstalledReleaseAuthorization(string profile,IDisposable lease,Binding binding)
+ {Profile=profile;this.lease=lease;Reviewed=binding;}
  static bool Digest(string? value)=>value is {Length:64}&&value.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
  static void Require(bool condition)
  {if(!condition)throw new ArgumentException("Installed release authorization requires review.");}
@@ -124,7 +125,7 @@ public sealed class InstalledReleaseAuthorization : IDisposable
    // Verify native trust and the exact independently authorized executable.
    InstallerExecutableAuthenticity.ReviewAuthorized(executable,binding.DesktopSha256,binding.DesktopPublisherSha256);
    InstalledPayloadVerification.Verify(boundary,version);
-   return new(profile,lease);
+   return new(profile,lease,binding);
   }
   catch{lease.Dispose();throw;}
  }

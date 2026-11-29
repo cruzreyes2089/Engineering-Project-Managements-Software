@@ -9,7 +9,7 @@ namespace PracticeManager.Persistence;
 // source database are mandatory when a company workspace exists.
 internal static class InstallerUpgradeWorkspaceReview
 {
- static readonly string RecoveryKeyPin=""; // separately provisioned, not supplied by the release folder
+ internal static readonly string RecoveryKeyPin=""; // separately provisioned, not supplied by the release folder
  static bool Exists(string path)
  {
   try{_=File.GetAttributes(path);return true;}
@@ -31,6 +31,11 @@ internal static class InstallerUpgradeWorkspaceReview
   var hash=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
   if(stream.Length!=length)throw new ArgumentException("Workspace changed.");
   return hash;
+ }
+ internal static IDisposable? AcquireSchema53(InstallerReleaseEvidence.Evidence release,string profile,int sourceSchema)
+ {
+  if(RecoveryKeyPin.Length!=64||RecoveryKeyPin==InstalledReleaseAuthorization.TrustedProjectKeySha256)throw new ArgumentException("Independent workspace recovery approval required.");
+  return ProductionWorkspaceStartupCandidate.AcquireSchema53Upgrade(profile,release,sourceSchema,RecoveryKeyPin);
  }
  internal static IDisposable? Acquire(InstallerReleaseEvidence.Evidence release,string profile)
  {

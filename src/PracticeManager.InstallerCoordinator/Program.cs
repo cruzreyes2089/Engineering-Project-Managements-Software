@@ -3,5 +3,5 @@ using PracticeManager.Persistence;
 internal static class Program
 {
  [STAThread]
- static int Main(string[] args)=>InstallerCoordinatorCandidate.Run(args,InstallerUpgradeWorkspaceReview.Acquire);
+ static int Main(string[] args)=>InstallerCoordinatorCandidate.Run(args,InstallerUpgradeWorkspaceReview.Acquire,InstallerUpgradeWorkspaceReview.AcquireSchema53);
 }

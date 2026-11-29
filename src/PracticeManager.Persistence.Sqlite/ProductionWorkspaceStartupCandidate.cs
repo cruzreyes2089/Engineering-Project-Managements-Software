@@ -105,6 +105,55 @@ internal static class ProductionWorkspaceStartupCandidate
   ReviewControl(control,true);
   return result;
  }
+ // Called by the authorized installer while the core registration routine
+ // already holds the program lease. Retain the workspace lease until commit.
+ internal static IDisposable AcquireSchema53Upgrade(string localAppData,InstallerReleaseEvidence.Evidence release,int sourceSchema,string pin)
+ {
+  var profile=LocalStoragePath.DirectoryPath(localAppData);
+  var control=Control(profile);var lease=Acquire(control,false);
+  try
+  {
+   var opened=OpenUnderLease(profile,control);
+   var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,opened.Identity);
+   var proof=InstallerSchema53Approval.ReadApproval(layout.VerifyBackupDestination());
+   var approval=InstallerSchema53Approval.VerifyForRelease(proof,pin,release,opened.Identity,sourceSchema,DateTimeOffset.UtcNow);
+   _=LocalStoragePath.FilePath(Path.Combine(layout.DataRoot,InstallerSchema53Approval.ActivationName),mustExist:false,mustBeNew:true,rejectSidecars:true);
+   var prepared=InstalledWorkspaceUpgradePreparation.Prepare(layout,opened.Identity,approval.SourceSha256,opened.Service.ReadWorkflowPreferenceBytes,()=>ReadBinding(control)==opened.Identity);
+   Require(prepared.SourceSchema==approval.SourceSchema&&prepared.SourceBytes==approval.SourceBytes&&prepared.SourceHash==approval.SourceSha256);
+   return new Schema53Commit(lease,control,layout,opened,prepared,proof,pin,release,sourceSchema);
+  }
+  catch{lease.Dispose();throw;}
+ }
+ sealed class Schema53Commit(FileStream lease,string control,ProductionStorageBoundary layout,Opened opened,InstalledWorkspaceUpgradePreparation.Result prepared,InstallerSchema53Approval.Evidence proof,string pin,InstallerReleaseEvidence.Evidence release,int sourceSchema):IInstallerWorkspaceCommit
+ {
+  bool disposed,committed;
+  public void PromoteAndVerify()
+  {
+   ObjectDisposedException.ThrowIf(disposed,this);Require(!committed&&ReadBinding(control)==opened.Identity);
+   ReviewControl(control,true);
+   var approval=InstallerSchema53Approval.VerifyForRelease(proof,pin,release,opened.Identity,sourceSchema,DateTimeOffset.UtcNow);
+   Require(approval.SourceSha256==prepared.SourceHash&&approval.SourceBytes==prepared.SourceBytes);
+   var pending=Path.Combine(control,"upgrade-pending.json");
+   InstalledWorkspaceUpgradePreparation.PromotePreparedFixture(layout,opened.Identity,prepared,opened.Service.ReadWorkflowPreferenceBytes,pending);
+   InstallerSchema53Approval.WriteActivation(layout,proof,prepared);
+   Require(ReadBinding(control)==opened.Identity);
+   File.Delete(pending);ReviewControl(control,true);committed=true;
+  }
+  public void Dispose(){if(disposed)return;disposed=true;lease.Dispose();}
+ }
+ internal static Opened ReopenAuthorizedInstalled(string localAppData,InstalledReleaseAuthorization.Binding launch)
+ {
+  var profile=LocalStoragePath.DirectoryPath(localAppData);
+  var control=Control(profile);using var lease=Acquire(control,false);
+  var data=ProductionStorageBoundary.ReviewExistingDataDirectory(profile);
+  if(!Exists(Path.Combine(data,InstallerSchema53Approval.ActivationName)))return OpenUnderLease(profile,control);
+  var id=ReadBinding(control);
+  InstallerSchema53Approval.VerifyActivation(data,id,InstallerUpgradeWorkspaceReview.RecoveryKeyPin,launch);
+  var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,id,true);
+  var service=LocalPractice.OpenQualifiedUpgradeFixture(layout,id);
+  Require(ReadBinding(control)==id);ReviewControl(control,true);
+  return new(id,service);
+ }
  // Internal fixture only; ordinary installed startup still rejects schema 53.
  internal static void PromoteClosedUpgradeFixture(string localAppData,InstalledWorkspaceUpgradePreparation.Result prepared)
  {

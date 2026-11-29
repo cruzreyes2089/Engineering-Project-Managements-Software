@@ -21,7 +21,7 @@ public static class InstalledPracticeStartup
   var projects=Path.Combine(profile,"CRC Practice Manager Projects");
   var backups=Path.Combine(profile,"CRC Practice Manager Backups");
   if(!Exists(data)&&!Exists(control))return new(true,null,projects,backups);
-  var opened=ProductionWorkspaceStartupCandidate.Reopen(profile);
+  var opened=ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(profile,authorization.Reviewed);
   return new(false,opened.Service,projects,backups);
  }
  // Create only a new dedicated child of an explicitly selected existing
