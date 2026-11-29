@@ -47,8 +47,41 @@ internal static class InstalledSchema53Tests
    try{ProductionWorkspaceStartupCandidate.PromoteClosedUpgradeFixture(profile,prepared);throw new Exception("FAIL: replacement during held program lease");}
    catch(IOException){check(Hash(layout.DatabasePath)==before,"database replacement refuses held program lease");}
   }
-  ProductionWorkspaceStartupCandidate.PromoteClosedUpgradeFixture(profile,prepared);
-  check(Hash(layout.DatabasePath)==prepared.TargetHash&&Hash(prepared.RollbackPath)==before&&Directory.EnumerateFiles(layout.DataRoot,"upgrade-original-*.db").Select(Hash).Single()==before,"same-volume atomic fixture promotion retains both exact rollback copies");
+  using var key=ECDsa.Create(ECCurve.NamedCurves.nistP256);
+  var spki=key.ExportSubjectPublicKeyInfo();var pin=Convert.ToHexString(SHA256.HashData(spki)).ToLowerInvariant();
+  var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+  var release=new InstallerReleaseEvidence.Evidence(new(InstallerCoordinatorCandidate.Operation.Upgrade,new string('a',64),new string('b',64),new string('c',64)),new string('d',40),new string('e',64),new string('f',64),now-60,now+3600);
+  var binding=new InstallerSchema53Approval.Binding("CRC-Schema53-ClosedRecovery-v1",opened.Identity,release.Commit,release.Plan.PreviousVersion!,release.Plan.Version,release.PackageSha256,release.CoordinatorSha256,release.Plan.UninstallerSha256,47,53,before,new FileInfo(layout.DatabasePath).Length,now-30,now+1800);
+  InstallerSchema53Approval.Evidence Sign(InstallerSchema53Approval.Binding value)
+  {
+   var document=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value);
+   return new(document,key.SignData(document,HashAlgorithmName.SHA256,DSASignatureFormat.IeeeP1363FixedFieldConcatenation),spki);
+  }
+  var approval=Sign(binding);
+  void Refuse(Action action,string label){try{action();throw new Exception("FAIL: "+label);}catch(ArgumentException){check(true,label);}}
+  check(InstallerSchema53Approval.VerifyForRelease(approval,pin,release,opened.Identity,47,DateTimeOffset.UtcNow)==binding,"independent recovery signature binds exact closed source and release");
+  Refuse(()=>InstallerSchema53Approval.VerifyForRelease(approval,new string('0',64),release,opened.Identity,47,DateTimeOffset.UtcNow),"wrong independent recovery key refused");
+  Refuse(()=>InstallerSchema53Approval.VerifyForRelease(approval,pin,release,opened.Identity,50,DateTimeOffset.UtcNow),"wrong migration source schema refused");
+  Refuse(()=>InstallerSchema53Approval.VerifyForRelease(approval,pin,release,Guid.NewGuid().ToString("N"),47,DateTimeOffset.UtcNow),"wrong workspace identity refused");
+  Refuse(()=>InstallerSchema53Approval.VerifyForRelease(approval,pin,release,opened.Identity,47,DateTimeOffset.FromUnixTimeSeconds(now+1800)),"expired independent approval refused");
+  Refuse(()=>InstallerSchema53Approval.VerifyForRelease(Sign(binding with{Inventory=new string('9',64)}),pin,release,opened.Identity,47,DateTimeOffset.UtcNow),"different release inventory refused even with valid signature");
+  var modified=approval.Document.ToArray();modified[0]^=1;
+  Refuse(()=>InstallerSchema53Approval.Verify(approval with{Document=modified},pin),"tampered independent approval refused");
+  File.WriteAllBytes(Path.Combine(backups,"schema53-recovery.json"),approval.Document);File.WriteAllBytes(Path.Combine(backups,"schema53-recovery.sig"),approval.Signature);File.WriteAllBytes(Path.Combine(backups,"schema53-recovery.spki"),approval.Spki);
+  // Exercise the actual signed preparation and commit implementation, with
+  // an ephemeral synthetic key and no release dispatch or Windows registration.
+  using(var lease=program.AcquireExistingLease())
+  {
+   using var reviewed=ProductionWorkspaceStartupCandidate.AcquireSchema53Upgrade(profile,release,47,pin);
+   check(reviewed is IInstallerWorkspaceCommit&&Hash(layout.DatabasePath)==before,"signed preparation retains original before explicit commit");
+   ((IInstallerWorkspaceCommit)reviewed).PromoteAndVerify();
+  }
+  var activationPath=Path.Combine(layout.DataRoot,InstallerSchema53Approval.ActivationName);
+  var activation=System.Text.Json.JsonSerializer.Deserialize<InstallerSchema53Approval.Activation>(File.ReadAllBytes(activationPath))!;
+  check(Hash(layout.DatabasePath)==activation.TargetSha256&&Hash(prepared.RollbackPath)==before&&Directory.EnumerateFiles(layout.DataRoot,"upgrade-original-*.db").Select(Hash).Single()==before,"same-directory signed fixture promotion retains both exact rollback copies");
+  var launch=new InstalledReleaseAuthorization.Binding(release.Commit,release.Plan.Version,new string('1',64),"Unsigned",release.Plan.UninstallerSha256,"Unsigned");
+  InstallerSchema53Approval.VerifyActivation(layout.DataRoot,opened.Identity,pin,launch);
+  Refuse(()=>InstallerSchema53Approval.VerifyActivation(layout.DataRoot,opened.Identity,pin,launch with{Inventory=new string('9',64)}),"activation refuses different installed launch inventory");
   try{ProductionWorkspaceStartupCandidate.Reopen(profile);throw new Exception("FAIL: ordinary startup accepted unqualified upgraded schema");}catch(ArgumentException){check(true,"ordinary startup retains hold on upgraded schema");}
   var upgraded=LocalPractice.OpenQualifiedUpgradeFixture(layout,opened.Identity);
   check(upgraded.Login("owner",pw)&&upgraded.SupportsProposalIntake&&upgraded.SupportsDirectWork&&upgraded.ReadFirmComplianceMode()=="Enhanced","qualified installed-layout runtime supports both workflows and legacy policy");
