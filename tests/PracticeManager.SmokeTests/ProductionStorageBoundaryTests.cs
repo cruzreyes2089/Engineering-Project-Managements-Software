@@ -302,6 +302,18 @@ internal static class ProductionStorageBoundaryTests
    check(standardRestore.Sha256==standardBackup.Sha256&&standardRestore.Projects==0,"standard workspace backup and isolated restore verified");
    check(firstReopen.Service.ReadManagedBackupHistory().Count==0,"legacy backups do not gain invented original digests");
    check(firstReopen.Service.ReadManagedBackupDestination()==startupBackups,"authorized owner sees exact verified backup location");
+   var backupPeer=ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Service;
+   check(backupPeer.Login("owner",pw),"independent authorized backup session for coordination");
+   using(firstReopen.Service.AcquireManagedBackupOperation())
+   {
+    void Busy(Action action,string label){try{action();throw new Exception("FAIL: "+label);}catch(IOException){check(true,label);}}
+    Busy(()=>backupPeer.CreateManagedBackup(),"second session cannot create competing managed manual backup");
+    Busy(()=>backupPeer.CreateManagedBackupIfDue(),"second session cannot execute competing automatic backup slot");
+    Busy(()=>backupPeer.SaveManagedBackupSchedule(0,BackupSchedule.Suggested),"second session cannot change schedule during backup operation");
+    check(backupPeer.ReadManagedBackupHistory().Count==0&&backupPeer.ReadManagedBackupSchedule().Revision==0,"contended backup leaves history and settings unchanged");
+   }
+   backupPeer.Logout();
+   check(File.Exists(Path.Combine(startupData,"managed-backup.lock"))&&new FileInfo(Path.Combine(startupData,"managed-backup.lock")).Length==0,"backup coordination file survives handle release without recording stale busy state");
    var managed=firstReopen.Service.CreateManagedBackupIfDue();
    check(managed!=null&&firstReopen.Service.ReadManagedBackupHistory().Count==1,"due managed backup saves original digest in protected history");
    check(firstReopen.Service.CreateManagedBackupIfDue()==null,"daily backup avoids duplicate copy within interval");
