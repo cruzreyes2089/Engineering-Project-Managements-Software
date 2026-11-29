@@ -6,7 +6,7 @@ namespace PracticeManager.Core;
 // from its authorized current database transaction, not a user-entered path.
 public static class ProductionProjectFolderPolicy
 {
- public static string ResolveProjectDirectory(ProductionStorageBoundary layout,string projectNumber)
+ public static string RelativeProjectDirectory(string projectNumber,bool byYear)
  {
   // Historical PRJ numbers remain valid; new records use YY-NNNN.
   bool legacy=!string.IsNullOrEmpty(projectNumber)&&projectNumber.StartsWith("PRJ-",StringComparison.Ordinal)&&
@@ -17,15 +17,22 @@ public static class ProductionProjectFolderPolicy
     projectNumber.AsSpan(3).SequenceEqual("0000".AsSpan())==false;
   if(!legacy&&!annual)
    throw new ArgumentException("Use the current assigned project number.");
+  // Annual numbering is explicitly limited to 2000–2099 by the numbering policy.
+  return byYear&&annual?("20"+projectNumber[..2]+"/"+projectNumber):projectNumber;
+ }
+ public static string ResolveProjectDirectory(ProductionStorageBoundary layout,string projectNumber,bool byYear=false)
+ {
+  var relative=RelativeProjectDirectory(projectNumber,byYear);
   var root=ProjectFolderPolicy.ReviewRoot(layout.ProjectRoot,layout.DatabasePath);
   if(!OperatingSystem.IsWindows()||!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(root))
    throw new ArgumentException("Project root permissions require review.");
-  var target=ProjectFolderPolicy.ResolveReference(root,projectNumber);
+  var target=ProjectFolderPolicy.ResolveReference(root,relative);
+  if(relative.Contains('/'))InspectDirectoryIfPresent(Path.GetDirectoryName(target)!);
   return target;
  }
- public static IReadOnlyList<string> ResolveTemplateDirectories(ProductionStorageBoundary layout,string projectNumber,IReadOnlyList<ProjectFolderTemplateItem> template)
+ public static IReadOnlyList<string> ResolveTemplateDirectories(ProductionStorageBoundary layout,string projectNumber,IReadOnlyList<ProjectFolderTemplateItem> template,bool byYear=false)
  {
-  var target=ResolveProjectDirectory(layout,projectNumber);
+  var target=ResolveProjectDirectory(layout,projectNumber,byYear);
   var names=ProjectFolderTemplate.Preview(template);
   // Review all existing directories before any future writer is allowed to
   // create missing entries. A file/reparse collision is never adopted.
