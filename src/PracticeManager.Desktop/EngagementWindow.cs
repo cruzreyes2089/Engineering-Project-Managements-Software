@@ -54,12 +54,12 @@ internal sealed class EngagementPage:UserControl
   proposals.SelectionChanged+=(_,_)=>Run(UpdateProposalTools);UpdateProposalTools();
   DockPanel.SetDock(proposalTools,Dock.Top);pp.Children.Add(proposalTools);proposalBody.Content=proposals;pp.Children.Add(proposalBody);
   if(service.Can("Engagements.View")&&service.Can("Clients.View"))tabs.Items.Add(new TabItem{Header="Proposals",Content=pp});
-  var projectPanel=new DockPanel();var openProject=new Button{Content="Open project",Margin=new Thickness(2),IsEnabled=false};
+  var projectPanel=new DockPanel();var projectBody=new ContentControl();var openProject=new Button{Content="Open project",Margin=new Thickness(2),IsEnabled=false};
   projects.SelectionChanged+=(_,_)=>openProject.IsEnabled=projects.SelectedItem is PendingProject;
   openProject.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is PendingProject p){new ProjectHandoffWindow(service,p.Id){Owner=owner}.ShowDialog();Refresh();}});
   var actions=new WrapPanel();actions.Children.Add(new TextBlock{Text="Project status:",VerticalAlignment=VerticalAlignment.Center});actions.Children.Add(projectState);actions.Children.Add(openProject);
   var plan=new Button{Content="Tasks & schedule",Margin=new Thickness(2)};plan.IsEnabled=service.Can("Projects.Plan")&&service.Can("Employees.View");
-  plan.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectPlanningWindow(service,p.Id){Owner=owner}.ShowDialog();});
+  plan.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");var page=new DockPanel();var back=new Button{Content="Back to projects",HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,8)};back.Click+=(_,_)=>Run(()=>{projectBody.Content=projects;actions.Visibility=Visibility.Visible;Refresh();});DockPanel.SetDock(back,Dock.Top);page.Children.Add(back);page.Children.Add(new ProjectPlanningPage(service,p.Id,owner));projectBody.Content=page;actions.Visibility=Visibility.Collapsed;});
   actions.Children.Add(plan);
   var documents=new Button{Content="Document register (optional)",Margin=new Thickness(2),IsEnabled=false};
   documents.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectDocumentsWindow(service,p.Id){Owner=owner}.ShowDialog();});
@@ -94,8 +94,8 @@ internal sealed class EngagementPage:UserControl
    WorkWindowFields.Button(actions,"Create folders (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectFolderTemplateWindow(service,p.Id,p.ReportLabel){Owner=owner}.ShowDialog();}));
    var advanced=new WrapPanel();WorkWindowFields.Button(advanced,"Advanced folder settings (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new DocumentFolderAcceptanceWindow(service,p.Id){Owner=owner}.ShowDialog();}));projectTools.Children.Add(new Expander{Header="Advanced folder settings",Content=advanced,IsExpanded=false});
   }
-  DockPanel.SetDock(projectTools,Dock.Top);projectPanel.Children.Add(projectTools);projectPanel.Children.Add(projects);if(service.Can("Projects.View")&&service.Can("Clients.View")){projectTab=new TabItem{Header="Projects",Content=projectPanel};tabs.Items.Insert(0,projectTab);tabs.SelectedItem=projectTab;}
-  root.Children.Add(tabs);Content=root;search.TextChanged+=(_,_)=>Refresh(false);projectState.SelectionChanged+=(_,_)=>Refresh(false);proposals.SelectionChanged+=(_,_)=>Run(UpdateButtons);Refresh(false);
+  DockPanel.SetDock(projectTools,Dock.Top);projectPanel.Children.Add(projectTools);projectBody.Content=projects;projectPanel.Children.Add(projectBody);if(service.Can("Projects.View")&&service.Can("Clients.View")){projectTab=new TabItem{Header="Projects",Content=projectPanel};tabs.Items.Insert(0,projectTab);tabs.SelectedItem=projectTab;}
+  root.Children.Add(tabs);Content=root;search.TextChanged+=(_,_)=>{projectBody.Content=projects;actions.Visibility=Visibility.Visible;Refresh(false);};projectState.SelectionChanged+=(_,_)=>{projectBody.Content=projects;actions.Visibility=Visibility.Visible;Refresh(false);};proposals.SelectionChanged+=(_,_)=>Run(UpdateButtons);Refresh(false);
  }
  void ShowProposalTask(UIElement content){proposalTools.Visibility=Visibility.Collapsed;proposalBody.Content=content;}
  void ReturnToProposals(){proposalBody.Content=proposals;proposalTools.Visibility=Visibility.Visible;Refresh();}
