@@ -7,6 +7,7 @@ namespace PracticeManager.Persistence;
 public sealed record IsolatedRestoreResult(string Path,string Sha256,long Bytes,long Clients,long Projects,long Documents)
 {
  public long HistoricalProjects{get;init;}
+ public string? WorkflowPreferencesPath{get;init;}
 }
 
 // Restore only a previously generated recovery copy to a separate new file.
