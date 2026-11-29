@@ -2,11 +2,12 @@ using Microsoft.Data.Sqlite;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
-internal sealed record DirectExpenseInput(Guid OperationKey,long AccessId,string Activity,DateOnly Date,decimal Amount,string Category,string Description);
+public sealed record DirectExpenseInput(Guid OperationKey,long AccessId,string Activity,DateOnly Date,decimal Amount,string Category,string Description);
 public sealed partial class LocalPractice
 {
- // Rehearsal only. The public installed entry point remains unavailable.
- internal long SubmitDirectExpenseRehearsal(DirectExpenseInput input,long? original=null)
+ // Desktop candidate entry point; still refuses all installed workspaces.
+ public bool SupportsDirectExpenses=>SupportsPersistentWeeklyDrafts;
+ public long SubmitDirectExpenseRehearsal(DirectExpenseInput input,long? original=null)
  {
   ArgumentNullException.ThrowIfNull(input);
   using var c=Open();using var t=c.BeginTransaction(deferred:false);
