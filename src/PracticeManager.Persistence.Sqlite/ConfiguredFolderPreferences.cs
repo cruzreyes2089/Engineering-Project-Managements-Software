@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
-public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace);
+public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace,IReadOnlyList<string>? Phases=null,IReadOnlyList<string>? Activities=null);
 public sealed partial class LocalPractice
 {
  // Preferences do not change the reviewed root or relocate any existing folder.
@@ -35,15 +35,31 @@ public sealed partial class LocalPractice
    var path=LocalStoragePath.FilePath(entry,mustExist:true,rejectSidecars:true);
    if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(path)||Path.GetFileName(path)!=$"{current.Revision+1:D6}.json")throw new ArgumentException("Folder preferences history invalid.");
    using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-   if(stream.Length is <2 or >16384)throw new ArgumentException("Folder preferences record invalid.");
+   if(stream.Length is <2 or >131072)throw new ArgumentException("Folder preferences record invalid.");
    var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);
    if(digests[current.Revision]!="SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)))throw new ArgumentException("Folder preferences audit digest mismatch.");
    var stored=JsonSerializer.Deserialize<ConfiguredFolderPreferences>(bytes)??throw new ArgumentException("Folder preferences record invalid.");
    if(stored.Revision!=current.Revision+1||stored.Template==null||stored.Workspace!=current.Workspace)throw new ArgumentException("Folder preferences revision invalid.");
    _=ProjectFolderTemplate.Preview(stored.Template);
-   current=stored with{Template=Array.AsReadOnly(stored.Template.ToArray())};
+   current=stored with{Template=Array.AsReadOnly(stored.Template.ToArray()),Phases=ReviewPlanningNames(stored.Phases??PlanningSuggestions.Phases,120),Activities=ReviewPlanningNames(stored.Activities??PlanningSuggestions.Activities,200)};
   }
   return current;
+ }
+ static IReadOnlyList<string> ReviewPlanningNames(IReadOnlyList<string> input,int maxLength)
+ {
+  if(input.Count is <1 or >100)throw new ArgumentException("Use 1–100 suggested names.");
+  var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+  foreach(var name in input)
+   if(string.IsNullOrWhiteSpace(name)||name.Length>maxLength||name!=name.Trim()||name.Any(char.IsControl)||!seen.Add(name))
+    throw new ArgumentException("Use unique nonblank activity or phase names within the supported length.");
+  return Array.AsReadOnly(input.ToArray());
+ }
+ public (IReadOnlyList<string> Phases,IReadOnlyList<string> Activities) ReadConfiguredPlanningSuggestions()
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequirePlan(c,t);
+  if(productionFixtureLayout==null)return(PlanningSuggestions.Phases,PlanningSuggestions.Activities);
+  var settings=LoadFolderPreferences(c,t);
+  return(settings.Phases??PlanningSuggestions.Phases,settings.Activities??PlanningSuggestions.Activities);
  }
  public ConfiguredFolderPreferences ReadConfiguredFolderPreferences()
  {
@@ -63,7 +79,20 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
   var prior=LoadFolderPreferences(c,t);
   if(prior.Revision!=expectedRevision||prior.Revision>=1000)throw new ArgumentException("Folder settings changed or require review. Reload.");
-  var next=new ConfiguredFolderPreferences(prior.Revision+1,automatic,Array.AsReadOnly(frozen),prior.Workspace);
+  var next=prior with{Revision=prior.Revision+1,Automatic=automatic,Template=Array.AsReadOnly(frozen)};
+  return PublishWorkflowPreferences(c,t,actor,next);
+ }
+ public ConfiguredFolderPreferences SaveConfiguredPlanningSuggestions(int expectedRevision,IReadOnlyList<string> phases,IReadOnlyList<string> activities)
+ {
+  var phaseNames=ReviewPlanningNames(phases,120);var activityNames=ReviewPlanningNames(activities,200);
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
+  var prior=LoadFolderPreferences(c,t);
+  if(prior.Revision!=expectedRevision||prior.Revision>=1000)throw new ArgumentException("Company settings changed. Reload.");
+  var next=prior with{Revision=prior.Revision+1,Phases=phaseNames,Activities=activityNames};
+  return PublishWorkflowPreferences(c,t,actor,next);
+ }
+ ConfiguredFolderPreferences PublishWorkflowPreferences(SqliteConnection c,SqliteTransaction t,long actor,ConfiguredFolderPreferences next)
+ {
   var dir=FolderPreferencesDirectory(true)!;
   var path=LocalStoragePath.FilePath(Path.Combine(dir,$"{next.Revision:D6}.json"),mustExist:false,mustBeNew:true,rejectSidecars:true);
   var bytes=JsonSerializer.SerializeToUtf8Bytes(next);
@@ -71,7 +100,7 @@ public sealed partial class LocalPractice
   {stream.Write(bytes);stream.Flush(true);}
   Audit(c,t,actor,"SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)),"Firm",1);
   var read=LoadFolderPreferences(c,t);
-  if(read.Revision!=next.Revision||read.Automatic!=automatic||!read.Template.SequenceEqual(frozen))throw new InvalidOperationException("Folder preference readback failed.");
+  if(read.Revision!=next.Revision||read.Automatic!=next.Automatic||!read.Template.SequenceEqual(next.Template)||!read.Phases!.SequenceEqual(next.Phases??PlanningSuggestions.Phases)||!read.Activities!.SequenceEqual(next.Activities??PlanningSuggestions.Activities))throw new InvalidOperationException("Company preference readback failed.");
   t.Commit();return read;
  }
  // Called only after start authorization commits. Failure is reported separately
