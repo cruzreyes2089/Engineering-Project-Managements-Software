@@ -1,0 +1,74 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using PracticeManager.Core;
+using PracticeManager.Persistence;
+namespace PracticeManager.Desktop;
+
+// Weekly read-only rollup over the existing authorized submission services.
+// Individual saves continue to use the established immutable work ledger.
+internal sealed class TimesheetWeekPage:UserControl
+{
+ readonly LocalPractice service;
+ readonly DataGrid grid=WorkWindowFields.Grid();
+ readonly TextBlock period=new(){TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold};
+ readonly TextBlock totals=new(){TextWrapping=TextWrapping.Wrap};
+ DateOnly monday=TimesheetWeekSummary.MondayOf(DateOnly.FromDateTime(DateTime.Today));
+ public TimesheetWeekPage(LocalPractice service,Action addProject,Action addOffice)
+ {
+  this.service=service;
+  var root=new DockPanel();var top=new StackPanel();
+  var navigation=new WrapPanel();
+  WorkWindowFields.Button(navigation,"Previous week",()=>Move(-7));
+  WorkWindowFields.Button(navigation,"Current week",()=>{monday=TimesheetWeekSummary.MondayOf(DateOnly.FromDateTime(DateTime.Today));Refresh();});
+  WorkWindowFields.Button(navigation,"Next week",()=>Move(7));
+  WorkWindowFields.Button(navigation,"Refresh",Refresh);
+  top.Children.Add(navigation);top.Children.Add(period);
+  var actions=new WrapPanel();
+  WorkWindowFields.Button(actions,"Add project time",()=>{addProject();Refresh();});
+  WorkWindowFields.Button(actions,"Add office time",()=>{addOffice();Refresh();});
+  top.Children.Add(actions);
+  top.Children.Add(new TextBlock{Text="Weekly overview of saved project and office work. Edit rejected records in the detail tabs. Individual saves still submit records for review; this is not a payroll or leave report.",TextWrapping=TextWrapping.Wrap});
+  top.Children.Add(totals);
+  DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
+  WorkWindowFields.Columns(grid,("Project","Project"),("Activity","Activity"),("Review","Review"));
+  foreach(var (label,property) in new[]{("Mon","Mon"),("Tue","Tue"),("Wed","Wed"),("Thu","Thu"),("Fri","Fri"),("Sat","Sat"),("Sun","Sun"),("Total","Total")})
+   grid.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(property){StringFormat="0.00"},Width=DataGridLength.Auto});
+  root.Children.Add(grid);Content=root;
+ }
+ void Move(int days)
+ {
+  try{monday=monday.AddDays(days);Refresh();}
+  catch(ArgumentOutOfRangeException){Clear("Week outside supported dates.");}
+ }
+ public void Clear(string message){grid.ItemsSource=null;totals.Text=message;}
+ public void Refresh()
+ {
+  Clear("Loading weekly records.");
+  try
+  {
+   var sunday=monday.AddDays(6);
+   period.Text=$"{monday:MMM d, yyyy} – {sunday:MMM d, yyyy}";
+   var week=TimesheetWeekSummary.Create(monday,service.ReadMySubmissions(monday,sunday),service.ReadMyOverheadTime(monday,sunday));
+   var items=week.Rows.Select(x=>new DisplayRow(x.Project,x.Activity,x.ReviewState,x.DailyMinutes,x.TotalMinutes)).ToList();
+   items.Add(new DisplayRow("Total","Actual worked","",week.Days.Select(x=>x.ActualMinutes).ToArray(),week.ActualMinutes));
+   grid.ItemsSource=items;
+   string Hours(int n)=>(n/60m).ToString("0.00",CultureInfo.CurrentCulture);
+   totals.Text=$"Project {Hours(week.Days.Sum(x=>x.ProjectMinutes))} h | Office {Hours(week.Days.Sum(x=>x.OfficeMinutes))} h | Actual {Hours(week.ActualMinutes)} h | Pending {Hours(week.PendingMinutes)} h | Approved {Hours(week.ApprovedMinutes)} h";
+  }
+  catch(UnauthorizedAccessException){Clear("Access denied or employee profile unavailable.");}
+  catch(ArgumentException ex){Clear(ex.Message);}
+  catch(Exception){Clear("Weekly records unavailable. Refresh before relying on totals.");}
+ }
+ sealed class DisplayRow
+ {
+  public string Project{get;} public string Activity{get;} public string Review{get;}
+  readonly IReadOnlyList<int> minutes;
+  public decimal Mon=>minutes[0]/60m;public decimal Tue=>minutes[1]/60m;public decimal Wed=>minutes[2]/60m;
+  public decimal Thu=>minutes[3]/60m;public decimal Fri=>minutes[4]/60m;public decimal Sat=>minutes[5]/60m;public decimal Sun=>minutes[6]/60m;
+  public decimal Total{get;}
+  public DisplayRow(string project,string activity,string review,IReadOnlyList<int> values,int total)
+  {Project=project;Activity=activity;Review=review;minutes=values;Total=total/60m;}
+ }
+}
