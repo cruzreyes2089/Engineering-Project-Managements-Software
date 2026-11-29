@@ -71,9 +71,9 @@ internal static class ProposalIntakeMigrationCandidate
   }
   finally{Exec(c,null,"PRAGMA foreign_keys=ON");if(Count(c,null,"PRAGMA foreign_keys")!=1)throw new InvalidOperationException("Foreign keys unavailable.");}
  }
- internal static void Verify(SqliteConnection c,SqliteTransaction t,int expectedApplicationId=0)
+ internal static void Verify(SqliteConnection c,SqliteTransaction t,int expectedApplicationId=0,bool allow54=false)
  {
-  if(Count(c,t,"PRAGMA user_version")!=Version||Count(c,t,"PRAGMA application_id")!=expectedApplicationId)throw new ArgumentException("Isolated proposal intake candidate required.");
+  if((Count(c,t,"PRAGMA user_version")!=Version&&!(allow54&&expectedApplicationId==0&&Count(c,t,"PRAGMA user_version")==54))||Count(c,t,"PRAGMA application_id")!=expectedApplicationId)throw new ArgumentException("Isolated proposal intake candidate required.");
   if(Definition(c,t,"proposals")!=NewTable.Replace("CREATE TABLE proposals(","CREATE TABLE \"proposals\"(",StringComparison.Ordinal))throw new ArgumentException("Proposal layout mismatch.");
   foreach(var (name,sql) in new[]{("proposal_issued_revisions",Archive),("proposal_revision_archive_guard",ArchiveGuard),("proposal_revision_no_update",NoUpdate),("proposal_revision_no_delete",NoDelete),("proposal_frozen",Frozen),("proposal_state_guard",State),("task_reopen_events",TaskReopenTable),("task_reopen_insert_guard",TaskReopenGuard),("task_reopen_apply",TaskReopenApply),("task_reopen_no_update",TaskReopenNoUpdate),("task_reopen_no_delete",TaskReopenNoDelete),("task_state_guard",TaskState),("proposal_external_pdfs",ProposalPdfTable),("proposal_external_pdf_guard",ProposalPdfGuard),("proposal_external_pdf_no_update",ProposalPdfNoUpdate),("proposal_external_pdf_no_delete",ProposalPdfNoDelete)})
    if(Definition(c,t,name)!=sql)throw new ArgumentException("Proposal history guard mismatch.");
