@@ -32,7 +32,7 @@ internal sealed class InvoiceCandidateWindow:Window
   try{
    var r=record?await service.CaptureSavedInvoiceCandidateAsync(project,draft.Id,draft.PayloadHash,reference.Text,currency.IsChecked==true,true,ct.Token):await service.CompareSavedInvoiceCandidateAsync(project,draft.Id,draft.PayloadHash,reference.Text,currency.IsChecked==true,ct.Token);
    if(closed||ct.IsCancellationRequested)return;
-   status.Text=r.Outcome+(r.ObservedTotal.HasValue?$"\nObserved amount USD: {r.ObservedTotal:0.00}\nObserved outstanding USD: {r.Outstanding:0.00}\nObserved UTC: {r.ObservedUtc:u}\nManual review only.":"")+(r.ObservationId.HasValue?$"\nImmutable synthetic observation #{r.ObservationId.Value} recorded.":"");
+   status.Text=r.Outcome+(r.ObservedTotal.HasValue?$"\nObserved amount USD: {r.ObservedTotal:0.00}\nObserved outstanding USD: {r.Outstanding:0.00}\nObserved (local): {LocalTimestampConverter.Display(r.ObservedUtc)}\nManual review only.":"")+(r.ObservationId.HasValue?$"\nImmutable synthetic observation #{r.ObservationId.Value} recorded.":"");
   }catch(UnauthorizedAccessException){if(!closed)status.Text="Access denied.";}catch(ArgumentException e){if(!closed)status.Text=e.Message;}catch(Exception){if(!closed)status.Text="Comparison unavailable. No match assumed.";}
   finally{pending=null;if(!closed)run.IsEnabled=capture.IsEnabled=true;}
  }
