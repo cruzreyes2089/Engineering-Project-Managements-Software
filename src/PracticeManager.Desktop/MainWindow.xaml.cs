@@ -252,6 +252,15 @@ public partial class MainWindow : Window
   var content=new StackPanel{Margin=new Thickness(4)};
   content.Children.Add(new TextBlock{Text="Project storage location"});
   content.Children.Add(new TextBox{Text=S.ReadConfiguredProjectRoot(),IsReadOnly=true,TextWrapping=TextWrapping.Wrap});
+  var locationReview=new StackPanel();
+  locationReview.Children.Add(new TextBlock{Text="Review a proposed new project root. This check does not change the active root or move any files.",TextWrapping=TextWrapping.Wrap});
+  var proposedRoot=new TextBox{ToolTip="Existing empty protected local folder"};
+  var locationStatus=new TextBlock{TextWrapping=TextWrapping.Wrap};
+  var reviewRoot=new Button{Content="Check proposed location",HorizontalAlignment=HorizontalAlignment.Left};
+  reviewRoot.Click+=(_,_)=>Run(()=>{try{var result=S.ReviewNewProjectStorageRoot(proposedRoot.Text);locationStatus.Text=$"Location preflight passed: {result.ProposedRoot}. {result.ProjectRecords} existing project records require retained location bindings. No location changed."; }catch(ArgumentException ex){locationStatus.Text=ex.Message;}catch(Exception){locationStatus.Text="Location review unavailable. No location changed.";}});
+  locationReview.Children.Add(proposedRoot);locationReview.Children.Add(reviewRoot);locationReview.Children.Add(locationStatus);
+  content.Children.Add(new Expander{Header="Review a new storage location (preflight only)",Content=locationReview,Margin=new Thickness(0,4,0,8)});
+
   var automatic=new CheckBox{Content="Automatically create folders when projects are authorized to start",IsChecked=settings.Automatic};
   content.Children.Add(automatic);
   content.Children.Add(new TextBlock{Text="Preferred folder names — one per line. Existing folders are never renamed or deleted.",TextWrapping=TextWrapping.Wrap});
