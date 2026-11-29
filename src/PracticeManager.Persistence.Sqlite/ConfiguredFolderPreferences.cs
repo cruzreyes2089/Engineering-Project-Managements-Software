@@ -2,7 +2,7 @@ using System.Text.Json;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
-public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template);
+public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace);
 public sealed partial class LocalPractice
 {
  // Preferences do not change the reviewed root or relocate any existing folder.
@@ -21,7 +21,7 @@ public sealed partial class LocalPractice
  }
  ConfiguredFolderPreferences LoadFolderPreferences()
  {
-  var current=new ConfiguredFolderPreferences(0,false,ProjectFolderTemplate.Defaults);
+  var current=new ConfiguredFolderPreferences(0,false,ProjectFolderTemplate.Defaults,productionFixtureIdentity??throw new UnauthorizedAccessException("Configured workspace required."));
   var dir=FolderPreferencesDirectory(false);if(dir==null)return current;
   var files=Directory.EnumerateFileSystemEntries(dir).Take(1001).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
   if(files.Length>1000)throw new ArgumentException("Folder preferences history requires review.");
@@ -32,7 +32,7 @@ public sealed partial class LocalPractice
    using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
    if(stream.Length is <2 or >16384)throw new ArgumentException("Folder preferences record invalid.");
    var stored=JsonSerializer.Deserialize<ConfiguredFolderPreferences>(stream)??throw new ArgumentException("Folder preferences record invalid.");
-   if(stored.Revision!=current.Revision+1||stored.Template==null)throw new ArgumentException("Folder preferences revision invalid.");
+   if(stored.Revision!=current.Revision+1||stored.Template==null||stored.Workspace!=current.Workspace)throw new ArgumentException("Folder preferences revision invalid.");
    _=ProjectFolderTemplate.Preview(stored.Template);
    current=stored with{Template=Array.AsReadOnly(stored.Template.ToArray())};
   }
@@ -56,7 +56,7 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
   var prior=LoadFolderPreferences();
   if(prior.Revision!=expectedRevision||prior.Revision>=1000)throw new ArgumentException("Folder settings changed or require review. Reload.");
-  var next=new ConfiguredFolderPreferences(prior.Revision+1,automatic,Array.AsReadOnly(frozen));
+  var next=new ConfiguredFolderPreferences(prior.Revision+1,automatic,Array.AsReadOnly(frozen),prior.Workspace);
   var dir=FolderPreferencesDirectory(true)!;
   var path=LocalStoragePath.FilePath(Path.Combine(dir,$"{next.Revision:D6}.json"),mustExist:false,mustBeNew:true,rejectSidecars:true);
   using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
