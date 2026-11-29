@@ -179,6 +179,7 @@ try{
  OwnerApprovalTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"owner-approval.db"),pw,Check);
  SoloPracticeWorkflowTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"solo-practice.db"),pw,Check);
  ConflictReviewTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"conflict-review.db"),pw,Check);
+ FirmComplianceCandidateTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"firm-compliance-standard.db"),Path.Combine(Path.GetDirectoryName(path)!,"firm-compliance-enhanced.db"),pw,Check);
  ReviewDocxTests.Run(Check);
  LegacyCrmTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"legacy-crm.db"),pw,Check);
  HistoricalProjectTransferTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"historical-project-archive.db"),Check);
