@@ -32,6 +32,8 @@ public sealed partial class LocalPractice
  public BackupScheduleSettings SaveManagedBackupSchedule(int expectedRevision,BackupSchedule schedule)
  {
   ArgumentNullException.ThrowIfNull(schedule);schedule.Validate();
+  if(!Can("Administration.Manage"))throw new UnauthorizedAccessException();
+  using var lease=AcquireManagedBackupOperation();
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);Require(c,t,"Administration.RecoveryCopy");
   if(productionFixtureLayout==null)throw new UnauthorizedAccessException("Configured workspace required.");
   var current=ReadBackupSchedule(c,t);
