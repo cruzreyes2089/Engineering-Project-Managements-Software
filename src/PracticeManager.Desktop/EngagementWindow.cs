@@ -81,9 +81,9 @@ internal sealed class EngagementPage:UserControl
    openFolder.IsEnabled=createFolder.IsEnabled=false;folderPath.Text="";
    if(!service.IsProductionAcceptance||projects.SelectedItem is not PendingProject p)return;
    try{
-    var path=service.ReadConfiguredProjectFolder(p.Id);folderPath.Text=path==null?"Project folder not created.": "Project folder: "+path;
+    var path=service.ReadConfiguredProjectFolder(p.Id);folderPath.Text=path==null?(p.State=="Pending"?"Engineering folder will be created after project start is authorized.":"Project folder not created."): "Project folder: "+path;
     openFolder.IsEnabled=path!=null;
-    createFolder.IsEnabled=service.Can("Projects.Setup")&&p.State is ("Pending" or "Active");
+    createFolder.IsEnabled=service.Can("Projects.Setup")&&p.State=="Active"&&p.ConflictStatus=="Clear";
    }catch(UnauthorizedAccessException){folderPath.Text="Project folder access denied.";}catch(Exception){folderPath.Text="Project folder unavailable; review storage configuration.";}
   }
   var quality=new Button{Content="QA/QC and scope",Margin=new Thickness(2),IsEnabled=service.Can("QA.View")};
