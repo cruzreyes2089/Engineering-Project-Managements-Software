@@ -136,6 +136,18 @@ public sealed partial class LocalPractice
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException();
   return layout.ProjectRoot;
  }
+ // Preflight only. A future root is not an active location and is never
+ // substituted into workspace identity verification or existing project lookup.
+ public (string CurrentRoot,string ProposedRoot,long ProjectRecords) ReviewNewProjectStorageRoot(string proposed)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);
+  var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
+  var candidate=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,proposed,layout.BackupRoot);
+  if(ProjectFolderPolicy.Overlaps(layout.ProjectRoot,candidate.ProjectRoot))throw new ArgumentException("Choose a separate new project directory, not the current root or its parent or child.");
+  if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(candidate.ProjectRoot))throw new ArgumentException("New project root requires permissions review.");
+  if(Directory.EnumerateFileSystemEntries(candidate.ProjectRoot).Any())throw new ArgumentException("Select an empty new project directory; existing content requires separate migration review.");
+  return(layout.ProjectRoot,candidate.ProjectRoot,Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM projects")));
+ }
  public ConfiguredFolderPreferences SaveConfiguredFolderPreferences(int expectedRevision,bool automatic,IReadOnlyList<ProjectFolderTemplateItem> template)
  {
   var frozen=template.ToArray();_=ProjectFolderTemplate.Preview(frozen);
