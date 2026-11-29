@@ -21,6 +21,22 @@ internal static class DirectExpenseMigrationCandidate
   if(value.Split(from,StringSplitOptions.None).Length!=2)throw new InvalidOperationException("Unexpected guard definition.");
   return value.Replace(from,to,StringComparison.Ordinal);
  }
+ internal static string ExpenseSubmissionGuard(string sql)
+ {
+  var submit=ChangeOnce(sql,"NEW.kind!='Time'","(NEW.kind NOT IN ('Time','Expense') OR (NEW.kind='Expense' AND (NEW.minutes IS NOT NULL OR NEW.amount_cents IS NULL OR typeof(NEW.amount_cents)!='integer' OR NEW.amount_cents NOT BETWEEN 1 AND 999999999999 OR NEW.category IS NULL OR NEW.category NOT IN ('Travel','Meals','Supplies','Permit','Other'))))");
+  submit=ChangeOnce(submit,"Own authorized direct time and valid work date required","Own authorized direct work and valid work date required");
+  return submit;
+ }
+ internal static string ExpenseReplacementGuard(string sql)
+ {
+  return ChangeOnce(sql,"s.kind='Time' AND NEW.kind='Time'","s.kind=NEW.kind AND NEW.kind IN ('Time','Expense')");
+ }
+ internal static void Verify(SqliteConnection c,SqliteTransaction t)
+ {
+  if(Count(c,t,"PRAGMA user_version")!=Version||Count(c,t,"PRAGMA application_id")!=0||Count(c,t,"PRAGMA foreign_keys")!=1)throw new ArgumentException("Disposable schema-54 fixture required.");
+  DirectWorkLedgerMigrationCandidate.VerifyExpenseRehearsal(c,t);
+  WeeklyDraftSchemaCandidate.Verify(c,t);
+ }
  internal static void Apply(SqliteConnection c)
  {
   using var t=c.BeginTransaction(deferred:false);
@@ -31,9 +47,8 @@ internal static class DirectExpenseMigrationCandidate
   var before=DatabasePreservationWitness.Capture(c,t,53,false,Changed);
   // Permit expense facts only on the identical own authorized direct target.
   // Explicitly constrain USD cents, category and shape independently of UI.
-  var submit=ChangeOnce(Definition(c,t,Submit),"NEW.kind!='Time'","(NEW.kind NOT IN ('Time','Expense') OR (NEW.kind='Expense' AND (NEW.minutes IS NOT NULL OR NEW.amount_cents IS NULL OR typeof(NEW.amount_cents)!='integer' OR NEW.amount_cents NOT BETWEEN 1 AND 999999999999 OR NEW.category IS NULL OR NEW.category NOT IN ('Travel','Meals','Supplies','Permit','Other'))))");
-  submit=ChangeOnce(submit,"Own authorized direct time and valid work date required","Own authorized direct work and valid work date required");
-  var replacement=ChangeOnce(Definition(c,t,Replace),"s.kind='Time' AND NEW.kind='Time'","s.kind=NEW.kind AND NEW.kind IN ('Time','Expense')");
+  var submit=ExpenseSubmissionGuard(Definition(c,t,Submit));
+  var replacement=ExpenseReplacementGuard(Definition(c,t,Replace));
   Exec(c,t,"DROP TRIGGER "+Submit);Exec(c,t,submit);
   Exec(c,t,"DROP TRIGGER "+Replace);Exec(c,t,replacement);
   WeeklyDraftSchemaCandidate.Create(c,t);
@@ -42,6 +57,6 @@ internal static class DirectExpenseMigrationCandidate
      DatabasePreservationWitness.Capture(c,t,Version,false,Changed)!=before)
    throw new InvalidOperationException("Direct expense migration altered unrelated evidence.");
   using(var q=Q(c,t,"PRAGMA foreign_key_check"))using(var r=q.ExecuteReader())if(r.Read())throw new InvalidOperationException("Direct expense foreign key failure.");
-  t.Commit();
+  Verify(c,t);t.Commit();
  }
 }
