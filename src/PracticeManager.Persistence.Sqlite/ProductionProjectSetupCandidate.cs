@@ -67,8 +67,8 @@ public sealed partial class LocalPractice
    if(automatic&&(!settings.Automatic||p.State!="Active"||!ConflictCleared(c,t,project)))throw new ArgumentException("Automatic setup requires current authorized active project.");
    var allowed=settings.Template.Select(x=>x.Name).ToHashSet(StringComparer.Ordinal);
    if(frozen.Any(x=>!allowed.Contains(x.Name)))throw new ArgumentException("Select approved project folders.");
-   if(p.State is not ("Pending" or "Active")||OperationalState(c,t,project)=="OperationalClosed")
-    throw new ArgumentException("Current open project required.");
+   if(p.State!="Active"||OperationalState(c,t,project)!="Active"||!ConflictCleared(c,t,project))
+    throw new ArgumentException("Authorize project start before creating engineering folders.");
    number=p.Number;
    var placement=ReadProjectFolderPlacement(c,t,project,number);
    var flat=ProductionProjectFolderPolicy.RelativeProjectDirectory(number,false);
@@ -84,7 +84,7 @@ public sealed partial class LocalPractice
    throw new UnauthorizedAccessException("Project setup authorization changed.");
   RequireProjectView(connection,transaction);
   var current=ProjectRow(connection,transaction,project);ActiveClient(connection,transaction,current.Client);
-  if(current.Number!=number||current.State is not ("Pending" or "Active")||OperationalState(connection,transaction,project)=="OperationalClosed")
+  if(current.Number!=number||current.State!="Active"||OperationalState(connection,transaction,project)!="Active"||!ConflictCleared(connection,transaction,project))
    throw new ArgumentException("Project changed before folder setup.");
   var latest=EffectiveFolderPreferences(LoadFolderPreferences(connection,transaction),project);
   if(latest.Revision!=settings.Revision||latest.InheritsCompany!=settings.InheritsCompany||latest.Automatic!=settings.Automatic||!latest.Template.SequenceEqual(settings.Template))throw new ArgumentException("Folder preferences changed; reload.");
