@@ -272,6 +272,29 @@ internal static class DirectWorkTargetCandidateTests
    using(var fk=db.CreateCommand()){fk.Transaction=tx;fk.CommandText="PRAGMA foreign_key_check";using var rows=fk.ExecuteReader();check(!rows.Read(),"direct expense fixture retains referential integrity");}
    tx.Rollback(); // No test expense persists after rehearsal.
   }
+  Denied(()=>worker.ReadMyWeeklyDraftCandidate(displayMonday),"signed-out employee cannot read persisted draft");
+  check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"schema-54 rehearsal employee session");
+  var draftProject=batchProject with{OperationKey=Guid.NewGuid()};
+  var draftOffice=batchOffice with{OperationKey=Guid.NewGuid()};
+  var draft=new WeeklyTimeBatch(displayMonday,new[]{draftProject},new[]{draftOffice});
+  check(worker.ReadMyWeeklyDraftCandidate(displayMonday).Revision==0,"no saved draft before first save");
+  check(worker.SaveMyWeeklyDraftCandidate(0,draft)==1,"persist weekly draft without submitting time");
+  Invalid(()=>worker.SaveMyWeeklyDraftCandidate(0,draft),"stale draft save rejected");
+  Invalid(()=>worker.SaveMyWeeklyDraftCandidate(1,batch),"previously submitted keys cannot be saved as new draft");
+  worker.Logout();check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"reopen saved draft session");
+  var persisted=worker.ReadMyWeeklyDraftCandidate(displayMonday);
+  check(persisted.Revision==1&&persisted.Batch.Project.SequenceEqual(draft.Project)&&persisted.Batch.Office.SequenceEqual(draft.Office),"saved draft restores exact rows and operation keys");
+  check(worker.SaveMyWeeklyDraftCandidate(1,draft with{Office=Array.Empty<OverheadTimeInput>()})==2,"draft rows can be edited without creating actual time");
+  check(worker.SaveMyWeeklyDraftCandidate(2,new(displayMonday,Array.Empty<DirectTimeInput>(),Array.Empty<OverheadTimeInput>()))==3&&worker.ReadMyWeeklyDraftCandidate(displayMonday).Batch.Project.Count==0,"discard persists an empty draft revision");
+  worker.Logout();
+  using(var verifyDraft=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+  {
+   verifyDraft.Open();using var q=verifyDraft.CreateCommand();
+   q.CommandText=$"SELECT count(*) FROM work_submissions WHERE operation_key='{draftProject.OperationKey:D}'";
+   check(Convert.ToInt64(q.ExecuteScalar())==0,"draft project hours never enter the actual ledger");
+   q.CommandText=$"SELECT count(*) FROM overhead_time WHERE operation_key='{draftOffice.OperationKey:D}'";
+   check(Convert.ToInt64(q.ExecuteScalar())==0,"draft office hours never enter the actual ledger");
+  }
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject schema-54 rehearsal");}catch(InvalidOperationException){check(true,"ordinary startup rejects unqualified direct expense schema");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
   standard.QualifyInitialFirmComplianceMode("Standard",true);standard.Logout();
