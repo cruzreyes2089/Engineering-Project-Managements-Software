@@ -31,6 +31,17 @@ internal static class ProductionProjectFolderCreationCandidate
   var actual=new byte[expected.Length];stream.ReadExactly(actual);
   if(!actual.SequenceEqual(expected))throw new ArgumentException("Project directory identity requires review.");
  }
+ // Read-only lookup: never create or adopt an unmarked directory.
+ internal static string? ReadVerifiedFolder(ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber)
+ {
+  var current=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,layout.ProjectRoot,layout.BackupRoot);
+  if(current.DatabasePath!=layout.DatabasePath||ProductionWorkspaceIdentityCandidate.VerifyExisting(current)!=expectedWorkspaceId)
+   throw new ArgumentException("Workspace identity changed; folder lookup stopped.");
+  var target=ProductionProjectFolderPolicy.ResolveProjectDirectory(layout,projectNumber);
+  if(!Exists(target))return null;
+  VerifyMarker(target,Encoding.ASCII.GetBytes("CRC-PROJECT-V1:"+expectedWorkspaceId+":"+projectNumber));
+  return target;
+ }
  internal static (string ProjectDirectory,int Created,int Existing) CreateFixtureFolders(
   ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,
   IReadOnlyList<ProjectFolderTemplateItem> selection)
