@@ -389,6 +389,17 @@ internal static class ProductionStorageBoundaryTests
 
 
 
+   var manualFixture=customManaged with{FileName="manual-fixture"};
+   var unknownFixture=autoNewest with{FileName="unclassified-fixture",WorkflowSha256=null};
+   var countRemoved=ManagedBackupRetention.Candidates(syntheticHistory.Concat(new[]{manualFixture,unknownFixture}),7);
+   check(countRemoved.Count==35&&syntheticHistory.Take(7).All(x=>!countRemoved.Contains(x))&&!countRemoved.Contains(manualFixture)&&!countRemoved.Contains(unknownFixture),"keep last seven counts only eligible automatic copies");
+   var initialPolicy=folderService.ReadManagedBackupSchedule();
+   check(initialPolicy.Revision==0,"existing workspace backup policy not silently replaced");
+   var disabledPolicy=folderService.SaveManagedBackupSchedule(initialPolicy.Revision,BackupSchedule.Suggested with{Enabled=false});
+   check(folderService.ReadManagedBackupSchedule()==disabledPolicy&&folderService.CreateManagedBackupIfDue()==null,"administrator can save and disable automatic scheduling without deleting backups");
+   check(folderService.ReadManagedBackupHistory().SequenceEqual(afterRetention),"saving policy does not retire existing copies");
+   Refuse(()=>folderService.SaveManagedBackupSchedule(0,BackupSchedule.Suggested),"stale backup settings revision rejected");
+   Refuse(()=>folderService.SaveManagedBackupSchedule(disabledPolicy.Revision,BackupSchedule.Suggested with{KeepCount=0}),"invalid retention count rejected before persistence");
    var proposedRoot=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"new-project-root"));
    var rootReview=folderService.ReviewNewProjectStorageRoot(proposedRoot);
    check(rootReview.CurrentRoot==startupProjects&&rootReview.ProposedRoot==proposedRoot&&rootReview.ProjectRecords==1,"administrator can preflight a separate proposed local project root");
@@ -513,6 +524,7 @@ internal static class ProductionStorageBoundaryTests
    var historyReopen=ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Service;
    try{historyReopen.ReadManagedBackupHistory();throw new Exception("FAIL: unauthenticated backup history");}catch(UnauthorizedAccessException){check(true,"managed backup history requires authorization");}
    check(historyReopen.Login("owner",pw)&&historyReopen.ReadManagedBackupHistory().Count==4&&historyReopen.ReadManagedBackupHistory().Any(x=>x.FileName==managed.FileName&&x.Sha256==managed.Sha256)&&historyReopen.ReadManagedBackupHistory().Contains(customManaged),"managed original digest survives restart and offline backup media");
+    check(historyReopen.ReadManagedBackupSchedule()==disabledPolicy,"backup schedule revision survives workspace restart");
    historyReopen.Logout();
 
    check(!Directory.Exists(startupBackups),"offline backup path is not recreated");
