@@ -86,9 +86,13 @@ internal static class DirectWorkTargetCandidateTests
   Invalid(()=>worker.SubmitDirectTimeCandidate(input with{Minutes=91}),"changed direct replay is refused");
   Invalid(()=>worker.SubmitDirectTimeCandidate(input with{OperationKey=Guid.NewGuid(),Minutes=1291}),"combined legacy and direct time cannot exceed 24 hours");
   Invalid(()=>worker.SubmitDirectTimeCandidate(input with{OperationKey=Guid.NewGuid(),Date=day.AddDays(-1)}),"direct actual time before grant refused");
+  Denied(()=>worker.ReadDirectReviewCandidate(day,day),"ordinary employee cannot read direct reviewer register");
+  Denied(()=>worker.ReadDirectBillingCandidate(day,day),"ordinary employee cannot read direct billing classifications");
+  check(admin.ReadDirectReviewCandidate(day,day).Single().SubmissionId==direct&&admin.ReadDirectBillingCandidate(day,day).Count==0,"direct pending work appears for review only");
   Denied(()=>worker.ReviewWork(direct,true,"Unauthorized"),"ordinary employee cannot approve direct time");
   check(admin.ReviewWork(direct,true,"Synthetic independent approval")=="Approved"&&admin.ClassifyWork(direct,false,"Synthetic nonbillable")=="Nonbillable","existing independent approval and billing decisions use direct submission ID");
-  check(worker.ReadOwnDirectTimeCandidate(day,day).Single().ReviewState=="Approved"&&worker.ReadOwnDirectTimeCandidate(day,day).Single().Classification=="Nonbillable","direct work projection reads shared review and classification");
+  check(worker.ReadOwnDirectTimeCandidate(day,day).Single().ReviewState=="Approved"&&admin.ReadDirectBillingCandidate(day,day,false).Single().Classification=="Nonbillable","direct work projection reads shared review and separately authorized classification");
+  check(admin.ReadDirectReviewCandidate(day,day,false).Single().Classification==null&&admin.ReadDirectReviewCandidate(day,day).Count==0,"review projection does not expose billing or retain completed items in pending queue");
   admin.RevokeDirectWorkCandidate(baseAccess,"Synthetic revoke");
   Invalid(()=>worker.SubmitDirectTimeCandidate(input with{OperationKey=Guid.NewGuid()}),"revoked grant cannot submit new time");
   check(worker.SubmitDirectTimeCandidate(input)==direct,"revocation preserves exact original operation readback");
