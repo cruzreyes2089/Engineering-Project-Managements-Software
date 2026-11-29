@@ -295,6 +295,26 @@ internal static class DirectWorkTargetCandidateTests
    q.CommandText=$"SELECT count(*) FROM overhead_time WHERE operation_key='{draftOffice.OperationKey:D}'";
    check(Convert.ToInt64(q.ExecuteScalar())==0,"draft office hours never enter the actual ledger");
   }
+  check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"saved draft submission rehearsal employee login");
+  check(worker.SaveMyWeeklyDraftCandidate(3,weeklyDraft with{Office=new[]{draftOffice with{Minutes=1200}}})==4,"save draft with combined actual daily limit conflict");
+  Invalid(()=>worker.SubmitMyWeeklyDraftCandidate(displayMonday,4),"failed final office row rolls back saved draft submission");
+  check(worker.ReadMyWeeklyDraftCandidate(displayMonday).Revision==4&&worker.ReadMyWeeklyDraftCandidate(displayMonday).Batch.Office.Single().Minutes==1200,"failed submission preserves complete saved draft");
+  check(worker.SaveMyWeeklyDraftCandidate(4,weeklyDraft)==5,"correct saved draft before submission");
+  var submittedDraft=worker.SubmitMyWeeklyDraftCandidate(displayMonday,5);
+  check(submittedDraft.ProjectIds.Count==1&&submittedDraft.OfficeIds.Count==1,"saved project and office rows submit together");
+  var clearedDraft=worker.ReadMyWeeklyDraftCandidate(displayMonday);
+  check(clearedDraft.Revision==6&&clearedDraft.Batch.Project.Count==0&&clearedDraft.Batch.Office.Count==0,"successful submission atomically clears saved draft");
+  Invalid(()=>worker.SubmitMyWeeklyDraftCandidate(displayMonday,5),"stale submission retry cannot duplicate actual work");
+  Invalid(()=>worker.SubmitMyWeeklyDraftCandidate(displayMonday,6),"empty cleared draft cannot submit");
+  worker.Logout();
+  using(var committedDraftDb=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+  {
+   committedDraftDb.Open();using var q=committedDraftDb.CreateCommand();
+   q.CommandText=$"SELECT count(*) FROM work_submissions WHERE operation_key='{draftProject.OperationKey:D}' AND minutes=30";
+   check(Convert.ToInt64(q.ExecuteScalar())==1,"saved draft submission creates exactly one project fact");
+   q.CommandText=$"SELECT count(*) FROM overhead_time WHERE operation_key='{draftOffice.OperationKey:D}' AND minutes=60";
+   check(Convert.ToInt64(q.ExecuteScalar())==1,"saved draft submission creates exactly one office fact");
+  }
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject schema-54 rehearsal");}catch(InvalidOperationException){check(true,"ordinary startup rejects unqualified direct expense schema");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
   standard.QualifyInitialFirmComplianceMode("Standard",true);standard.Logout();
