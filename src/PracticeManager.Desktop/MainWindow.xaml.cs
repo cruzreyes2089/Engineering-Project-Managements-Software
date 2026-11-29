@@ -234,6 +234,22 @@ public partial class MainWindow : Window
   }
   catch(Exception){if(CheckSession()){BackupHealth.Visibility=Visibility.Visible;BackupHealth.Text="Backup needs attention";}}
  }
+ void AddProjectFolderSettings(StackPanel panel)
+ {
+  var settings=S.ReadConfiguredFolderPreferences();
+  var content=new StackPanel{Margin=new Thickness(4)};
+  content.Children.Add(new TextBlock{Text="Project storage location"});
+  content.Children.Add(new TextBox{Text=S.ReadConfiguredProjectRoot(),IsReadOnly=true,TextWrapping=TextWrapping.Wrap});
+  var automatic=new CheckBox{Content="Automatically create folders when projects are authorized to start",IsChecked=settings.Automatic};
+  content.Children.Add(automatic);
+  content.Children.Add(new TextBlock{Text="Preferred folder names — one per line. Existing folders are never renamed or deleted.",TextWrapping=TextWrapping.Wrap});
+  var names=new TextBox{AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Height=170,Text=string.Join("\n",settings.Template.Where(x=>x.IncludedByDefault).Select(x=>x.Name))};content.Children.Add(names);
+  var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var buttons=new WrapPanel();
+  var defaults=new Button{Content="Use suggested names"};defaults.Click+=(_,_)=>names.Text=string.Join("\n",ProjectFolderTemplate.Defaults.Where(x=>x.IncludedByDefault).Select(x=>x.Name));buttons.Children.Add(defaults);
+  var save=new Button{Content="Save folder preferences"};save.Click+=(_,_)=>Run(()=>{try{var template=names.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>new ProjectFolderTemplateItem(x.Trim(),true)).Where(x=>x.Name.Length>0).ToArray();settings=S.SaveConfiguredFolderPreferences(settings.Revision,automatic.IsChecked==true,template);feedback.Text="Folder preferences saved. Applies to future provisioning; existing files remain unchanged.";}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Folder settings not confirmed. Reopen this page before retrying.";}});buttons.Children.Add(save);
+  content.Children.Add(buttons);content.Children.Add(feedback);
+  panel.Children.Add(new Expander{Header="Project folder settings",Content=content,Margin=new Thickness(0,12,0,4)});
+ }
  void Company_Click(object sender,RoutedEventArgs e)=>Run(()=>{
   var admin=S.Can("Administration.Manage");var recovery=S.Can("Administration.RecoveryCopy");if(!admin&&!recovery)throw new UnauthorizedAccessException();
   if(!LeaveModule())return;
@@ -241,6 +257,7 @@ public partial class MainWindow : Window
   p.Children.Add(new TextBlock{Text="Company & backups",FontSize=28,FontWeight=FontWeights.SemiBold});
   if(admin){var settings=S.ReadCompanySettings();p.Children.Add(new TextBlock{Text="Registered company name"});p.Children.Add(new TextBox{Text=settings.Name,IsReadOnly=true});p.Children.Add(new TextBlock{Text="Client number prefix"});p.Children.Add(new TextBox{Text=settings.ClientPrefix,IsReadOnly=true});p.Children.Add(new TextBlock{Text="Conflict screening: "+S.ReadFirmComplianceMode()});p.Children.Add(new TextBlock{Text="Identity, numbering and screening policy are established at company setup; changes require a reviewed procedure.",TextWrapping=TextWrapping.Wrap});}
   else p.Children.Add(new TextBlock{Text=S.FirmName(),TextWrapping=TextWrapping.Wrap});
+  if(admin&&S.IsProductionAcceptance)AddProjectFolderSettings(p);
   if(recovery)
   {
    p.Children.Add(new TextBlock{Text="Backups",FontSize=20,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,16,0,4)});
