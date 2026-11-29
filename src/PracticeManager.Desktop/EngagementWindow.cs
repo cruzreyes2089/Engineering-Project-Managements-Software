@@ -31,7 +31,7 @@ internal sealed class EngagementPage:UserControl
  readonly ContentControl proposalBody=new();
  readonly StackPanel proposalTools=new();
  TabItem? projectTab;
- readonly Button edit=new(){Content="Edit draft"},issue=new(){Content="Record issued"},accept=new(){Content="Record accepted / create project"},reject=new(){Content="Record rejected"},snapshot=new(){Content="View issued proposal"};
+ readonly Button edit=new(){Content="Edit draft"},issue=new(){Content="Issue proposal"},accept=new(){Content="Accept proposal"},reject=new(){Content="Reject proposal"},snapshot=new(){Content="View issued proposal"};
  public EngagementPage(LocalPractice service,Window owner)
  {
   this.service=service;this.owner=owner;
@@ -46,11 +46,11 @@ internal sealed class EngagementPage:UserControl
   var pp=new DockPanel();var buttons=new WrapPanel();
   var create=new Button{Content="New proposal",IsEnabled=service.Can("Engagements.Edit")&&service.Can("Engagements.View")&&service.Can("Clients.View")};
   var refresh=new Button{Content="Refresh"};create.Click+=(_,_)=>Run(()=>Edit(null));edit.Click+=(_,_)=>Run(()=>Edit(Selected()));issue.Click+=(_,_)=>Run(Issue);accept.Click+=(_,_)=>Run(()=>Decision(true));reject.Click+=(_,_)=>Run(()=>Decision(false));snapshot.Click+=(_,_)=>Run(()=>ShowSnapshot(Selected()));refresh.Click+=(_,_)=>Refresh();
-  var compliance=new Button{Content="Conflict review",IsEnabled=service.Can("Compliance.View")};compliance.Click+=(_,_)=>Run(()=>{var d=Selected();if(d.State!="Draft")throw new ArgumentException("Select draft.");ShowProposalTask(new ConflictReviewPanel(service,d.Id,d.Revision,ReturnToProposals,()=>Run(UpdateButtons)));});
+  var compliance=new Button{Content="Conflict review",IsEnabled=service.Can("Compliance.View")};compliance.Click+=(_,_)=>Run(()=>{var d=Selected();if(d.State!="Draft")throw new ArgumentException("Select draft.");if(string.IsNullOrWhiteSpace(d.Site)||!d.Fee.HasValue){MessageBox.Show(owner,"Complete the project address and proposed fee before conflict screening.","Complete required information",MessageBoxButton.OK,MessageBoxImage.Warning);if(service.Can("Engagements.Edit"))Edit(d);return;}ShowProposalTask(new ConflictReviewPanel(service,d.Id,d.Revision,ReturnToProposals,()=>Run(UpdateButtons)));});
   var reviewDoc=new Button{Content="Save review copy",IsEnabled=service.Can("Engagements.Export")};reviewDoc.Click+=(_,_)=>Run(()=>{var x=Selected();ReviewDocumentSave.Save(owner,"proposal-review.docx",()=>service.PrepareProposalReviewDocx(x.Id,x.Revision,x.SnapshotHash));});
   var history=new Button{Content="Review document history",IsEnabled=service.Can("Engagements.Export")};history.Click+=(_,_)=>Run(()=>{var x=Selected();new ReviewDocumentHistoryWindow(()=>service.ReadProposalReviewDocuments(x.Id),d=>service.RetrieveProposalReviewDocument(x.Id,d.Id,d.Sha256)){Owner=owner}.ShowDialog();});
   foreach(var b in new[]{create,edit,compliance,issue,accept,reject,refresh}){b.Margin=new Thickness(2);buttons.Children.Add(b);}
-  var negotiate=new Button{Content="Revise issued proposal",IsEnabled=false};negotiate.Click+=(_,_)=>Run(BeginNegotiation);
+  var negotiate=new Button{Content="Revise proposal",IsEnabled=false};negotiate.Click+=(_,_)=>Run(BeginNegotiation);
   var revisions=new Button{Content="Issued revision history",IsEnabled=false};revisions.Click+=(_,_)=>Run(ShowNegotiationHistory);
   if(service.SupportsProposalIntake)buttons.Children.Add(negotiate);
   var proposalExtra=new WrapPanel();if(service.SupportsProposalIntake){proposalExtra.Children.Add(revisions);WorkWindowFields.Button(proposalExtra,"Register issued PDF",()=>Run(RegisterIssuedPdf));WorkWindowFields.Button(proposalExtra,"Registered proposal PDFs",()=>Run(ShowExternalProposalPdfs));}foreach(var b in new[]{reviewDoc,history,snapshot}){b.Margin=new Thickness(2);proposalExtra.Children.Add(b);}
@@ -83,12 +83,12 @@ internal sealed class EngagementPage:UserControl
   }
   void UpdateFolder()
   {
-   openFolder.IsEnabled=createFolder.IsEnabled=false;folderPath.Text="";
+   openFolder.IsEnabled=createFolder.IsEnabled=false;createFolder.Visibility=Visibility.Collapsed;folderPath.Text="";
    if(!service.IsProductionAcceptance||projects.SelectedItem is not PendingProject p)return;
    try{
     var path=service.ReadConfiguredProjectFolder(p.Id);folderPath.Text=path==null?(p.State=="Pending"?"Engineering folder will be created after project start is authorized.":"Project folder not created."): "Project folder: "+path;
     openFolder.IsEnabled=path!=null;
-    createFolder.IsEnabled=service.Can("Projects.Setup")&&p.State=="Active"&&p.ConflictStatus=="Clear";
+    createFolder.IsEnabled=path==null&&service.Can("Projects.Setup")&&p.State=="Active"&&p.ConflictStatus=="Clear";createFolder.Visibility=createFolder.IsEnabled?Visibility.Visible:Visibility.Collapsed;
    }catch(UnauthorizedAccessException){folderPath.Text="Project folder access denied.";}catch(Exception){folderPath.Text="Project folder unavailable; review storage configuration.";}
   }
   var quality=new Button{Content="QA/QC and scope",Margin=new Thickness(2),IsEnabled=service.Can("QA.View")};
@@ -120,7 +120,7 @@ internal sealed class EngagementPage:UserControl
  string AutomaticAdministrativeFolder(string kind,long id)
  {
   if(!service.IsProductionAcceptance||!service.Can("Administration.Manage"))return "";
-  try{return service.ProvisionAdministrativeFolder(kind,id,true)==null?"":" Administrative folder ready.";}
+  try{var path=service.ProvisionAdministrativeFolder(kind,id,true);if(path!=null)return " Administrative folder ready.";var settings=service.ReadConfiguredFolderPreferences();return settings.AutomaticAdministrativeFolders&&settings.AdministrativeRoot==null?" Record saved; administrative storage is not configured. Set the location in Company & backups.":"";}
   catch(Exception){return " Record saved; administrative folder setup needs attention. Use Open / create administrative folder to retry.";}
  }
  void Run(Action action){try{action();}catch(UnauthorizedAccessException){status.Text="Access denied.";}catch(ArgumentException e){status.Text=e.Message;}catch(Exception){status.Text="Operation failed. Refresh before retrying.";}}
@@ -158,10 +158,10 @@ internal sealed class EngagementPage:UserControl
  }
  void Edit(ProposalSummary? x)
  {
-  var panel=new StackPanel{Margin=new Thickness(16),MaxWidth=650,HorizontalAlignment=HorizontalAlignment.Left};
+  var panel=new StackPanel{Margin=new Thickness(16),MaxWidth=800,HorizontalAlignment=HorizontalAlignment.Stretch};
   panel.Children.Add(new TextBlock{Text=x==null?"New proposal":"Edit proposal",FontSize=22,FontWeight=FontWeights.SemiBold});
   panel.Children.Add(new TextBlock{Text="Client"});var client=new ComboBox{ItemsSource=service.SearchClients("").Where(c=>c.Status=="Active").ToArray(),DisplayMemberPath="DisplayName",SelectedValuePath="Id",IsEnabled=x==null};if(x!=null)client.SelectedValue=x.ClientId;panel.Children.Add(client);
-  TextBox Field(string label,string value,int max,bool multiline=false){panel.Children.Add(new TextBlock{Text=label});var b=new TextBox{Text=value,MaxLength=max,AcceptsReturn=multiline,TextWrapping=TextWrapping.Wrap,Height=multiline?140:30,VerticalScrollBarVisibility=multiline?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled};panel.Children.Add(b);return b;}
+  TextBox Field(string label,string value,int max,bool multiline=false){panel.Children.Add(new TextBlock{Text=label});var b=new TextBox{Text=value,MaxLength=max,AcceptsReturn=multiline,TextWrapping=TextWrapping.Wrap,MinHeight=multiline?140:40,VerticalScrollBarVisibility=multiline?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled};panel.Children.Add(b);return b;}
   bool optionalIntake=service.SupportsProposalIntake;
   var title=Field("Project title",x?.Title??"",200);var site=Field(optionalIntake?"Project address (optional for draft)":"Project address",x?.Site??"",300);var fee=Field(optionalIntake?"Proposed fee (USD, optional for draft)":"Proposed fee (USD)",x?.Fee?.ToString("0.00",CultureInfo.InvariantCulture)??"",30);
   panel.Children.Add(new TextBlock{Text="Prepare the detailed proposal and scope separately. This form records its basic project and fee information.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)});
@@ -206,7 +206,7 @@ internal sealed class EngagementPage:UserControl
   var close=new Button{Content="Return to proposals"};close.Click+=(_,_)=>ReturnToProposals();panel.Children.Add(close);
   ShowProposalTask(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
  }
- void Issue(){var x=Selected();if(MessageBox.Show(owner,"Freeze this draft as issued? This only records the event; it does not send a proposal.","Record issue",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;service.RecordProposalIssued(x.Id,x.Revision);Refresh();}
+ void Issue(){var x=Selected();if(MessageBox.Show(owner,"Freeze this draft as issued? This only records the event; it does not send a proposal.","Issue proposal",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;service.RecordProposalIssued(x.Id,x.Revision);Refresh();}
  void ShowSnapshot(ProposalSummary x){var w=new Window{Owner=owner,Title="Frozen proposal data — not a signed agreement",Width=700,Height=420,Content=new TextBox{Text=service.ReadIssuedProposalSnapshot(x.Id),IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},WindowStartupLocation=WindowStartupLocation.CenterOwner};w.ShowDialog();}
  void Decision(bool accepted)
  {

@@ -226,7 +226,7 @@ public partial class MainWindow : Window
   DashboardPanel.Visibility=CrmPanel.Visibility=Visibility.Collapsed;ModuleHost.Content=page;ModuleHost.Visibility=Visibility.Visible;
   if(entry!=null&&CheckSession())page.OpenEntry(entry);
  }
- void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries("project"));
+ void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active")throw new UnauthorizedAccessException();if(!CheckSession())return;new WorkEntriesPage(S,this).OpenEntry("project");if(CheckSession()){RefreshAttendance();RefreshIdentity();}});
  void RecordOfficeTime_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries("office"));
  void Time_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries());
  void Legacy_Click(object sender,RoutedEventArgs e)=>Run(()=>new LegacyCrmImportWindow(S){Owner=this}.ShowDialog());
