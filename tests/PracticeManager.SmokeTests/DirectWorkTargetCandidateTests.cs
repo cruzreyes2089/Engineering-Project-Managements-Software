@@ -202,6 +202,11 @@ internal static class DirectWorkTargetCandidateTests
   Invalid(()=>admin.ReopenCompletedTask(active,task,completedTask.Revision,"Stale",true),"stale completed revision cannot reopen again");
   worker.AdvanceMyTask(task,reopenedTask.Revision,"Completed");
   check(admin.ReadProjectOperations(active,day,day).ApprovedMinutes==218,"reopening and completion do not modify actual work");
+  var displayMonday=TimesheetWeekSummary.MondayOf(day);
+  var week=worker.ReadMyTimesheetWeek(displayMonday);
+  check(week.ApprovedMinutes==218&&week.ActualMinutes==218&&week.PendingMinutes==0,"authenticated own weekly snapshot reconciles planned and direct approved facts");
+  worker.Logout();Denied(()=>worker.ReadMyTimesheetWeek(displayMonday),"signed-out employee cannot read weekly snapshot");
+  check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"employee session restored for remaining fixture checks");
 
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
