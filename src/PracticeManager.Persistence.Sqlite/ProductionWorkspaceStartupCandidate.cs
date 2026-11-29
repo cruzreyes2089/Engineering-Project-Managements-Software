@@ -105,6 +105,23 @@ internal static class ProductionWorkspaceStartupCandidate
   ReviewControl(control,true);
   return result;
  }
+ // Internal fixture only; ordinary installed startup still rejects schema 53.
+ internal static void PromoteClosedUpgradeFixture(string localAppData,InstalledWorkspaceUpgradePreparation.Result prepared)
+ {
+  var profile=LocalStoragePath.DirectoryPath(localAppData);
+  var program=InstalledProgramBoundary.ReviewInitialized(profile);
+  using var programLease=program.AcquireExistingLease();
+  var control=Control(profile);
+  using var workspaceLease=Acquire(control,false);
+  var opened=OpenUnderLease(profile,control);
+  var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,opened.Identity);
+  var pending=Path.Combine(control,"upgrade-pending.json");
+  InstalledWorkspaceUpgradePreparation.PromotePreparedFixture(layout,opened.Identity,prepared,opened.Service.ReadWorkflowPreferenceBytes,pending);
+  Require(ReadBinding(control)==opened.Identity);
+  // No deletion of either rollback copy, staged evidence or preferences.
+  File.Delete(pending);
+  ReviewControl(control,true);
+ }
  static Opened OpenUnderLease(string profile,string control,Action<ProductionStorageBoundary>? reviewLayout=null)
  {
   ReviewControl(control,true);

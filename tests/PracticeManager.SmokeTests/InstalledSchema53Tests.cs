@@ -36,13 +36,19 @@ internal static class InstalledSchema53Tests
   var before=Hash(layout.DatabasePath);
   var prepared=ProductionWorkspaceStartupCandidate.PrepareClosedUpgrade(profile,before);
   check(prepared.SourceSchema==47&&prepared.TargetSchema==53&&Hash(prepared.RollbackPath)==before&&Hash(layout.DatabasePath)==before,"legacy installed-layout exact rollback and staging succeed");
-  // This replacement is confined to the test-owned disposable profile.
-  // No installer dispatch, live user migration or release authorization.
+  // Reject modified staged bytes, and verify that refusal preserves the old DB.
+  using(var stream=new FileStream(prepared.StagedPath,FileMode.Append,FileAccess.Write,FileShare.None)){stream.WriteByte(0);stream.Flush(true);}
+  try{ProductionWorkspaceStartupCandidate.PromoteClosedUpgradeFixture(profile,prepared);throw new Exception("FAIL: tampered staged copy promoted");}
+  catch(InvalidOperationException){check(Hash(layout.DatabasePath)==before,"tampered staged copy refused before replacement");}
+  using(var stream=new FileStream(prepared.StagedPath,FileMode.Open,FileAccess.Write,FileShare.None)){stream.SetLength(stream.Length-1);stream.Flush(true);}
+  check(Hash(prepared.StagedPath)==prepared.TargetHash,"fixture staged bytes restored exactly");
   using(var lease=program.AcquireExistingLease())
   {
-   check(Hash(layout.DatabasePath)==before&&Hash(prepared.StagedPath)==prepared.TargetHash,"synthetic replacement requires unchanged source and prepared target");
-   File.Copy(prepared.StagedPath,layout.DatabasePath,true);
+   try{ProductionWorkspaceStartupCandidate.PromoteClosedUpgradeFixture(profile,prepared);throw new Exception("FAIL: replacement during held program lease");}
+   catch(IOException){check(Hash(layout.DatabasePath)==before,"database replacement refuses held program lease");}
   }
+  ProductionWorkspaceStartupCandidate.PromoteClosedUpgradeFixture(profile,prepared);
+  check(Hash(layout.DatabasePath)==prepared.TargetHash&&Hash(prepared.RollbackPath)==before&&Directory.EnumerateFiles(layout.DataRoot,"upgrade-original-*.db").Select(Hash).Single()==before,"same-volume atomic fixture promotion retains both exact rollback copies");
   try{ProductionWorkspaceStartupCandidate.Reopen(profile);throw new Exception("FAIL: ordinary startup accepted unqualified upgraded schema");}catch(ArgumentException){check(true,"ordinary startup retains hold on upgraded schema");}
   var upgraded=LocalPractice.OpenQualifiedUpgradeFixture(layout,opened.Identity);
   check(upgraded.Login("owner",pw)&&upgraded.SupportsProposalIntake&&upgraded.SupportsDirectWork&&upgraded.ReadFirmComplianceMode()=="Enhanced","qualified installed-layout runtime supports both workflows and legacy policy");
