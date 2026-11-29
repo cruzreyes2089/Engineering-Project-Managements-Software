@@ -1,0 +1,138 @@
+using System.Text;
+using Microsoft.Data.Sqlite;
+using PracticeManager.Core;
+namespace PracticeManager.Persistence;
+
+public sealed partial class LocalPractice
+{
+ const string AdminRootPrefix="AdministrativeStorageRoot:";
+ const string AdminPlacementPrefix="AdministrativeFolderPlacement:";
+ const string AdminCompleted="AdministrativeFolderCompleted";
+ static IReadOnlyList<string> AdministrativeRootHistory(SqliteConnection c,SqliteTransaction t)
+ {
+  using var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action LIKE 'AdministrativeStorageRoot:%' ORDER BY id");
+  using var rows=q.ExecuteReader();var roots=new List<string>();
+  while(rows.Read()){if(roots.Count>=1000)throw new ArgumentException("Administrative storage history requires review.");var root=rows.GetString(0)[AdminRootPrefix.Length..];if(string.IsNullOrWhiteSpace(root))throw new ArgumentException("Invalid administrative root history.");roots.Add(root);}
+  return roots.AsReadOnly();
+ }
+ public ConfiguredFolderPreferences SaveAdministrativeFolderSettings(int expectedRevision,string proposed,bool automatic)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
+  var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
+  var prior=LoadFolderPreferences(c,t);
+  if(prior.Revision!=expectedRevision||prior.Revision>=MaxWorkflowPreferenceRevisions)throw new ArgumentException("Company settings changed. Reload.");
+  var root=AdministrativeFolderPolicy.ReviewRoot(layout,proposed);
+  var history=AdministrativeRootHistory(c,t);
+  if(prior.AdministrativeRoot!=null&&(history.Count==0||history[^1]!=prior.AdministrativeRoot))throw new ArgumentException("Administrative root history requires review.");
+  if(!string.Equals(prior.AdministrativeRoot,root,StringComparison.OrdinalIgnoreCase))
+  {
+   if(history.Any(x=>ProjectFolderPolicy.Overlaps(x,root))||Directory.EnumerateFileSystemEntries(root).Any())
+    throw new ArgumentException("Choose a separate empty administrative root. Previously assigned folders remain in place.");
+   Audit(c,t,actor,AdminRootPrefix+root,"Firm",1);
+  }
+  else root=prior.AdministrativeRoot!;
+  return PublishWorkflowPreferences(c,t,actor,prior with{Revision=prior.Revision+1,AdministrativeRoot=root,AutomaticAdministrativeFolders=automatic});
+ }
+ string AdministrativeRecordNumber(SqliteConnection c,SqliteTransaction t,string kind,long id)
+ {
+  RequireAdministration(c,t);Require(c,t,"Clients.View");
+  if(kind=="Proposal"){Require(c,t,"Engagements.View");return Scalar(c,t,"SELECT proposal_no FROM proposals WHERE id=$i",("$i",id)) as string??throw new ArgumentException("Select an existing proposal.");}
+  if(kind=="Project"){RequireProjectView(c,t);return ProjectRow(c,t,id).Number;}
+  throw new ArgumentException("Unknown administrative record type.");
+ }
+ string? ReadAdminPlacement(SqliteConnection c,SqliteTransaction t,string kind,long id)
+ {
+  using var q=Command(c,t,"SELECT action FROM audit_events WHERE entity=$e AND entity_id=$i AND action LIKE 'AdministrativeFolderPlacement:%' ORDER BY id",("$e",kind),("$i",id));
+  using var rows=q.ExecuteReader();if(!rows.Read())return null;var root=rows.GetString(0)[AdminPlacementPrefix.Length..];if(rows.Read())throw new ArgumentException("Administrative folder placement history requires review.");return root;
+ }
+ static bool AdminExists(string path)
+ {
+  try{_=File.GetAttributes(path);return true;}catch(FileNotFoundException){return false;}catch(DirectoryNotFoundException){return false;}
+ }
+ static void VerifyAdminDirectory(string path)
+ {
+  _=LocalStoragePath.DirectoryPath(path);
+  if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(path))throw new ArgumentException("Administrative folder permissions require review.");
+ }
+ static void VerifyAdminMarker(string directory,byte[] expected)
+ {
+  VerifyAdminDirectory(directory);
+  var path=LocalStoragePath.FilePath(Path.Combine(directory,".crc-administration-identity"),mustExist:true,rejectSidecars:true);
+  if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(path))throw new ArgumentException("Administrative marker permissions require review.");
+  using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+  if(stream.Length!=expected.Length)throw new ArgumentException("Administrative folder identity requires review.");
+  var bytes=new byte[expected.Length];stream.ReadExactly(bytes);
+  if(!bytes.SequenceEqual(expected))throw new ArgumentException("Administrative folder identity requires review.");
+ }
+ string? ResolveAdministrativeFolder(SqliteConnection c,SqliteTransaction t,string kind,long id,string number,string? root,bool create)
+ {
+  if(root==null)return null;
+  var layout=productionFixtureLayout??throw new UnauthorizedAccessException();
+  var history=AdministrativeRootHistory(c,t);
+  if(!history.Contains(root,StringComparer.Ordinal))throw new ArgumentException("Unapproved administrative storage root.");
+  if(AdministrativeFolderPolicy.ReviewRoot(layout,root)!=root)throw new ArgumentException("Administrative storage root changed.");
+  var relative=AdministrativeFolderPolicy.RelativeDirectory(kind,number);
+  var target=ProjectFolderPolicy.ResolveReference(root,relative);
+  var marker=Encoding.UTF8.GetBytes("CRC-ADMIN-V1:"+productionFixtureIdentity+":"+kind+":"+id.ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+number);
+  var completed=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity=$e AND entity_id=$i AND action=$a",("$e",kind),("$i",id),("$a",AdminCompleted)))>0;
+  if(AdminExists(target))VerifyAdminMarker(target,marker);
+  else if(completed)throw new ArgumentException("Established administrative folder is unavailable. Reconcile its location before retrying.");
+  else if(!create)return null;
+  else
+  {
+   var current=root;
+   foreach(var part in relative.Split('/').SkipLast(1))
+   {current=ProjectFolderPolicy.ResolveReference(current,part);if(!AdminExists(current))WorkspaceConfidentiality.EnsureWorkspaceDirectory(current);VerifyAdminDirectory(current);}
+   if(AdminExists(target))throw new ArgumentException("Administrative folder appeared; review before retrying.");
+   WorkspaceConfidentiality.EnsureWorkspaceDirectory(target);VerifyAdminDirectory(target);
+   if(Directory.EnumerateFileSystemEntries(target).Any())throw new ArgumentException("New administrative folder is not empty.");
+   var path=LocalStoragePath.FilePath(Path.Combine(target,".crc-administration-identity"),mustExist:false,mustBeNew:true,rejectSidecars:true);
+   using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){stream.Write(marker);stream.Flush(true);}
+   VerifyAdminMarker(target,marker);
+  }
+  if(create&&kind=="Project")
+  {
+   var children=AdministrativeFolderPolicy.ProjectSubfolders.Select(x=>ProjectFolderPolicy.ResolveReference(target,x)).ToArray();
+   foreach(var child in children)if(AdminExists(child))VerifyAdminDirectory(child);
+   foreach(var child in children){VerifyAdminMarker(target,marker);if(!AdminExists(child))WorkspaceConfidentiality.EnsureWorkspaceDirectory(child);VerifyAdminDirectory(child);}
+  }
+  VerifyAdminMarker(target,marker);return target;
+ }
+ public string? ReadAdministrativeFolder(string kind,long id)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);
+  var number=AdministrativeRecordNumber(c,t,kind,id);
+  return ResolveAdministrativeFolder(c,t,kind,id,number,ReadAdminPlacement(c,t,kind,id),false);
+ }
+ // Called after the proposal/project transaction commits. No documents are
+ // exported, moved or overwritten. Failure never rolls back the engagement.
+ public string? ProvisionAdministrativeFolder(string kind,long id,bool automatic=false)
+ {
+  var generation=sessionGeneration;string number;string root;long actor;
+  using(var c=Open())using(var t=c.BeginTransaction(deferred:false))
+  {
+   actor=RequireAdministration(c,t);number=AdministrativeRecordNumber(c,t,kind,id);
+   var settings=LoadFolderPreferences(c,t);
+   if(automatic&&!settings.AutomaticAdministrativeFolders)return null;
+   var bound=ReadAdminPlacement(c,t,kind,id);
+   var selected=bound??settings.AdministrativeRoot;
+   if(selected==null){if(automatic)return null;throw new ArgumentException("Configure an administrative folder in company settings first.");}
+   root=selected;
+   var layout=productionFixtureLayout??throw new UnauthorizedAccessException();
+   if(!AdministrativeRootHistory(c,t).Contains(root,StringComparer.Ordinal)||AdministrativeFolderPolicy.ReviewRoot(layout,root)!=root)throw new ArgumentException("Administrative root requires review.");
+   if(bound==null)
+   {
+    var destination=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory(kind,number));
+    if(AdminExists(destination))throw new ArgumentException("Unregistered administrative folder already exists. Review before adopting any contents.");
+    Audit(c,t,actor,AdminPlacementPrefix+root,kind,id);
+   }
+   t.Commit();
+  }
+  using var db=Open();using var tx=db.BeginTransaction(deferred:false);
+  if(sessionGeneration!=generation||RequireAdministration(db,tx)!=actor||AdministrativeRecordNumber(db,tx,kind,id)!=number||ReadAdminPlacement(db,tx,kind,id)!=root)
+   throw new UnauthorizedAccessException("Administrative authorization or placement changed.");
+  var path=ResolveAdministrativeFolder(db,tx,kind,id,number,root,true);
+  if(sessionGeneration!=generation||RequireAdministration(db,tx)!=actor)throw new UnauthorizedAccessException("Administrative folder outcome requires review.");
+  Audit(db,tx,actor,AdminCompleted,kind,id);tx.Commit();return path;
+ }
+}
