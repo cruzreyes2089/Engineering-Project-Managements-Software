@@ -305,8 +305,23 @@ internal static class DirectWorkTargetCandidateTests
   var reviewedVoting=worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId);
   check(reviewedVoting.Input.Category=="Unpaid leave"&&reviewedVoting.Input.Reason=="Voting"&&reviewedVoting.PayReview=="Paid"&&reviewedVoting.ProtectionReview=="Protected"&&reviewedVoting.ReviewRevision==1,"reviewed paid protected leave preserves original requested type and reason");
   Invalid(()=>admin.RecordEmployeeLeaveReview(employee,votingId,0,"Unpaid","Not protected","Stale"),"stale leave review refused");
+  var leaveTaken=new LeaveUsageInput(votingId,day,120,0);
+  var priorWorkedMinutes=worker.ReadMyTimesheetWeek(displayMonday).ActualMinutes;
+  Denied(()=>worker.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken),"employee cannot record own compensated leave");
+  Invalid(()=>admin.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken with{PaidMinutes=0,UnpaidMinutes=120}),"actual leave must match reviewed pay treatment");
+  Invalid(()=>admin.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken with{Date=day.AddDays(1)}),"future actual leave refused");
+  check(admin.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken).Revision==1,"administrator records actual leave after pay review");
+  check(worker.ReadMyLeaveUsage(day,day).Single().PaidHours==2m&&worker.ReadMyTimesheetWeek(displayMonday).ActualMinutes==priorWorkedMinutes,"leave recorded separately without changing actual work");
+  Invalid(()=>admin.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken),"stale actual leave revision refused");
+  check(admin.RecordEmployeeLeaveUsage(employee,1,1,leaveTaken with{PaidMinutes=90}).Revision==2&&worker.ReadMyLeaveUsage(day,day).Single().Input.PaidMinutes==90,"correct actual leave without duplicating hours");
+  Denied(()=>worker.ReadEmployeeLeaveUsage(employee,day,day),"employee cannot access administrative leave register");
   admin.RecordEmployeeLeaveReview(employee,votingId,1,"Needs review","Needs review","Synthetic clarification required");
   check(worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId).ReviewRevision==2,"revised leave review preserves append-only decision history");
+  check(worker.ReadMyLeaveUsage(day,day).Single().ReviewChanged,"previously recorded leave flagged after pay review changes");
+  Invalid(()=>admin.RecordEmployeeLeaveUsage(employee,2,1,leaveTaken),"stale pay review cannot change actual leave");
+  admin.RecordEmployeeLeaveReview(employee,votingId,2,"Paid","Protected","Synthetic confirmed review");
+  check(admin.RecordEmployeeLeaveUsage(employee,2,3,leaveTaken with{PaidMinutes=0}).Revision==3&&worker.ReadMyLeaveUsage(day,day).Single().TotalMinutes==0,"zero correction retains evidence without counting leave");
+
   // Simulate an earlier release's request evidence without rewriting it.
   var legacyKey=Guid.NewGuid();
   using(var legacyDb=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
