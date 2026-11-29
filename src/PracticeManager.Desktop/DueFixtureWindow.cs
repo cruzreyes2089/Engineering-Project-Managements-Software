@@ -48,7 +48,7 @@ internal sealed class DueFixtureWindow:Window
    if(closed||ct.IsCancellationRequested)return;
    if(result.Outcome!="ObservedForReview"||result.DueDates==null){status.Text="Blocked: "+result.Outcome;return;}
    var day=DateOnly.FromDateTime(DateTime.Today);var report=CollectionDueAging.Calculate(result,result.DueDates,day);
-   observation=result;grid.ItemsSource=report.Rows;status.Text=$"Observed UTC: {result.ObservedUtc:u}; evaluated {day:yyyy-MM-dd}. Outstanding USD {report.Outstanding:0.00}; overdue {report.KnownOverdue:0.00}; not yet due {report.NotYetDue:0.00}; due today {report.DueToday:0.00}; unknown due {report.UnknownDue:0.00}. Synthetic review only.";
+   observation=result;grid.ItemsSource=report.Rows;status.Text=$"Observed (local): {LocalTimestampConverter.Display(result.ObservedUtc)}; evaluated {day:yyyy-MM-dd}. Outstanding USD {report.Outstanding:0.00}; overdue {report.KnownOverdue:0.00}; not yet due {report.NotYetDue:0.00}; due today {report.DueToday:0.00}; unknown due {report.UnknownDue:0.00}. Synthetic review only.";
   }catch(UnauthorizedAccessException){if(!closed)status.Text="Access denied.";}catch(Exception){if(!closed)status.Text="Fixture review unavailable.";}
   finally{token.Clear();pending=null;if(!closed){run.IsEnabled=true;endpoint.IsEnabled=true;token.IsEnabled=true;confirmed.IsEnabled=true;UpdateReminder();}}
  }
