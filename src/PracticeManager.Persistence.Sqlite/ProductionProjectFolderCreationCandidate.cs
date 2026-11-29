@@ -44,10 +44,10 @@ internal static class ProductionProjectFolderCreationCandidate
  }
  internal static (string ProjectDirectory,int Created,int Existing) CreateFixtureFolders(
   ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,
-  IReadOnlyList<ProjectFolderTemplateItem> selection)
+  IReadOnlyList<ProjectFolderTemplateItem> selection,IReadOnlyList<ProjectFolderTemplateItem>? approvedTemplate=null)
  {
   var frozen=selection.ToArray();
-  var allowed=ProjectFolderTemplate.Defaults.Select(x=>x.Name).ToHashSet(StringComparer.Ordinal);
+  var allowed=(approvedTemplate??ProjectFolderTemplate.Defaults).Select(x=>x.Name).ToHashSet(StringComparer.Ordinal);
   if(frozen.Any(x=>!allowed.Contains(x.Name)))throw new ArgumentException("Select only approved project folder names.");
   void VerifyWorkspace()
   {
