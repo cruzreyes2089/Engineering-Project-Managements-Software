@@ -69,6 +69,14 @@ public sealed partial class LocalPractice
   if(generation!=sessionGeneration||RequireManagedBackupAccess()!=actor)throw new UnauthorizedAccessException();
   return ReadBackupRetirementStates(receipts.OrderByDescending(r=>r.CreatedUtc).ThenBy(r=>r.FileName,StringComparer.Ordinal).ToArray());
  }
+ public string ReadManagedBackupDestination()
+ {
+  var actor=RequireManagedBackupAccess();var generation=sessionGeneration;
+  var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
+  var root=layout.VerifyBackupDestination();
+  if(generation!=sessionGeneration||RequireManagedBackupAccess()!=actor)throw new UnauthorizedAccessException();
+  return root;
+ }
  public ManagedBackupReceipt CreateManagedBackup()=>CreateManagedBackupCore(false);
  internal ManagedBackupReceipt CreateManagedBackupCore(bool automatic)
  {
