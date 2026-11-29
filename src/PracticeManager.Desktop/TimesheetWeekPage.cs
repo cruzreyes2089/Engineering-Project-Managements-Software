@@ -69,17 +69,22 @@ internal sealed class TimesheetWeekPage:UserControl
    string leaveStatus;
    try
    {
-    var usage=service.ReadMyLeaveUsage(monday,sunday).Where(x=>x.TotalMinutes>0).ToArray();
-    foreach(var group in usage.GroupBy(x=>x.Category))
+    var usage=service.ReadMyTimesheetLeave(monday).Where(x=>x.PaidMinutes+x.UnpaidMinutes>0).ToArray();
+    foreach(var group in usage.GroupBy(x=>new{x.Category,x.Status,x.ReviewChanged}))
     {
-     var paid=week.Days.Select(d=>group.Where(x=>x.Input.Date==d.Date).Sum(x=>x.Input.PaidMinutes)).ToArray();
-     var unpaid=week.Days.Select(d=>group.Where(x=>x.Input.Date==d.Date).Sum(x=>x.Input.UnpaidMinutes)).ToArray();
-     var state=group.Any(x=>x.ReviewChanged)?"Review changed":"Recorded";
-     if(paid.Sum()>0)items.Add(new DisplayRow("Leave",group.Key+" (paid)",state,paid,paid.Sum()));
-     if(unpaid.Sum()>0)items.Add(new DisplayRow("Leave",group.Key+" (unpaid)",state,unpaid,unpaid.Sum()));
+     var paid=week.Days.Select(d=>group.Where(x=>x.Date==d.Date).Sum(x=>x.PaidMinutes)).ToArray();
+     var unpaid=week.Days.Select(d=>group.Where(x=>x.Date==d.Date).Sum(x=>x.UnpaidMinutes)).ToArray();
+     var state=group.Key.ReviewChanged?"Needs review — excluded":group.Key.Status;
+     if(paid.Sum()>0)items.Add(new DisplayRow("Leave",group.Key.Category,state,paid,paid.Sum()));
+     if(unpaid.Sum()>0)items.Add(new DisplayRow("Leave",group.Key.Category=="Unpaid leave"?"Unpaid leave":group.Key.Category+" — unpaid",state+" (record only)",unpaid,unpaid.Sum()));
     }
-    leaveStatus=$" | Leave recorded {usage.Sum(x=>x.TotalMinutes)/60m:0.00} h (not work)";
-    if(usage.Any(x=>x.ReviewChanged))leaveStatus+=" — pay review changed";
+    var credited=usage.Where(x=>!x.ReviewChanged&&x.Status!="Scheduled").Sum(x=>x.PaidMinutes);
+    var unpaidTotal=usage.Sum(x=>x.UnpaidMinutes);
+    var planned=usage.Where(x=>x.Status=="Scheduled"&&!x.ReviewChanged).Sum(x=>x.PaidMinutes);
+    leaveStatus=$" | Approved/recorded paid leave {credited/60m:0.00} h | Work + paid leave {(week.ActualMinutes+credited)/60m:0.00} h (not payroll)";
+    if(unpaidTotal>0)leaveStatus+=$" | Unpaid leave {unpaidTotal/60m:0.00} h (record only)";
+    if(planned>0)leaveStatus+=$" | Future paid leave {planned/60m:0.00} h (scheduled)";
+    if(usage.Any(x=>x.ReviewChanged))leaveStatus+=" — leave review needed; affected hours excluded";
    }
    catch(Exception){leaveStatus=" | Leave records unavailable";}
    // Missing historical schedules remain unknown; never display them as zero.
