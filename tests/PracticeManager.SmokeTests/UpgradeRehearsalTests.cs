@@ -64,6 +64,9 @@ internal static class UpgradeRehearsalTests
    check(Hash(directCopy)==directCandidate.TargetSha256,"direct upgrade rehearsal preserves verified candidate bytes");
    Invalid(()=>InstallerUpgradeRehearsalCandidate.Run(staged,candidate.TargetSha256,directStage,52),"budget/document schema cannot be silently adopted by direct ledger rehearsal");
    Invalid(()=>InstallerUpgradeRehearsalCandidate.Run(current,new string('0',64),directStage,52),"direct upgrade rehearsal rejects wrong original digest");
+   var combinedStage=PracticeManager.Core.WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(root,"combined-upgrade-stage"));
+   var combined=InstallerUpgradeRehearsalCandidate.Run(current,currentHash,combinedStage,53);
+   check(combined.SourceSchema==47&&combined.TargetSchema==53&&combined.PreservationVerified&&combined.SourceUnchanged&&Hash(current)==currentHash,"combined direct work and proposal intake upgrade preserves source and all legacy evidence");
   }
  }
 }

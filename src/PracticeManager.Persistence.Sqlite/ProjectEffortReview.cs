@@ -39,7 +39,7 @@ public sealed partial class LocalPractice
   }
   r.Close();
   var direct=new List<DirectActivityEffort>();bool access=false;
-  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==DirectWorkLedgerMigrationCandidate.Version)
+  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version")) is DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version)
   {
    using(var d=Command(c,t,@"SELECT target_id,activity,sum(CASE WHEN review_state='Approved' THEN minutes ELSE 0 END),sum(CASE WHEN review_state='Submitted' THEN minutes ELSE 0 END),sum(CASE WHEN review_state='Rejected' THEN minutes ELSE 0 END),sum(CASE WHEN review_state='Invalidated' THEN minutes ELSE 0 END) FROM direct_work_common_ledger WHERE project_id=$p AND target_kind='DirectActivity' AND kind='Time' GROUP BY target_id,activity ORDER BY target_id LIMIT 501",("$p",project)))
    using(var dr=d.ExecuteReader())while(dr.Read()){if(direct.Count==500)throw new ArgumentException("Direct effort exceeds 500 activities.");direct.Add(new(dr.GetInt64(0),dr.GetString(1),dr.GetInt64(2),dr.GetInt64(3),dr.GetInt64(4),dr.GetInt64(5)));}
@@ -63,7 +63,7 @@ public sealed partial class LocalPractice
    "SELECT s.* FROM work_submissions s JOIN project_tasks w ON w.id=s.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p AND s.kind='Time' ORDER BY s.id",
    "SELECT r.* FROM work_reviews r JOIN work_submissions s ON s.id=r.submission_id JOIN project_tasks w ON w.id=s.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p AND s.kind='Time' ORDER BY r.submission_id",
    "SELECT z.* FROM work_invalidations z JOIN work_submissions s ON s.id=z.submission_id JOIN project_tasks w ON w.id=s.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p AND s.kind='Time' ORDER BY z.submission_id"};
-  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==DirectWorkLedgerMigrationCandidate.Version)
+  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version")) is DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version)
    queries.AddRange(new[]{
     "SELECT g.* FROM direct_work_access g WHERE g.project_id=$p ORDER BY g.id",
     "SELECT z.* FROM direct_work_revocations z JOIN direct_work_access g ON g.id=z.access_id WHERE g.project_id=$p ORDER BY z.access_id",
