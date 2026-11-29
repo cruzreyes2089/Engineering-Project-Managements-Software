@@ -185,6 +185,10 @@ public sealed partial class LocalPractice
  public IReadOnlyList<OwnWorkSubmission> ReadMySubmissions(DateOnly start,DateOnly end)
  {
   using var c=Open();using var t=c.BeginTransaction();var employee=OwnEmployee(c,t);DateRange(start,end,366);
+  return ReadMySubmissions(c,t,employee,start,end);
+ }
+ private IReadOnlyList<OwnWorkSubmission> ReadMySubmissions(SqliteConnection c,SqliteTransaction t,long employee,DateOnly start,DateOnly end)
+ {
   using var q=Command(c,t,"SELECT "+SubmissionColumns+",CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END"+ReplacementColumns+OwnDirectAccessColumn(c,t)+SubmissionJoin(c,t)+" WHERE s.employee_id=$e AND s.work_date BETWEEN $s AND $d ORDER BY s.work_date DESC,s.id DESC LIMIT 501",("$e",employee),("$s",PlanDate(start)),("$d",PlanDate(end)));using var r=q.ExecuteReader();var rows=new List<OwnWorkSubmission>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9),ReadOptionalId(r,10)??0,ReadOptionalId(r,11),ReadOptionalId(r,12),ReadOptionalId(r,13),ReadCategory(r,14),ReadOptionalId(r,15),r.GetInt64(16)){DirectAccessId=ReadOptionalId(r,17)});}return rows.AsReadOnly();
  }
  private long RequireWorkReview(SqliteConnection c,SqliteTransaction t,string grant)
