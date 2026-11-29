@@ -22,7 +22,7 @@ internal sealed class WorkEntriesWindow:Window
  readonly DatePicker start=new(){SelectedDate=DateTime.Today.AddDays(-30)},end=new(){SelectedDate=DateTime.Today};
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
  readonly Button clockIn=new(){Content="Clock in"},clockOut=new(){Content="Clock out"};
- public WorkEntriesWindow(LocalPractice service)
+ public WorkEntriesWindow(LocalPractice service,string? initialEntry=null)
  {
   this.service=service;Title="My time, expenses and attendance";Width=1050;Height=650;WindowStartupLocation=WindowStartupLocation.CenterOwner;
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Enter your actual work and expenses. Use office time for non-project work. Clock in and out separately.",TextWrapping=TextWrapping.Wrap});var bar=new WrapPanel();bar.Children.Add(start);bar.Children.Add(end);WorkWindowFields.Button(bar,"Refresh",()=>Run(Refresh));head.Children.Add(bar);var clocks=new WrapPanel();clocks.Children.Add(clockIn);clocks.Children.Add(clockOut);clockIn.Click+=(_,_)=>Run(()=>RefreshAfterSave(service.ClockIn()));clockOut.Click+=(_,_)=>Run(()=>{var open=service.ReadMyOpenAttendance();if(open==null)throw new ArgumentException("No open attendance session.");RefreshAfterSave(service.ClockOut(open.Id));});head.Children.Add(clocks);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
@@ -44,6 +44,7 @@ internal sealed class WorkEntriesWindow:Window
   void ShowDetails(bool show){foreach(var column in technical)column.Visibility=show?Visibility.Visible:Visibility.Collapsed;}
   ShowDetails(false);details.Checked+=(_,_)=>ShowDetails(true);details.Unchecked+=(_,_)=>ShowDetails(false);
   root.Children.Add(tabs);Content=root;start.SelectedDateChanged+=(_,_)=>ClearForFilters();end.SelectedDateChanged+=(_,_)=>ClearForFilters();Run(Refresh);
+  if(initialEntry is "project" or "office"){bool invoked=false;Loaded+=(_,_)=>{if(invoked)return;invoked=true;tabs.SelectedIndex=initialEntry=="office"?1:0;Run(()=>{if(initialEntry=="office")SubmitOverhead();else Submit(false);});};}
  }
  void Run(Action a){try{a();}catch(UnauthorizedAccessException){entries.ItemsSource=attendance.ItemsSource=overhead.ItemsSource=null;status.Text="Access denied or no active employee link.";}catch(ArgumentException e){status.Text=e.Message;}catch(Exception){status.Text="Operation failed. Refresh before retrying.";}}
  void ClearForFilters(){clockIn.IsEnabled=clockOut.IsEnabled=false;entries.ItemsSource=attendance.ItemsSource=overhead.ItemsSource=null;status.Text="Refresh to view the selected dates.";}
@@ -79,7 +80,7 @@ internal sealed class WorkEntriesWindow:Window
   if(original==null){
    p.Children.Add(new TextBlock{Text="Task for selected date"});p.Children.Add(task);p.Children.Add(taskStatus);
    void LoadTasks(){task.ItemsSource=null;task.IsEnabled=false;taskStatus.Text="";
-    try{var day=WorkWindowFields.Day(date);if(day>DateOnly.FromDateTime(DateTime.Today))throw new ArgumentException("Select an actual work date, not a future date.");var rows=service.ReadMyWork(day,day).Where(x=>x.CanRecordActualOn(day,historical)).ToArray();task.ItemsSource=rows;task.IsEnabled=rows.Length>0;if(rows.Length==1)task.SelectedIndex=0;if(rows.Length==0)taskStatus.Text="No eligible started task for this date.";}
+    try{var day=WorkWindowFields.Day(date);if(day>DateOnly.FromDateTime(DateTime.Today))throw new ArgumentException("Select an actual work date, not a future date.");var rows=service.ReadMyWork(day,day).Where(x=>x.CanRecordActualOn(day,historical)).ToArray();task.ItemsSource=rows;task.IsEnabled=rows.Length>0;if(rows.Length==1)task.SelectedIndex=0;if(rows.Length==0)taskStatus.Text="No eligible started task for this date. Open My work to start an assigned task on an active project, or ask your manager to assign one.";}
     catch(UnauthorizedAccessException){taskStatus.Text="Work access denied.";}catch(ArgumentException ex){taskStatus.Text=ex.Message;}catch(Exception){taskStatus.Text="Task list unavailable. Change the date or reopen this form.";}}
    date.SelectedDateChanged+=(_,_)=>LoadTasks();LoadTasks();
   }else p.Children.Add(new TextBlock{Text=$"Original #{original.Id}: {original.ProjectNumber} / {original.Task}. Original decision remains in history; corrected facts require new review.",TextWrapping=TextWrapping.Wrap});

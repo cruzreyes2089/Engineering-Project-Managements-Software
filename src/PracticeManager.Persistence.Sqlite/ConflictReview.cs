@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 public sealed record ConflictReview(long Id,string Jurisdiction,string RestrictedJurisdiction,string PublicDutyOverlap,string PublicResources,string OtherConflict,string Evidence,string Disposition,string ReviewedUtc,long? JurisdictionPolicyEventId=null,long? ReviewerId=null,long PartyEvidenceRevision=0);
+public sealed record AcceptedScreeningConfirmation(long ReviewId,long PolicyEventId,long PartyRevision,string Jurisdiction,string Evidence);
 public sealed record ConflictReviewInput(string Jurisdiction,string RestrictedJurisdiction,string PublicDutyOverlap,string PublicResources,string OtherConflict,string Evidence);
 public sealed partial class LocalPractice
 {
@@ -23,6 +24,31 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction();RequireProjectView(c,t);Require(c,t,"Compliance.View");var p=ProjectRow(c,t,project);
   using var q=Command(c,t,@"SELECT r.jurisdiction,r.restricted_jurisdiction,r.public_duty_overlap,r.public_resources,r.other_conflict,r.evidence FROM projects p JOIN engagements e ON e.id=p.engagement_id JOIN proposals s ON s.id=e.proposal_id JOIN proposal_conflict_current r ON r.proposal_id=s.id AND r.revision=s.revision AND r.snapshot_hash=s.snapshot_hash JOIN jurisdiction_policy_current j ON j.id=r.jurisdiction_event_id WHERE p.id=$p AND s.snapshot_hash=$h AND r.disposition='Clear'",("$p",project),("$h",p.ProposalHash));
   using var reader=q.ExecuteReader();return reader.Read()?new(reader.GetString(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),reader.GetString(4),"Prior proposal screening: "+reader.GetString(5)):null;
+ }
+ // A short confirmation is offered only for a current, exact prior proposal
+ // review and a project with no previous screening and no participant changes.
+ // A Hold or new project party requires the full existing workflow.
+ public AcceptedScreeningConfirmation? ReadInitialScreeningConfirmation(long project)
+ {
+  using var c=Open();using var t=c.BeginTransaction();RequireProjectView(c,t);Require(c,t,"Compliance.View");var p=ProjectRow(c,t,project);
+  return InitialScreeningConfirmation(c,t,project,p);
+ }
+ private static AcceptedScreeningConfirmation? InitialScreeningConfirmation(SqliteConnection c,SqliteTransaction t,long project,HandoffRow p)
+ {
+  if(p.State!="Pending"||CurrentConflict(c,t,project)!=null||PartyRevision(c,t,project)!=0)return null;
+  using var q=Command(c,t,@"SELECT r.id,j.id,r.jurisdiction,r.evidence FROM projects p JOIN engagements e ON e.id=p.engagement_id JOIN proposals s ON s.id=e.proposal_id JOIN proposal_conflict_current r ON r.proposal_id=s.id AND r.revision=s.revision AND r.snapshot_hash=s.snapshot_hash JOIN jurisdiction_policy_current j ON j.id=r.jurisdiction_event_id WHERE p.id=$p AND s.snapshot_hash=$h AND s.state='Accepted' AND r.disposition='Clear' AND j.decision='EligibleForScreening'",("$p",project),("$h",p.ProposalHash));
+  using var reader=q.ExecuteReader();return reader.Read()?new(reader.GetInt64(0),reader.GetInt64(1),0,reader.GetString(2),reader.GetString(3)):null;
+ }
+ public string ConfirmInitialProjectScreening(long project,AcceptedScreeningConfirmation expected,bool unchangedFactsConfirmed)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=Require(c,t,"Compliance.Record");Require(c,t,"Compliance.View");RequireProjectView(c,t);var p=ProjectRow(c,t,project);
+  if(!unchangedFactsConfirmed)throw new ArgumentException("Confirm all prior screening answers remain accurate and project participants have not introduced conflicts.");
+  var current=InitialScreeningConfirmation(c,t,project,p);
+  if(current==null||current!=expected)throw new ArgumentException("Prior screening, jurisdiction policy or participants changed. Refresh or use detailed review.");
+  var evidence="Manager confirmed all four prior proposal screening answers remain No, project facts are unchanged, and known participants introduce no new conflict. Proposal review #"+current.ReviewId+"; policy event #"+current.PolicyEventId+".";
+  Exec(c,t,"INSERT INTO project_conflict_reviews(project_id,proposal_hash,jurisdiction,restricted_jurisdiction,public_duty_overlap,public_resources,other_conflict,evidence,reviewed_by,reviewed_utc,jurisdiction_event_id,party_revision) VALUES($p,$h,$j,'No','No','No','No',$e,$a,$u,$jv,$pv)",("$p",project),("$h",p.ProposalHash),("$j",current.Jurisdiction),("$e",evidence),("$a",actor),("$u",UtcNow()),("$jv",current.PolicyEventId),("$pv",current.PartyRevision));
+  var disposition=ConflictCleared(c,t,project)?"Clear":"Hold";
+  Audit(c,t,actor,"Conflict"+disposition,"Project",project);t.Commit();return disposition;
  }
  public IReadOnlyList<ConflictReview> ReadConflictHistory(long project)
  {

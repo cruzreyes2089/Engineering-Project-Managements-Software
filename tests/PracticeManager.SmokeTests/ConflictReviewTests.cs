@@ -20,6 +20,13 @@ internal static class ConflictReviewTests
   void Invalid(Action action,string label){try{action();}catch(ArgumentException){check(true,label);return;}throw new Exception("FAIL: "+label);}
   check(s.ReadProjectConflictStatus(project)=="NotReviewed"&&Start()=="ConflictReviewRequired","missing conflict evidence blocks start");
   var input=new ConflictReviewInput("Synthetic jurisdiction","No","No","No","No","Synthetic review");
+  var quickDraft=s.CreateProposal(new(c,"Quick confirmation","Site","Scope",50m));var quickHash=Issue(s,quickDraft,1);var quickProject=s.RecordProposalDecision(quickDraft,quickHash,true,"Synthetic").ProjectId!.Value;
+  var quick=s.ReadInitialScreeningConfirmation(quickProject)!;check(quick!=null&&quick.Jurisdiction=="Synthetic jurisdiction","quick confirmation reads exact accepted review");
+  Invalid(()=>s.ConfirmInitialProjectScreening(quickProject,quick!,false),"quick confirmation requires explicit acknowledgement");
+  Invalid(()=>s.ConfirmInitialProjectScreening(quickProject,quick! with{PolicyEventId=quick!.PolicyEventId+1},true),"quick confirmation rejects stale policy");
+  check(s.ConfirmInitialProjectScreening(quickProject,quick!,true)=="Clear"&&s.ReadProjectConflictStatus(quickProject)=="Clear","quick confirmation records current review");
+  Invalid(()=>s.ConfirmInitialProjectScreening(quickProject,quick!,true),"quick confirmation cannot overwrite review");
+  check(s.ReadInitialScreeningConfirmation(quickProject)==null,"quick confirmation only first review");
   var draftInput=new ProposalInput(c,"Pre-engagement","Site","Scope",50m);var draft=s.CreateProposal(draftInput);
   Invalid(()=>s.RecordProposalIssued(draft,1),"proposal issue requires pre-engagement review");
   var blocked=s.RecordProposalConflictReview(draft,1,null,input with{OtherConflict="Unknown"},true);

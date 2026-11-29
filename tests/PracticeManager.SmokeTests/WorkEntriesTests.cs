@@ -33,6 +33,7 @@ internal static class WorkEntriesTests
   var open=worker.ReadMyOpenAttendance()!;check(peer.ClockOut(open.Id)=="ClockedOut"&&worker.ClockOut(open.Id)=="SessionUnavailable"&&worker.ReadMyOpenAttendance()==null,"clock-out atomic and not repeatable");
   var day=DateOnly.FromDateTime(DateTime.Today);var utc=DateOnly.FromDateTime(DateTime.UtcNow);check(worker.ReadMyAttendance(utc,utc).Single().ClockOut!=null,"attendance history retained");
   var originalAttendance=worker.ReadMyAttendance(utc,utc).Single();
+  var localAttendanceDay=DateOnly.FromDateTime(originalAttendance.ClockIn.ToLocalTime().DateTime);check(worker.ReadMyLocalAttendance(localAttendanceDay,localAttendanceDay).Any(x=>x.Id==originalAttendance.Id),"attendance local date includes recorded clock-in");
   check(admin.ReadAttendanceReview(utc,utc).Single().Id==open.Id&&admin.ReadAttendanceCorrections(open.Id).Count==0,"manager sees raw attendance without invented corrections");
   check(admin.ReadProjectReportAccess()==(true,true),"administrator report navigation matches report access");
   check(!worker.ReadProjectReportAccess().Financial,"ordinary employee financial report navigation restricted");

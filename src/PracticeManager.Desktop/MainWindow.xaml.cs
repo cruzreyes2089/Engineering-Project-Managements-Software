@@ -186,6 +186,8 @@ public partial class MainWindow : Window
  void ClockIn_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance(S.ClockIn()));
  void ClockOut_Click(object sender,RoutedEventArgs e)=>Run(()=>{var open=S.ReadMyOpenAttendance();RefreshAttendance(open==null?"No open session":S.ClockOut(open.Id));});
  void AttendanceRefresh_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance());
+ void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>{new WorkEntriesWindow(S,initialEntry:"project"){Owner=this}.ShowDialog();if(authenticated)RefreshWorkProfile();});
+ void RecordOfficeTime_Click(object sender,RoutedEventArgs e)=>Run(()=>{new WorkEntriesWindow(S,initialEntry:"office"){Owner=this}.ShowDialog();if(authenticated)RefreshWorkProfile();});
  void Time_Click(object sender,RoutedEventArgs e)=>Run(()=>{new WorkEntriesWindow(S){Owner=this}.ShowDialog();if(authenticated)RefreshWorkProfile();});
  void Legacy_Click(object sender,RoutedEventArgs e)=>Run(()=>new LegacyCrmImportWindow(S){Owner=this}.ShowDialog());
  void Historical_Click(object sender,RoutedEventArgs e)=>Run(()=>new HistoricalProjectWindow(S,workspace?.IsAcceptance==true){Owner=this}.ShowDialog());
