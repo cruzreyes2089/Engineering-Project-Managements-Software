@@ -38,13 +38,17 @@ public sealed partial class LocalPractice
  {
   ArgumentNullException.ThrowIfNull(schedule);
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);Require(c,t,"Employees.View");Require(c,t,"Employees.Edit");
+  var result=AssignEmployeeScheduleCore(c,t,actor,employee,expectedRevision,effective,schedule);t.Commit();return result;
+ }
+ private EmployeeScheduleAssignment AssignEmployeeScheduleCore(SqliteConnection c,SqliteTransaction t,long actor,long employee,int expectedRevision,DateOnly effective,RecurringWorkSchedule schedule)
+ {
   if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM employees WHERE id=$e AND active=1",("$e",employee)))!=1)throw new ArgumentException("Select an active employee.");
   var prior=ReadScheduleAssignments(c,t,employee);
   if(prior.Count!=expectedRevision||prior.Count>=1000)throw new ArgumentException("Schedule history changed. Reopen employee settings.");
   if(effective<DateOnly.FromDateTime(DateTime.Today)||schedule.CycleMonday>effective||(prior.Count>0&&effective<=prior[^1].EffectiveOn))
    throw new ArgumentException("Choose a current or future effective date later than the previous assignment; historical assignments are preserved.");
   var next=new EmployeeScheduleAssignment(prior.Count+1,effective,schedule.CycleMonday,schedule.DailyMinutes.ToArray());
-  Audit(c,t,actor,EmployeeSchedulePrefix+JsonSerializer.Serialize(next),"Employee",employee);t.Commit();return next;
+  Audit(c,t,actor,EmployeeSchedulePrefix+JsonSerializer.Serialize(next),"Employee",employee);return next;
  }
  public LeavePlanningPreview PreviewMyLeaveDates(DateOnly start,DateOnly end,IReadOnlyDictionary<DateOnly,int>? partial=null)
  {
