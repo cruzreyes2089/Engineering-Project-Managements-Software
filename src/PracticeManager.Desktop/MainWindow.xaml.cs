@@ -170,7 +170,7 @@ public partial class MainWindow : Window
    if(MessageBox.Show(this,"Leave this proposal form? Unsaved changes will be discarded.","Leave proposal form",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return false;
    ModuleHost.Content=null;engagementPage=null;
   }
-  ModuleHost.Visibility=Visibility.Collapsed;return true;
+  if(!CheckSession())return false;ModuleHost.Visibility=Visibility.Collapsed;return true;
  }
  void Dashboard(){if(!LeaveModule())return;DashboardSubtitle.Text=IsProduction?"Local practice workspace":"Local practice workspace — development preview";DashboardPanel.Visibility=Visibility.Visible;CrmPanel.Visibility=Visibility.Collapsed;Status.Text=AcceptanceStatus();RefreshDashboardCounts();RefreshWorkProfile();RefreshLicenseReminders();}
  void RefreshDashboardCounts(){ClientCount.Text=ProjectSummaryText.Text="";ClientSummaryPanel.Visibility=ProjectSummaryPanel.Visibility=Visibility.Collapsed;if(!authenticated)return;
@@ -205,9 +205,17 @@ public partial class MainWindow : Window
  void ClockIn_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance(S.ClockIn()));
  void ClockOut_Click(object sender,RoutedEventArgs e)=>Run(()=>{var open=S.ReadMyOpenAttendance();RefreshAttendance(open==null?"No open session":S.ClockOut(open.Id));});
  void AttendanceRefresh_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance());
- void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>{new WorkEntriesWindow(S,initialEntry:"project"){Owner=this}.ShowDialog();if(authenticated)RefreshWorkProfile();});
- void RecordOfficeTime_Click(object sender,RoutedEventArgs e)=>Run(()=>{new WorkEntriesWindow(S,initialEntry:"office"){Owner=this}.ShowDialog();if(authenticated)RefreshWorkProfile();});
- void Time_Click(object sender,RoutedEventArgs e)=>Run(()=>{new WorkEntriesWindow(S){Owner=this}.ShowDialog();if(authenticated)RefreshWorkProfile();});
+ void ShowWorkEntries(string? entry=null)
+ {
+  if(!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active")throw new UnauthorizedAccessException();
+  if(!LeaveModule()||!CheckSession())return;
+  var page=new WorkEntriesPage(S,this);
+  DashboardPanel.Visibility=CrmPanel.Visibility=Visibility.Collapsed;ModuleHost.Content=page;ModuleHost.Visibility=Visibility.Visible;
+  if(entry!=null&&CheckSession())page.OpenEntry(entry);
+ }
+ void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries("project"));
+ void RecordOfficeTime_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries("office"));
+ void Time_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries());
  void Legacy_Click(object sender,RoutedEventArgs e)=>Run(()=>new LegacyCrmImportWindow(S){Owner=this}.ShowDialog());
  void Historical_Click(object sender,RoutedEventArgs e)=>Run(()=>new HistoricalProjectWindow(S,workspace?.IsAcceptance==true){Owner=this}.ShowDialog());
  void Company_Click(object sender,RoutedEventArgs e)=>Run(()=>{
