@@ -205,7 +205,21 @@ internal static class DirectWorkTargetCandidateTests
   var displayMonday=TimesheetWeekSummary.MondayOf(day);
   var week=worker.ReadMyTimesheetWeek(displayMonday);
   check(week.ApprovedMinutes==218&&week.ActualMinutes==218&&week.PendingMinutes==0,"authenticated own weekly snapshot reconciles planned and direct approved facts");
-  worker.Logout();Denied(()=>worker.ReadMyTimesheetWeek(displayMonday),"signed-out employee cannot read weekly snapshot");
+  var batchProject=new DirectTimeInput(Guid.NewGuid(),newAccess,"Weekly calculations",day,30,"Synthetic batch project time");
+  var batchOffice=new OverheadTimeInput(Guid.NewGuid(),day,60,"Administration","Synthetic batch office time");
+  var batch=new WeeklyTimeBatch(displayMonday,new[]{batchProject},new[]{batchOffice});
+  Invalid(()=>worker.SubmitMyWeeklyTime(batch with{Office=new[]{batchOffice with{Minutes=1440}}}),"invalid final office row rolls back all earlier project rows");
+  check(worker.ReadMyTimesheetWeek(displayMonday).ActualMinutes==218,"failed weekly batch leaves original time unchanged");
+  Invalid(()=>worker.SubmitMyWeeklyTime(batch with{Office=new[]{batchOffice with{OperationKey=batchProject.OperationKey}}}),"weekly batch rejects duplicate cross-ledger operation keys");
+  Invalid(()=>worker.SubmitMyWeeklyTime(batch with{Office=new[]{batchOffice with{Date=displayMonday.AddDays(-1)}}}),"weekly batch rejects out-of-week entry");
+  var savedBatch=worker.SubmitMyWeeklyTime(batch);
+  var retriedBatch=worker.SubmitMyWeeklyTime(batch);
+  check(savedBatch.ProjectIds.SequenceEqual(retriedBatch.ProjectIds)&&savedBatch.OfficeIds.SequenceEqual(retriedBatch.OfficeIds),"exact weekly batch retry reuses committed facts");
+  var batchWeek=worker.ReadMyTimesheetWeek(displayMonday);
+  check(batchWeek.ActualMinutes==308&&batchWeek.ApprovedMinutes==218&&batchWeek.PendingMinutes==90,"weekly submission combines project and office minutes without changing prior approvals");
+  Invalid(()=>worker.SubmitMyWeeklyTime(batch with{Office=new[]{batchOffice with{Minutes=61}}}),"changed weekly operation intent rejected");
+  worker.Logout();Denied(()=>worker.SubmitMyWeeklyTime(batch),"signed-out employee cannot submit weekly time batch");
+  Denied(()=>worker.ReadMyTimesheetWeek(displayMonday),"signed-out employee cannot read weekly snapshot");
   check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"employee session restored for remaining fixture checks");
 
   worker.Logout();admin.Logout();
