@@ -144,7 +144,7 @@ internal static class ProductionStorageBoundaryTests
    var oldProposal=service.CreateProposal(new(client,"Synthetic legacy flat folder","Site","Scope",100m));
    var oldIssued=ConflictReviewTests.Issue(service,oldProposal,1);
    var oldProject=service.RecordProposalDecision(oldProposal,oldIssued,true,"Synthetic").ProjectId!.Value;
-   var oldNumber=service.SearchProjects().Single(x=>x.Id==oldProject).Number;
+   var oldNumber=service.SearchPendingProjects().Single(x=>x.Id==oldProject).Number;
    var legacyFolder=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(workflow,workflowId,oldNumber,ProjectFolderTemplate.Defaults);
    check(service.ReadConfiguredProjectFolder(oldProject)==legacyFolder.ProjectDirectory,"old verified flat folder is discovered without moving it");
    check(service.SetupProductionFixtureFolders(oldProject,ProjectFolderTemplate.Defaults).ProjectDirectory==legacyFolder.ProjectDirectory&&!Directory.Exists(ProductionProjectFolderPolicy.ResolveProjectDirectory(workflow,oldNumber,true)),"legacy flat location is pinned on retry rather than duplicated");
