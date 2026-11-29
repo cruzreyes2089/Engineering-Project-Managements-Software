@@ -85,6 +85,17 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction();Require(c,t,"Employees.View");using var q=Command(c,t,"SELECT id,employee_no,user_id,first_name,last_name,email,title,active,revision FROM employees ORDER BY last_name,first_name,id LIMIT 501");using var r=q.ExecuteReader();var rows=new List<EmployeeRecord>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Employee register exceeds development limit.");rows.Add(new(r.GetInt64(0),r.GetString(1),r.IsDBNull(2)?null:r.GetInt64(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6),r.GetInt64(7)==1,r.GetInt32(8)));}return rows.AsReadOnly();
  }
+ public (string Username,string Role,string? EmployeeName,string? EmployeeNumber,bool? EmployeeActive) ReadOwnIdentity()
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);var actor=RequireAuthenticatedSession(c,t);
+  using var q=Command(c,t,@"SELECT u.username,r.name,e.first_name,e.last_name,e.employee_no,e.active
+   FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN employees e ON e.user_id=u.id WHERE u.id=$i",("$i",actor));
+  using var row=q.ExecuteReader();
+  if(!row.Read())throw new UnauthorizedAccessException();
+  var result=(row.GetString(0),row.GetString(1),row.IsDBNull(2)?null:(row.GetString(2)+" "+row.GetString(3)).Trim(),row.IsDBNull(4)?null:row.GetString(4),row.IsDBNull(5)?(bool?)null:row.GetInt64(5)==1);
+  if(row.Read())throw new InvalidOperationException("Ambiguous employee association.");
+  return result;
+ }
  public (string State,bool CanCreate) ReadOwnWorkProfileStatus()
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);var actor=Require(c,t,"Work.Own");
