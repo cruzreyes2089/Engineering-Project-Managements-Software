@@ -51,15 +51,33 @@ internal sealed class EngagementWindow:Window
   actions.Children.Add(plan);
   var documents=new Button{Content="Document register (optional)",Margin=new Thickness(2),IsEnabled=false};
   documents.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectDocumentsWindow(service,p.Id){Owner=this}.ShowDialog();});
-  var folderTemplate=new Button{Content="Folder template",Margin=new Thickness(2)};folderTemplate.Click+=(_,_)=>Run(()=>new ProjectFolderTemplateWindow(){Owner=this}.ShowDialog());actions.Children.Add(folderTemplate);
+  var folderTemplate=new Button{Content="Preview folder template",Margin=new Thickness(2)};folderTemplate.Click+=(_,_)=>Run(()=>new ProjectFolderTemplateWindow(){Owner=this}.ShowDialog());if(!service.IsProductionAcceptance)actions.Children.Add(folderTemplate);
+  var folderPath=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(2,4,2,4)};
+  var openFolder=new Button{Content="Open project folder",Margin=new Thickness(2),IsEnabled=false};
+  var createFolder=new Button{Content="Create project folders",Margin=new Thickness(2),IsEnabled=false};
+  if(service.IsProductionAcceptance)
+  {
+   actions.Children.Add(openFolder);
+   if(service.Can("Projects.Setup"))actions.Children.Add(createFolder);
+   openFolder.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");var path=service.ReadConfiguredProjectFolder(p.Id)??throw new ArgumentException("Project folders have not been created.");System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo{FileName=path,UseShellExecute=true});});
+   createFolder.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectFolderTemplateWindow(service,p.Id,p.ReportLabel){Owner=this}.ShowDialog();UpdateFolder();});
+  }
+  void UpdateFolder()
+  {
+   openFolder.IsEnabled=createFolder.IsEnabled=false;folderPath.Text="";
+   if(!service.IsProductionAcceptance||projects.SelectedItem is not PendingProject p)return;
+   try{
+    var path=service.ReadConfiguredProjectFolder(p.Id);folderPath.Text=path==null?"Project folder not created.": "Project folder: "+path;
+    openFolder.IsEnabled=path!=null;
+    createFolder.IsEnabled=service.Can("Projects.Setup")&&p.State is ("Pending" or "Active");
+   }catch(UnauthorizedAccessException){folderPath.Text="Project folder access denied.";}catch(Exception){folderPath.Text="Project folder unavailable; review storage configuration.";}
+  }
   var quality=new Button{Content="QA/QC and scope",Margin=new Thickness(2),IsEnabled=service.Can("QA.View")};
   quality.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectQualityWindow(service,p.Id){Owner=this}.ShowDialog();});actions.Children.Add(quality);
   void UpdateProjectActions(){var selected=projects.SelectedItem is PendingProject;openProject.IsEnabled=selected;plan.IsEnabled=selected&&service.Can("Projects.Plan")&&service.Can("Employees.View");documents.IsEnabled=selected&&service.Can("Documents.View");quality.IsEnabled=selected&&service.Can("QA.View");}
-  projects.SelectionChanged+=(_,_)=>Run(UpdateProjectActions);UpdateProjectActions();
-  var projectTools=new StackPanel();projectTools.Children.Add(actions);
+  projects.SelectionChanged+=(_,_)=>Run(()=>{UpdateProjectActions();UpdateFolder();});UpdateProjectActions();UpdateFolder();
+  var projectTools=new StackPanel();projectTools.Children.Add(actions);if(service.IsProductionAcceptance)projectTools.Children.Add(folderPath);
   if(service.Can("Documents.View")&&service.Can("Projects.View")&&service.Can("Clients.View")){var optional=new StackPanel();optional.Children.Add(new TextBlock{Text="Use only if a project needs formal file and revision tracking. Ordinary project files stay in your project folders.",TextWrapping=TextWrapping.Wrap});optional.Children.Add(documents);if(service.IsDocumentAcceptance&&service.Can("Administration.Manage")){var sendOuts=new WrapPanel();WorkWindowFields.Button(sendOuts,"Send Outs history (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new TransmittalAcceptanceWindow(service,p.Id){Owner=this}.ShowDialog();}));optional.Children.Add(sendOuts);}projectTools.Children.Add(new Expander{Header="Optional document management",Content=optional,IsExpanded=false});}
-  if(service.IsProductionAcceptance&&service.Can("Projects.Setup")&&service.Can("Projects.View")&&service.Can("Clients.View"))
-   WorkWindowFields.Button(actions,"Create folders (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectFolderTemplateWindow(service,p.Id,p.ReportLabel){Owner=this}.ShowDialog();}));
   if(service.IsDocumentAcceptance&&service.Can("Administration.Manage")&&service.Can("Documents.View")){
    WorkWindowFields.Button(actions,"Create folders (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectFolderTemplateWindow(service,p.Id,p.ReportLabel){Owner=this}.ShowDialog();}));
    var advanced=new WrapPanel();WorkWindowFields.Button(advanced,"Advanced folder settings (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new DocumentFolderAcceptanceWindow(service,p.Id){Owner=this}.ShowDialog();}));projectTools.Children.Add(new Expander{Header="Advanced folder settings",Content=advanced,IsExpanded=false});
