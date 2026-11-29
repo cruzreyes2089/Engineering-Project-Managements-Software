@@ -10,7 +10,7 @@ public sealed partial class LocalPractice
  private static (string Title,string Site,string Scope,long Cents) ValidateProposal(ProposalInput input)
  {
   if(input.Fee<0||input.Fee>9999999999.99m||decimal.Round(input.Fee,2)!=input.Fee)throw new ArgumentException("Fee must be a nonnegative USD amount in cents.");
-  return (Validation.Text(input.Title,200,"Project title",true),Validation.Text(input.Site,300,"Project site",true),Validation.Text(input.Scope,20000,"Scope",true),decimal.ToInt64(input.Fee*100));
+  return (Validation.Text(input.Title,200,"Project title",true),Validation.Text(input.Site,300,"Project address",true),Validation.Text(input.Scope,20000,"Scope",true),decimal.ToInt64(input.Fee*100));
  }
  private static void ActiveClient(SqliteConnection c,SqliteTransaction t,long id)
  {
