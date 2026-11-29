@@ -33,7 +33,7 @@ internal sealed class EmployeeRequestsWindow:Window
   else
   {
    tabs.Items.Add(new TabItem{Header="Schedule changes",Content=Page(schedules,("Approve schedule",()=>DecideSchedule(true)),("Decline",()=>DecideSchedule(false)))});
-   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Acknowledge request",AcknowledgeLeave),("Review pay and protection",ReviewLeave))});
+   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Acknowledge request",AcknowledgeLeave),("Review pay and protection",ReviewLeave),("Record leave taken",RecordLeaveUsage))});
   }
   root.Children.Add(tabs);Content=root;Run(Refresh);
  }
@@ -100,8 +100,8 @@ internal sealed class EmployeeRequestsWindow:Window
   var start=new DatePicker{SelectedDate=DateTime.Today};var end=new DatePicker{SelectedDate=DateTime.Today};
   var partial=new TextBox{MaxLength=12};
   var reason=new TextBox{MaxLength=LocalPractice.LeaveReasonMaxLength,TextWrapping=TextWrapping.Wrap,MinHeight=55};
-  Field(p,"Requested leave type",category);Field(p,"Reason (optional)",reason);Field(p,"Start date",start);Field(p,"End date",end);Field(p,"Partial-day hours (optional, one date only)",partial);
-  p.Children.Add(new TextBlock{Text="Full-day estimates use assigned availability. Past notices and unknown schedules can be recorded. Requested type does not determine pay or legal protection. Enter a short optional reason, such as jury duty or a personal appointment. Private reasons may be discussed separately; do not enter diagnoses, medical details or other sensitive information.",TextWrapping=TextWrapping.Wrap});
+  Field(p,"Leave type",category);Field(p,"Start date",start);Field(p,"End date",end);Field(p,"Partial-day hours (optional, one date only)",partial);Field(p,"Reason (optional)",reason);
+  p.Children.Add(new TextBlock{Text="Full-day estimates use your assigned schedule. Enter a brief reason if desired; do not include confidential medical details.",TextWrapping=TextWrapping.Wrap});
   var key=Guid.NewGuid();SaveAction(w,p,"Submit request",()=>service.RequestMyLeave(new(key,(string)category.SelectedItem,WorkWindowFields.Day(start),WorkWindowFields.Day(end),string.IsNullOrWhiteSpace(partial.Text)?null:WorkWindowFields.DecimalMinutes(partial.Text),reason.Text)));
   if(w.ShowDialog()==true)Refresh();
  }
@@ -129,6 +129,35 @@ internal sealed class EmployeeRequestsWindow:Window
   var note=new TextBox{MaxLength=1000,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Height=90};
   Field(p,"Pay treatment",pay);Field(p,"Legal protection",protection);Field(p,"Review basis (no medical details)",note);
   SaveAction(w,p,"Record review",()=>service.RecordEmployeeLeaveReview(employee!.Id,x.Id,x.ReviewRevision,(string)pay.SelectedItem,(string)protection.SelectedItem,note.Text));
+  if(w.ShowDialog()==true)Refresh();
+ }
+
+ void RecordLeaveUsage()
+ {
+  var request=SelectedLeave();
+  if(request.State!="Acknowledged"||request.ReviewRevision==0||request.PayReview=="Needs review")throw new ArgumentException("Complete pay review first.");
+  var today=DateOnly.FromDateTime(DateTime.Today);
+  if(request.Input.Start>today)throw new ArgumentException("Actual leave cannot be recorded before it occurs.");
+  var p=new StackPanel{Margin=new Thickness(16)};var w=Dialog("Record leave taken",p);
+  var end=request.Input.End<today?request.Input.End:today;
+  var existing=service.ReadEmployeeLeaveUsage(employee!.Id,request.Input.Start,end).Where(x=>x.Input.RequestId==request.Id).ToArray();
+  var day=new DatePicker{SelectedDate=request.Input.Start.ToDateTime(TimeOnly.MinValue),DisplayDateStart=request.Input.Start.ToDateTime(TimeOnly.MinValue),DisplayDateEnd=end.ToDateTime(TimeOnly.MinValue)};
+  var paid=new TextBox{MaxLength=12};var unpaid=new TextBox{MaxLength=12};
+  var state=new TextBlock{TextWrapping=TextWrapping.Wrap};
+  Field(p,"Actual leave date",day);Field(p,"Paid hours",paid);Field(p,"Unpaid hours",unpaid);p.Children.Add(state);
+  LeaveUsageRow? prior=null;
+  void Load()
+  {
+   if(day.SelectedDate==null){prior=null;paid.Text=unpaid.Text="";return;}
+   prior=existing.SingleOrDefault(x=>x.Input.Date==WorkWindowFields.Day(day));
+   paid.Text=prior==null?"":(prior.Input.PaidMinutes/60m).ToString("0.####",System.Globalization.CultureInfo.InvariantCulture);
+   unpaid.Text=prior==null?"":(prior.Input.UnpaidMinutes/60m).ToString("0.####",System.Globalization.CultureInfo.InvariantCulture);
+   state.Text=prior==null?"Record actual leave, not the original estimate.":"Existing record revision "+prior.Revision+(prior.ReviewChanged?" — pay review changed; confirm current treatment.":"");
+  }
+  day.SelectedDateChanged+=(_,_)=>Load();Load();
+  p.Children.Add(new TextBlock{Text="Leave blank or enter 0 for no hours in either field. Set both to zero only to correct an existing entry to no leave. Work hours and payroll remain separate.",TextWrapping=TextWrapping.Wrap});
+  int Minutes(TextBox box)=>string.IsNullOrWhiteSpace(box.Text)||box.Text.Trim()=="0"?0:WorkWindowFields.DecimalMinutes(box.Text);
+  SaveAction(w,p,"Save actual leave",()=>service.RecordEmployeeLeaveUsage(employee.Id,prior?.Revision??0,request.ReviewRevision,new(request.Id,WorkWindowFields.Day(day),Minutes(paid),Minutes(unpaid))));
   if(w.ShowDialog()==true)Refresh();
  }
 
