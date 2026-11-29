@@ -96,7 +96,7 @@ internal sealed class ProjectPlanningPage:UserControl
  }
  void EditPhase(ProjectPhase? x)
  {
-  var p=new StackPanel{Margin=new Thickness(18)};var name=SuggestedName(p,"Phase",x?.Name??"",PlanningSuggestions.Phases);var today=DateOnly.FromDateTime(DateTime.Today);var s=DateField(p,"Start",x?.Start??today);var e=DateField(p,"End",x?.End??today);Editor("Phase",p,()=>{if(x==null)service.CreateProjectPhase(project,name.Text,Day(s),Day(e));else service.EditProjectPhase(project,x.Id,x.Revision,name.Text,Day(s),Day(e));});
+  var p=new StackPanel{Margin=new Thickness(18)};var name=SuggestedName(p,"Phase",x?.Name??"",service.ReadConfiguredPlanningSuggestions().Phases);var today=DateOnly.FromDateTime(DateTime.Today);var s=DateField(p,"Start",x?.Start??today);var e=DateField(p,"End",x?.End??today);Editor("Phase",p,()=>{if(x==null)service.CreateProjectPhase(project,name.Text,Day(s),Day(e));else service.EditProjectPhase(project,x.Id,x.Revision,name.Text,Day(s),Day(e));});
  }
  void EditTask(ProjectTask? x)
  {
@@ -104,7 +104,7 @@ internal sealed class ProjectPlanningPage:UserControl
   var p=new StackPanel{Margin=new Thickness(18)};var phase=new ComboBox{ItemsSource=service.ReadProjectPhases(project),DisplayMemberPath="Name",SelectedValuePath="Id",IsEnabled=x==null};phase.SelectedValue=x?.PhaseId??(phases.SelectedItem as ProjectPhase)?.Id;if(x==null&&phase.SelectedItem==null&&phase.Items.Count==1)phase.SelectedIndex=0;p.Children.Add(new TextBlock{Text="Phase"});p.Children.Add(phase);
   var staff=new ComboBox{ItemsSource=service.ReadEmployees().Where(e=>e.Active).ToArray(),DisplayMemberPath="Name",SelectedValuePath="Id"};if(x!=null)staff.SelectedValue=x.EmployeeId;else if(staff.Items.Count==1)staff.SelectedIndex=0;p.Children.Add(new TextBlock{Text="Assigned employee"});p.Children.Add(staff);
   var options=service.ReadTaskScopeOptions(project);var scope=new ComboBox{ItemsSource=options,DisplayMemberPath="Label",IsEnabled=x==null};scope.SelectedItem=options.FirstOrDefault(o=>o.Id==x?.ScopeChangeId);p.Children.Add(new TextBlock{Text="Authorized base scope or additional scope request"});p.Children.Add(scope);
-  var name=SuggestedName(p,"Task",x?.Title??"",PlanningSuggestions.Activities);var today=DateOnly.FromDateTime(DateTime.Today);var s=DateField(p,"Start",x?.Start??today);var e=DateField(p,"End",x?.End??today);var estimate=Field(p,"Estimated hours (decimal)",x==null?"1":(x.EstimateMinutes/60m).ToString("0.######",CultureInfo.InvariantCulture));
+  var name=SuggestedName(p,"Task",x?.Title??"",service.ReadConfiguredPlanningSuggestions().Activities);var today=DateOnly.FromDateTime(DateTime.Today);var s=DateField(p,"Start",x?.Start??today);var e=DateField(p,"End",x?.End??today);var estimate=Field(p,"Estimated hours (decimal)",x==null?"1":(x.EstimateMinutes/60m).ToString("0.######",CultureInfo.InvariantCulture));
   var range=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(range);
   void ShowPhaseRange(bool reset)
   {
