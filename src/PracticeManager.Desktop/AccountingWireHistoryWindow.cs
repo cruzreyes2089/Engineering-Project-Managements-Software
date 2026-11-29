@@ -26,7 +26,7 @@ internal sealed class AccountingWireHistoryWindow:Window
   var close=new Button{Content="Close",Margin=new Thickness(8,0,0,0)};close.Click+=(_,_)=>Close();
   var compare=new Button{Content="Compare witness evidence",Margin=new Thickness(8,0,0,0)};compare.Click+=(_,_)=>CompareWitness();
   buttons.Children.Add(refresh);buttons.Children.Add(next);buttons.Children.Add(compare);buttons.Children.Add(close);DockPanel.SetDock(buttons,Dock.Bottom);root.Children.Add(buttons);
-  void Column(string title,string property)=>grid.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(property),Width=DataGridLength.Auto});
+  void Column(string title,string property)=>grid.Columns.Add(new DataGridTextColumn{Header=LocalTimestampConverter.Header(title),Binding=LocalTimestampConverter.IsTimestamp(property)?LocalTimestampConverter.Bind(property):new Binding(property),Width=DataGridLength.Auto});
   Column("Operation reference","Reference");Column("Type","Kind");Column("Draft state","DraftState");Column("Attempt state","AttemptState");Column("Reason","Reason");Column("Created UTC","CreatedUtc");Column("Attempt updated UTC","AttemptUpdatedUtc");Column("Recorded assessment","AssessmentEvidence");Column("Simulated HTTP status","ObservedStatus");Column("Recovery finding","RecoveryFinding");
   root.Children.Add(grid);Content=root;
   pending.Checked+=(_,_)=>LoadPage(null);pending.Unchecked+=(_,_)=>LoadPage(null);LoadPage(null);
