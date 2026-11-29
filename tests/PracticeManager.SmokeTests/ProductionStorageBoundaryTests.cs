@@ -71,7 +71,9 @@ internal static class ProductionStorageBoundaryTests
    var children=ProductionProjectFolderPolicy.ResolveTemplateDirectories(folders,"PRJ-000001",ProjectFolderTemplate.Defaults);
    check(children.Count==9&&children.Contains(Path.Combine(target,"Structural DWGs"))&&children.Contains(Path.Combine(target,"Plancheck Comment Responses"))&&!children.Contains(Path.Combine(target,"Correspondence")),"production folder plan preserves nine approved defaults and optional correspondence");
    check(!Directory.Exists(target),"folder plan never creates project directory");
-   check(ProductionProjectFolderPolicy.ResolveProjectDirectory(folders,"26-0001")==Path.Combine(protectedProjects,"26-0001"),"annual project number maps to safe folder");
+   check(ProductionProjectFolderPolicy.ResolveProjectDirectory(folders,"26-0001")==Path.Combine(protectedProjects,"26-0001"),"annual project number maps to safe flat folder");
+   check(ProductionProjectFolderPolicy.RelativeProjectDirectory("26-0001",true)=="2026/26-0001"&&ProductionProjectFolderPolicy.RelativeProjectDirectory("27-0001",true)=="2027/27-0001","year rollover is derived from assigned project numbers, not current date");
+   check(ProductionProjectFolderPolicy.RelativeProjectDirectory("PRJ-000001",true)=="PRJ-000001","historical identifiers stay flat");
    foreach(var invalid in new[]{"PRJ-1","PRJ-000000","PRJ-000001/other","prj-000001","PRJ-0000001","../PRJ-000001","26-0000","26-001","26-00001","26-0001/other","xx-0001","26-00a1"})
     Refuse(()=>ProductionProjectFolderPolicy.ResolveProjectDirectory(folders,invalid),"noncanonical project number refused: "+invalid);
    File.WriteAllText(target,"existing file");
@@ -125,6 +127,7 @@ internal static class ProductionStorageBoundaryTests
    var projectId=service.RecordProposalDecision(proposal,issued,true,"Synthetic").ProjectId!.Value;
    var setup=service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults);
    check(service.ReadConfiguredProjectFolder(projectId)==setup.ProjectDirectory,"authorized folder lookup returns exact marked project path");
+   check(Path.GetFileName(Path.GetDirectoryName(setup.ProjectDirectory))==DateTime.Today.ToString("yyyy",System.Globalization.CultureInfo.InvariantCulture),"default layout creates the assigned numbering year directory");
    check(setup.Created==9&&Path.GetFileName(setup.ProjectDirectory)==DateTime.Today.ToString("yy",System.Globalization.CultureInfo.InvariantCulture)+"-0001","authenticated project setup derives number from accepted project");
    check(service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults).Existing==9,"authorized retry preserves existing folders");
    var initialPreferences=service.ReadConfiguredFolderPreferences();
@@ -137,12 +140,35 @@ internal static class ProductionStorageBoundaryTests
    check(service.ReadConfiguredProjectFolder(projectId)==setup.ProjectDirectory&&!Directory.Exists(Path.Combine(setup.ProjectDirectory,"Custom Design Files")),"preference save never moves or alters existing folders");
    var reopenedPreferences=LocalPractice.OpenProductionFixture(workflow,workflowId);check(reopenedPreferences.Login("admin",pw)&&reopenedPreferences.ReadConfiguredFolderPreferences().Template.SequenceEqual(preferred),"custom folder preferences persist across workspace reopen");reopenedPreferences.Logout();
 
+   // These additional folder fixtures use the same authorized service.
+   var oldProposal=service.CreateProposal(new(client,"Synthetic legacy flat folder","Site","Scope",100m));
+   var oldIssued=ConflictReviewTests.Issue(service,oldProposal,1);
+   var oldProject=service.RecordProposalDecision(oldProposal,oldIssued,true,"Synthetic").ProjectId!.Value;
+   var oldNumber=service.SearchProjects().Single(x=>x.Id==oldProject).Number;
+   var legacyFolder=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(workflow,workflowId,oldNumber,ProjectFolderTemplate.Defaults);
+   check(service.ReadConfiguredProjectFolder(oldProject)==legacyFolder.ProjectDirectory,"old verified flat folder is discovered without moving it");
+   check(service.SetupProductionFixtureFolders(oldProject,ProjectFolderTemplate.Defaults).ProjectDirectory==legacyFolder.ProjectDirectory&&!Directory.Exists(ProductionProjectFolderPolicy.ResolveProjectDirectory(workflow,oldNumber,true)),"legacy flat location is pinned on retry rather than duplicated");
+   var flatSettings=service.SaveConfiguredFolderPreferences(savedPreferences.Revision,true,preferred,false);
+   check(!flatSettings.OrganizeByYear&&service.ReadConfiguredProjectFolder(projectId)==setup.ProjectDirectory,"switching to flat leaves established annual path unchanged");
+   var flatProposal=service.CreateProposal(new(client,"Synthetic new flat folder","Site","Scope",100m));
+   var flatIssued=ConflictReviewTests.Issue(service,flatProposal,1);
+   var flatProject=service.RecordProposalDecision(flatProposal,flatIssued,true,"Synthetic").ProjectId!.Value;
+   var flatSetup=service.SetupProductionFixtureFolders(flatProject,ProjectFolderTemplate.Defaults);
+   check(Path.GetDirectoryName(flatSetup.ProjectDirectory)==workflowProjects,"new project uses selected flat layout");
+   var yearSettings=service.SaveConfiguredFolderPreferences(flatSettings.Revision,true,preferred,true);
+   check(yearSettings.OrganizeByYear&&service.ReadConfiguredProjectFolder(flatProject)==flatSetup.ProjectDirectory,"returning to annual layout keeps flat project location");
+   Directory.Move(setup.ProjectDirectory,setup.ProjectDirectory+"-offline");
+   Refuse(()=>service.ReadConfiguredProjectFolder(projectId),"missing established folder reports unavailable");
+   Refuse(()=>service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults),"missing established folder is not silently recreated");
+   check(!Directory.Exists(setup.ProjectDirectory),"missing established path remains absent until reconciled");
+   Directory.Move(setup.ProjectDirectory+"-offline",setup.ProjectDirectory);
+   check(service.ReadConfiguredProjectFolder(projectId)==setup.ProjectDirectory,"restored original folder remains usable");
    Refuse(()=>service.SetupProductionFixtureFolders(long.MaxValue,ProjectFolderTemplate.Defaults),"unknown project cannot create folders");
    using(var sql=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=workflow.DatabasePath,Pooling=false}.ToString()))
    {
     sql.Open();using var command=sql.CreateCommand();
     command.CommandText="SELECT count(*) FROM audit_events WHERE action='ProductionFixtureFolderSetupCompleted'";
-    check(Convert.ToInt64(command.ExecuteScalar())==2,"successful project setup records completion audit");
+    check(Convert.ToInt64(command.ExecuteScalar())==4,"successful project setup records completion audit");
     command.CommandText="UPDATE role_permissions SET allowed=0 WHERE permission_code='Projects.Setup'";
     command.ExecuteNonQuery();
    }
