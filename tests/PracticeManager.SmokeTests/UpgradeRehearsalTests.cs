@@ -57,6 +57,13 @@ internal static class UpgradeRehearsalTests
    check(Hash(current)==currentHash&&Hash(staged)==candidate.TargetSha256,"recovery binding leaves both database files unchanged");
 
    Invalid(()=>InstallerUpgradeRehearsalCandidate.Run(staged,candidate.TargetSha256,synthetic,47),"combined rehearsal refuses downgrade");
+   var directStage=PracticeManager.Core.WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(root,"direct-upgrade-stage"));
+   var directCandidate=InstallerUpgradeRehearsalCandidate.Run(current,currentHash,directStage,52);
+   check(directCandidate.SourceSchema==47&&directCandidate.TargetSchema==52&&directCandidate.SourceUnchanged&&directCandidate.PreservationVerified&&Hash(current)==currentHash,"direct time upgrade rehearsal preserves original legacy database");
+   var directCopy=Directory.EnumerateFiles(directStage,"rehearsal.db",SearchOption.AllDirectories).Single();
+   check(Hash(directCopy)==directCandidate.TargetSha256,"direct upgrade rehearsal preserves verified candidate bytes");
+   Invalid(()=>InstallerUpgradeRehearsalCandidate.Run(staged,candidate.TargetSha256,directStage,52),"budget/document schema cannot be silently adopted by direct ledger rehearsal");
+   Invalid(()=>InstallerUpgradeRehearsalCandidate.Run(current,new string('0',64),directStage,52),"direct upgrade rehearsal rejects wrong original digest");
   }
  }
 }
