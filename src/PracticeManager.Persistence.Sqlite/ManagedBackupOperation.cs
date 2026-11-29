@@ -11,15 +11,9 @@ public sealed partial class LocalPractice
   var actor=RequireManagedBackupAccess();var generation=sessionGeneration;
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
   layout.VerifyExistingPrivateDataLayout();
-  var path=LocalStoragePath.FilePath(Path.Combine(layout.DataRoot,"managed-backup.lock"),mustExist:false,rejectSidecars:true);
-  if(File.Exists(path)&&!WorkspaceConfidentiality.HasWorkspaceFileAcl(path))
-   throw new ArgumentException("Backup operation lock permissions require review.");
-  var stream=new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
+  var stream=BackupOperationLease.Acquire(layout.DataRoot);
   try
   {
-   // The file has no payload, is never truncated, and cannot be repurposed.
-   if(stream.Length!=0||!WorkspaceConfidentiality.HasWorkspaceFileAcl(path))
-    throw new ArgumentException("Backup operation lock requires review.");
    if(generation!=sessionGeneration||RequireManagedBackupAccess()!=actor)throw new UnauthorizedAccessException();
    return stream;
   }
