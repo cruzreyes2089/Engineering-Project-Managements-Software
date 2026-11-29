@@ -14,6 +14,12 @@ internal static class TimesheetWeekTests
   var second=AttendanceLocalTime.Parse("2026-11-01 01:30:00 -08:00",pacific);
   check(second-first==TimeSpan.FromHours(1),"repeated wall clock hour distinguishes two actual instants");
   Invalid(()=>AttendanceLocalTime.Parse("2026-11-23 08:00:00 -07:00",pacific),"incorrect local offset rejected");
+  check(LocalTimestamp.Display("2026-11-23T16:00:00.000Z",pacific)=="2026-11-23 08:00:00 -08:00","ISO UTC audit instant displays local time");
+  check(LocalTimestamp.Display("2026-07-01 15:00:00",pacific)=="2026-07-01 08:00:00 -07:00","SQLite UTC timestamp displays local daylight time");
+  check(LocalTimestamp.Display("2026-11-23T08:00:00-08:00",pacific)==LocalTimestamp.Display(winter,pacific),"offset timestamp and typed timestamp display same instant");
+  check(LocalTimestamp.Display("2026-11-01T08:30:00Z",pacific)!=LocalTimestamp.Display("2026-11-01T09:30:00Z",pacific),"audit display preserves repeated local hour offsets");
+  check(LocalTimestamp.Display(null,pacific)==""&&LocalTimestamp.Display("",pacific)=="","missing timestamps remain blank");
+  check(LocalTimestamp.Display("2026-11-23",pacific)=="Timestamp unavailable"&&LocalTimestamp.Display("invalid",pacific)=="Timestamp unavailable","date-only and invalid timestamp values are not misrepresented");
   var standard=RecurringWorkSchedule.Standard(monday);
   check(standard.ScheduledWeekMinutes(monday)==2400&&standard.ScheduledMinutes(monday.AddDays(5))==0,"5/8 schedule 40 hours and weekend off");
   var four=RecurringWorkSchedule.FourTen(monday);
