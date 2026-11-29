@@ -54,6 +54,10 @@ public sealed partial class LocalPractice
  public IReadOnlyList<OwnOverheadTime> ReadMyOverheadTime(DateOnly start,DateOnly end)
  {
   using var c=Open();using var t=c.BeginTransaction();var employee=OwnEmployee(c,t);DateRange(start,end,366);
+  return ReadMyOverheadTime(c,t,employee,start,end);
+ }
+ private IReadOnlyList<OwnOverheadTime> ReadMyOverheadTime(SqliteConnection c,SqliteTransaction t,long employee,DateOnly start,DateOnly end)
+ {
   using var q=Command(c,t,"SELECT s.id,s.work_date,s.minutes,s.category,s.description,CASE WHEN EXISTS(SELECT 1 FROM overhead_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END,s.replaces_submission_id,(SELECT n.id FROM overhead_time n WHERE n.replaces_submission_id=s.id) FROM overhead_time s LEFT JOIN overhead_reviews r ON r.submission_id=s.id WHERE s.employee_id=$e AND s.work_date BETWEEN $s AND $d ORDER BY s.work_date DESC,s.id DESC LIMIT 501",("$e",employee),("$s",PlanDate(start)),("$d",PlanDate(end)));
   using var r=q.ExecuteReader();var rows=new List<OwnOverheadTime>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow overhead date range.");rows.Add(new(r.GetInt64(0),ReadPlanDate(r.GetString(1)),r.GetInt32(2),r.GetString(3),r.GetString(4),r.GetString(5),ReadOptionalId(r,6),ReadOptionalId(r,7)));}return rows.AsReadOnly();
  }
