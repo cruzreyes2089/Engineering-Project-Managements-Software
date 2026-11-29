@@ -8,7 +8,7 @@ namespace PracticeManager.Desktop;
 internal static class WorkWindowFields
 {
  public static DataGrid Grid()=>new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
- public static void Columns(DataGrid g,params (string Label,string Property)[] cols){foreach(var (label,prop) in cols)g.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(prop){StringFormat=prop=="Hours"?"0.00":null},Width=DataGridLength.Auto});}
+ public static void Columns(DataGrid g,params (string Label,string Property)[] cols){foreach(var (label,prop) in cols)g.Columns.Add(new DataGridTextColumn{Header=LocalTimestampConverter.Header(label),Binding=LocalTimestampConverter.IsTimestamp(prop)?LocalTimestampConverter.Bind(prop):new Binding(prop){StringFormat=prop=="Hours"?"0.00":null},Width=DataGridLength.Auto});}
  public static int DecimalMinutes(string value)
  {
   if(!decimal.TryParse(value,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var hours)||hours<=0||hours>24)throw new ArgumentException("Enter decimal hours greater than zero and at most 24.");
@@ -205,7 +205,7 @@ internal sealed class WorkReviewPage:UserControl
  {
   if(reviews.SelectedItem is not WorkReviewRow r)throw new ArgumentException("Select a submission.");
   var e=service.ReadWorkInvalidation(r.Id)??throw new ArgumentException("No invalidation recorded.");
-  MessageBox.Show(owner,$"Record #{e.SubmissionId}\nActor ID: {e.ActorId}\nUTC: {e.RecordedUtc}\nReason: {e.Reason}\nClosure ID: {e.ClosureId?.ToString()??"Active project"}\nAllocation review SHA256: {e.AllocationReviewHash??"Not applicable"}","Invalidation evidence");
+  MessageBox.Show(owner,$"Record #{e.SubmissionId}\nActor ID: {e.ActorId}\nRecorded (local): {LocalTimestampConverter.Display(e.RecordedUtc)}\nReason: {e.Reason}\nClosure ID: {e.ClosureId?.ToString()??"Active project"}\nAllocation review SHA256: {e.AllocationReviewHash??"Not applicable"}","Invalidation evidence");
  }
  void InvalidateOverhead()
  {
@@ -218,7 +218,7 @@ internal sealed class WorkReviewPage:UserControl
  {
   if(overheadReviews.SelectedItem is not OverheadReviewRow r)throw new ArgumentException("Select overhead submission.");
   var e=service.ReadOverheadInvalidation(r.Id)??throw new ArgumentException("No invalidation recorded.");
-  MessageBox.Show(owner,$"Record #{e.SubmissionId}\nActor ID: {e.ActorId}\nUTC: {e.RecordedUtc}\nReason: {e.Reason}","Overhead invalidation evidence");
+  MessageBox.Show(owner,$"Record #{e.SubmissionId}\nActor ID: {e.ActorId}\nRecorded (local): {LocalTimestampConverter.Display(e.RecordedUtc)}\nReason: {e.Reason}","Overhead invalidation evidence");
  }
  void ReviewOverhead(bool approved){if(overheadReviews.SelectedItem is not OverheadReviewRow r)throw new ArgumentException("Select overhead submission.");var own=service.WorkReviewRequiresOwnerConfirmation(r.Id,approved,true);var n=WorkWindowFields.Note(owner,own?"Owner office-time review justification":approved?"Approve overhead facts":"Reject overhead facts");if(n==null||!ConfirmOwner(own))return;var outcome=service.ReviewOverheadTime(r.Id,approved,n,own);RefreshDecision(outcome);}
  void Classify(bool billable){if(billing.SelectedItem is not WorkBillingRow r)throw new ArgumentException("Select approved work.");var own=service.WorkClassificationRequiresOwnerConfirmation(r.Id);var n=WorkWindowFields.Note(owner,own?"Owner billing classification justification":"Classify billing");if(n==null||!ConfirmOwner(own))return;var outcome=service.ClassifyWork(r.Id,billable,n,own);RefreshDecision(outcome);}
