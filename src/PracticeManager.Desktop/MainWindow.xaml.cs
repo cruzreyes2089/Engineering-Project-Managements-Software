@@ -226,8 +226,17 @@ public partial class MainWindow : Window
   DashboardPanel.Visibility=CrmPanel.Visibility=Visibility.Collapsed;ModuleHost.Content=page;ModuleHost.Visibility=Visibility.Visible;
   if(entry!=null&&CheckSession())page.OpenEntry(entry);
  }
- void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries("project"));
- void RecordOfficeTime_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries("office"));
+ void OpenDashboardTimeEntry(string kind)
+ {
+  if(!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active")throw new UnauthorizedAccessException();
+  if(!CheckSession())return;
+  // Reuse the same validated entry dialog without replacing the current module.
+  var page=new WorkEntriesPage(S,this);
+  page.OpenEntry(kind);
+  if(CheckSession()){RefreshWorkProfile();RefreshIdentity();}
+ }
+ void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>OpenDashboardTimeEntry("project"));
+ void RecordOfficeTime_Click(object sender,RoutedEventArgs e)=>Run(()=>OpenDashboardTimeEntry("office"));
  void Time_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries());
  void Legacy_Click(object sender,RoutedEventArgs e)=>Run(()=>new LegacyCrmImportWindow(S){Owner=this}.ShowDialog());
  void Historical_Click(object sender,RoutedEventArgs e)=>Run(()=>new HistoricalProjectWindow(S,workspace?.IsAcceptance==true){Owner=this}.ShowDialog());
