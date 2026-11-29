@@ -56,6 +56,11 @@ internal sealed class WorkEntriesPage:UserControl
   tabs.Items.Add(new TabItem{Header="Project records & expenses",Content=Page(entries,top=>{
    WorkWindowFields.Button(top,"Add time",()=>Run(()=>{if(service.SupportsDirectWork)SubmitDirect();else Submit(false);}));if(service.SupportsDirectWork)WorkWindowFields.Button(top,"Scheduled task time",()=>Run(()=>Submit(false)));WorkWindowFields.Button(top,"Add expense",()=>Run(()=>{if(service.SupportsDirectExpenses)SubmitDirectExpense();else Submit(true);}));if(service.SupportsDirectExpenses)WorkWindowFields.Button(top,"Scheduled task expense",()=>Run(()=>Submit(true)));
    WorkWindowFields.Button(top,"Correct selected",()=>Run(ReplaceRejected));
+   if(service.SupportsDirectExpenses)WorkWindowFields.Button(top,"My mileage details",()=>Run(()=>{
+    if(entries.SelectedItem is not OwnWorkSubmission x||x.Kind!="Expense")throw new ArgumentException("Select your mileage record.");
+    var detail=service.ReadMyMileageDetails(x.Id)??throw new ArgumentException("Select a mileage record.");
+    MessageBox.Show(owner,$"Business miles: {detail.Miles:0.##}\nRate: {detail.DollarsPerMile:0.####} USD/mile\nCalculated reimbursement: {detail.Reimbursement:C}\nRate effective: {detail.EffectiveOn:MMM d, yyyy}\nCalculated amount is not confirmation of payment.","My mileage details");
+   }));
    var extra=new WrapPanel();WorkWindowFields.Button(extra,"Late time",()=>Run(()=>Submit(false,null,true)));WorkWindowFields.Button(extra,"Late expense",()=>Run(()=>Submit(true,null,true)));
    top.Children.Add(new Expander{Header="Closed projects",Content=extra,IsExpanded=false});
   })});
@@ -140,13 +145,16 @@ internal sealed class WorkEntriesPage:UserControl
   var p=new StackPanel{Margin=new Thickness(16)};
   var date=new DatePicker{SelectedDate=original?.Date.ToDateTime(TimeOnly.MinValue)??DateTime.Today,DisplayDateEnd=DateTime.Today,IsEnabled=original==null};
   var project=new ComboBox{DisplayMemberPath="Label",IsEnabled=original==null};
-  var category=new ComboBox{ItemsSource=LocalPractice.ExpenseCategories,SelectedItem=original?.Category};
-  var amount=new TextBox{MaxLength=20,Text=original?.Amount?.ToString("0.00",CultureInfo.InvariantCulture)??""};
+  var mileage=original==null?null:service.ReadMyMileageDetails(original.Id);
+  var category=new ComboBox{ItemsSource=LocalPractice.ExpenseCategories.Concat(new[]{"Mileage"}).ToArray(),SelectedItem=mileage!=null?"Mileage":original?.Category,IsEnabled=original==null};
+  var amount=new TextBox{MaxLength=20,Text=mileage!=null?mileage.Miles.ToString("0.##",CultureInfo.InvariantCulture):original?.Amount?.ToString("0.00",CultureInfo.InvariantCulture)??""};
   var note=new TextBox{MaxLength=1000,Height=90,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Text=original?.Description??""};
   var confirm=new CheckBox{Content="Confirm corrected expense and supporting evidence."};
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content=original==null?"Save expense":"Save correction"};
   void Field(string label,Control c){p.Children.Add(new TextBlock{Text=label});p.Children.Add(c);}
-  Field("Expense date",date);Field("Project",project);Field("Category",category);Field("Amount (USD)",amount);Field("Description and receipt evidence reference",note);
+  Field("Expense date",date);Field("Project",project);Field("Category",category);var quantityLabel=new TextBlock{Text="Amount (USD)"};p.Children.Add(quantityLabel);p.Children.Add(amount);var evidenceLabel=new TextBlock{Text="Description and receipt evidence reference"};p.Children.Add(evidenceLabel);p.Children.Add(note);
+  void QuantityLabel(){var miles=Equals(category.SelectedItem,"Mileage");quantityLabel.Text=miles?"Business miles":"Amount (USD)";evidenceLabel.Text=miles?"Business purpose / trip description":"Description and receipt evidence reference";}
+  category.SelectionChanged+=(_,_)=>{amount.Clear();QuantityLabel();};QuantityLabel();
   if(original!=null)p.Children.Add(confirm);
   p.Children.Add(feedback);p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
   void Load()
@@ -166,10 +174,11 @@ internal sealed class WorkEntriesPage:UserControl
    try
    {
     if(project.SelectedItem is not DirectWorkChoice selected||category.SelectedItem is not string cat)throw new ArgumentException("Select a project and category.");
-    if(!decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new ArgumentException("Enter a valid USD amount.");
+    if(!decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new ArgumentException(cat=="Mileage"?"Enter business miles.":"Enter a valid USD amount.");
     if(original!=null&&confirm.IsChecked!=true)throw new ArgumentException("Confirm corrected expense.");
     // Category is descriptive; use a stable activity for the direct target.
-    service.SubmitDirectExpenseRehearsal(new(key,selected.AccessId,original?.Task??"Project expense",WorkWindowFields.Day(date),value,cat,note.Text),original?.Id);
+    if(cat=="Mileage")service.SubmitMileageCandidate(new(key,selected.AccessId,WorkWindowFields.Day(date),value,note.Text),original?.Id);
+    else service.SubmitDirectExpenseRehearsal(new(key,selected.AccessId,original?.Task??"Project expense",WorkWindowFields.Day(date),value,cat,note.Text),original?.Id);
     w.DialogResult=true;
    }
    catch(ArgumentException ex){feedback.Text=ex.Message;}
