@@ -400,7 +400,7 @@ internal static class ProductionStorageBoundaryTests
    check(inheritAgain.InheritsCompany&&inheritAgain.Automatic&&inheritAgain.Template.Single().Name=="New Company Default"&&Directory.Exists(Path.Combine(folderPath,"Special Project Documents")),"return to company defaults never removes existing project folders");
    var adminRoot=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"administration"));
    var secondAdminRoot=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"administration-new"));
-   check(AdministrativeFolderPolicy.RelativeDirectory("Proposal","26-0001")=="2026/Proposals/26-0001"&&AdministrativeFolderPolicy.RelativeDirectory("Project","26-0001")=="2026/Projects/26-0001"&&AdministrativeFolderPolicy.RelativeDirectory("Project","27-0001")=="2027/Projects/27-0001","annual admin namespaces separate independent proposal and project numbers");
+   check(AdministrativeFolderPolicy.RelativeDirectory("Proposal","26-0001")=="2026/Proposals/26-0001"&&AdministrativeFolderPolicy.RelativeDirectory("Project","26-0001")=="2026/26-0001"&&AdministrativeFolderPolicy.RelativeDirectory("Project","27-0001")=="2027/27-0001","annual admin namespaces separate independent proposal and project numbers");
    check(folderService.ProvisionAdministrativeFolder("Project",folderProject,true)==null,"unconfigured automatic admin storage creates nothing");
    Refuse(()=>folderService.SaveAdministrativeFolderSettings(inheritAgain.Revision,startupProjects,true),"administrative root cannot overlap engineering root");
    Refuse(()=>folderService.SaveAdministrativeFolderSettings(inheritAgain.Revision,startupBackups,true),"administrative root cannot overlap backup root");
@@ -409,8 +409,11 @@ internal static class ProductionStorageBoundaryTests
    var adminProposalPath=folderService.ProvisionAdministrativeFolder("Proposal",folderProposal,true)!;
    var adminProjectPath=folderService.ProvisionAdministrativeFolder("Project",folderProject,true)!;
    check(adminProposalPath!=adminProjectPath&&AdministrativeFolderPolicy.ProjectSubfolders.All(x=>Directory.Exists(Path.Combine(adminProjectPath,x))),"approved administrative project receives commercial subfolders separate from proposal");
+   check(Path.GetDirectoryName(adminProjectPath)==Path.GetDirectoryName(Path.GetDirectoryName(adminProposalPath))&&!Directory.Exists(Path.Combine(Path.GetDirectoryName(adminProjectPath)!,"Projects")),"awarded administration folders sit directly beneath year without redundant Projects layer");
+   check(Directory.Exists(Path.Combine(adminProjectPath,"Issued Invoices"))&&Directory.Exists(Path.Combine(adminProjectPath,"Signed Contracts"))&&!Directory.Exists(Path.Combine(adminProjectPath,"Invoices"))&&!Directory.Exists(Path.Combine(adminProjectPath,"Contracts")),"new admin folder names identify issued and signed documents");
+   check(AdministrativeFolderPolicy.RelativeDirectory("Project","26-0001",true)=="2026/Projects/26-0001"&&AdministrativeFolderPolicy.LegacyProjectSubfolders.Contains("Invoices"),"older bound layout remains available without automatic rename");
    check(folderService.ReadAdministrativeFolder("Proposal",folderProposal)==adminProposalPath&&folderService.ReadAdministrativeFolder("Project",folderProject)==adminProjectPath,"administrative lookup uses durable record placement");
-   var adminFile=Path.Combine(adminProjectPath,"Contracts","synthetic-contract.txt");File.WriteAllText(adminFile,"preserve");
+   var adminFile=Path.Combine(adminProjectPath,"Signed Contracts","synthetic-contract.txt");File.WriteAllText(adminFile,"preserve");
    check(folderService.ProvisionAdministrativeFolder("Project",folderProject)==adminProjectPath&&File.ReadAllText(adminFile)=="preserve","repeat administrative provisioning preserves existing contract files");
    Refuse(()=>folderService.ReviewNewProjectStorageRoot(adminRoot),"engineering root preflight excludes administrative storage");
    var movedDefault=folderService.SaveAdministrativeFolderSettings(adminSettings.Revision,secondAdminRoot,false);
