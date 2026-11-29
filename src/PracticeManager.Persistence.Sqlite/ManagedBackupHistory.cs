@@ -70,7 +70,7 @@ public sealed partial class LocalPractice
   return ReadBackupRetirementStates(receipts.OrderByDescending(r=>r.CreatedUtc).ThenBy(r=>r.FileName,StringComparer.Ordinal).ToArray());
  }
  public ManagedBackupReceipt CreateManagedBackup()=>CreateManagedBackupCore(false);
- ManagedBackupReceipt CreateManagedBackupCore(bool automatic)
+ internal ManagedBackupReceipt CreateManagedBackupCore(bool automatic)
  {
   var actor=RequireManagedBackupAccess();var generation=sessionGeneration;
   var history=ReadManagedBackupHistory();
