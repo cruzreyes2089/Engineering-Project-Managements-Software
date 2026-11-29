@@ -202,6 +202,20 @@ internal static class DirectWorkTargetCandidateTests
   Invalid(()=>admin.ReopenCompletedTask(active,task,completedTask.Revision,"Stale",true),"stale completed revision cannot reopen again");
   worker.AdvanceMyTask(task,reopenedTask.Revision,"Completed");
   check(admin.ReadProjectOperations(active,day,day).ApprovedMinutes==218,"reopening and completion do not modify actual work");
+  var scheduleMonday=TimesheetWeekSummary.MondayOf(day);
+  check(worker.ReadMyScheduleAssignments().Count==0,"unconfigured employee schedule remains unknown");
+  Denied(()=>worker.AssignEmployeeSchedule(employee,0,day,RecurringWorkSchedule.Standard(scheduleMonday)),"ordinary employee cannot assign own availability");
+  Denied(()=>worker.ReadEmployeeScheduleAssignments(employee),"employee cannot access administrator schedule register");
+  var scheduled=admin.AssignEmployeeSchedule(employee,0,day,RecurringWorkSchedule.FourTen(scheduleMonday));
+  check(scheduled.Revision==1&&worker.ReadMyScheduleAssignments().Single().DailyMinutes.SequenceEqual(scheduled.DailyMinutes),"employee sees administrator assigned 4/10 schedule");
+  Invalid(()=>admin.AssignEmployeeSchedule(employee,0,day.AddDays(7),RecurringWorkSchedule.Standard(scheduleMonday)),"stale schedule assignment revision rejected");
+  Invalid(()=>admin.AssignEmployeeSchedule(employee,1,day.AddDays(-1),RecurringWorkSchedule.Standard(scheduleMonday)),"retroactive schedule assignment refused");
+  var later=admin.AssignEmployeeSchedule(employee,1,day.AddDays(7),RecurringWorkSchedule.NineEighty(scheduleMonday.AddDays(7)));
+  var storedSchedule=worker.ReadMyScheduleAssignments();
+  check(later.Revision==2&&storedSchedule.Count==2&&storedSchedule[0].DailyMinutes.SequenceEqual(scheduled.DailyMinutes),"new assignment preserves prior schedule history");
+  var absence=worker.PreviewMyLeaveDates(day.AddDays(7),day.AddDays(7));
+  check(absence.TotalRequestedMinutes==later.ToSchedule().ScheduledMinutes(day.AddDays(7)),"leave preview uses effective employee assignment");
+  check(worker.PreviewMyLeaveDates(day.AddDays(-1),day.AddDays(-1)).HasUnknownSchedule,"historical unassigned day remains unknown");
   var displayMonday=TimesheetWeekSummary.MondayOf(day);
   var week=worker.ReadMyTimesheetWeek(displayMonday);
   check(week.ApprovedMinutes==218&&week.ActualMinutes==218&&week.PendingMinutes==0,"authenticated own weekly snapshot reconciles planned and direct approved facts");
@@ -221,6 +235,7 @@ internal static class DirectWorkTargetCandidateTests
   worker.Logout();Denied(()=>worker.SubmitMyWeeklyTime(batch),"signed-out employee cannot submit weekly time batch");
   Denied(()=>worker.ReadMyTimesheetWeek(displayMonday),"signed-out employee cannot read weekly snapshot");
   check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"employee session restored for remaining fixture checks");
+  check(worker.ReadMyScheduleAssignments().Count==2,"employee schedule history persists after sign-out and sign-in");
 
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
