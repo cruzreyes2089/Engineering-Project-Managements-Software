@@ -43,6 +43,73 @@ internal static class InstalledWorkspaceUpgradePreparation
   using(var q=Q(db,t,"PRAGMA integrity_check"))using(var rows=q.ExecuteReader())Require(rows.Read()&&rows.GetString(0)=="ok"&&!rows.Read());
   using(var q=Q(db,t,"PRAGMA foreign_key_check"))using(var rows=q.ExecuteReader())Require(!rows.Read());
  }
+ // Called under the same closed program/workspace leases. This is not a
+ // release authorization: the production installer must separately bind
+ // the exact prepared result to the approved release and recovery signer.
+ internal static void PromotePreparedFixture(ProductionStorageBoundary layout,string identity,Result prepared,Func<IReadOnlyList<byte[]>> readPreferences,string pendingPath)
+ {
+  Require(prepared.Workspace==identity&&prepared.SourceSchema is 47 or 50&&prepared.TargetSchema==53);
+  ProductionWorkspaceIdentityCandidate.VerifyMarkerAndLayout(layout,identity);
+  var root=layout.VerifyBackupDestination();
+  var dir=LocalStoragePath.DirectoryPath(prepared.RecoveryDirectory);
+  Require(Path.GetDirectoryName(dir)==root&&Path.GetFileName(dir).StartsWith("upgrade-",StringComparison.Ordinal)&&WorkspaceConfidentiality.HasRestrictedDirectoryAcl(dir));
+  Require(prepared.RollbackPath==Path.Combine(dir,"rollback.db")&&prepared.StagedPath==Path.Combine(dir,"stage.db")&&prepared.ReceiptPath==Path.Combine(dir,"prepared.json"));
+  byte[] ReadBounded(string path,long limit)
+  {
+   path=LocalStoragePath.FilePath(path,mustExist:true,rejectSidecars:true);
+   Require(WorkspaceConfidentiality.HasRestrictedFileAcl(path));
+   using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+   Require(f.Length>0&&f.Length<=limit);var bytes=new byte[(int)f.Length];f.ReadExactly(bytes);return bytes;
+  }
+  var receiptBytes=ReadBounded(prepared.ReceiptPath,16384);
+  var receipt=JsonSerializer.Deserialize<Receipt>(receiptBytes)??throw new ArgumentException("Prepared recovery receipt missing.");
+  Require(JsonSerializer.SerializeToUtf8Bytes(receipt).SequenceEqual(receiptBytes)&&receipt.Format=="CRC-ClosedUpgradePreparation-v1"&&receipt.Workspace==identity&&receipt.SourceSchema==prepared.SourceSchema&&receipt.TargetSchema==53&&receipt.SourceHash==prepared.SourceHash&&receipt.TargetHash==prepared.TargetHash&&receipt.SourceBytes==prepared.SourceBytes&&receipt.PreferenceRevisions==prepared.PreferenceRevisions);
+  var preferences=ReadBounded(Path.Combine(dir,"preferences.json"),180L*1024*1024);
+  Require(Convert.ToHexString(SHA256.HashData(preferences)).ToLowerInvariant()==receipt.PreferencesHash&&JsonSerializer.SerializeToUtf8Bytes(readPreferences().ToArray()).SequenceEqual(preferences));
+  var records=JsonSerializer.Deserialize<byte[][]>(preferences)??throw new ArgumentException("Prepared preferences missing.");
+  Require(records.Length==receipt.PreferenceRevisions);
+  var live=LocalStoragePath.FilePath(layout.DatabasePath,mustExist:true,rejectSidecars:true);
+  Require(WorkspaceConfidentiality.HasRestrictedFileAcl(prepared.RollbackPath)&&WorkspaceConfidentiality.HasRestrictedFileAcl(prepared.StagedPath));
+  RecoveryStaging.VerifyIdentity(prepared.RollbackPath,receipt.SourceBytes,receipt.SourceHash);
+  RecoveryStaging.VerifyIdentity(live,receipt.SourceBytes,receipt.SourceHash);
+  var targetBytes=new FileInfo(prepared.StagedPath).Length;
+  RecoveryStaging.VerifyIdentity(prepared.StagedPath,targetBytes,receipt.TargetHash);
+  using(var db=Open(prepared.StagedPath,SqliteOpenMode.ReadOnly))
+  using(var t=db.BeginTransaction(deferred:true))
+  {
+   ProductionWorkspaceIdentityCandidate.VerifyConnectionIdentity(db,t,identity,true);
+   ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(db,t,layout);
+   Require(Number(db,t,"PRAGMA user_version")==53);
+   _=LocalPractice.ValidateWorkflowPreferenceBytes(identity,LocalPractice.WorkflowPreferenceDigests(db,t),records);Integrity(db,t);
+  }
+  // Make the replacement on the live volume, not across drives. Retain
+  // both exact pre-upgrade copies. The pending marker prevents ordinary
+  // startup on any interrupted transition. No automatic destructive rollback.
+  var token=Guid.NewGuid().ToString("N");
+  var target=Path.Combine(layout.DataRoot,"upgrade-target-"+token+".db");
+  var retained=Path.Combine(layout.DataRoot,"upgrade-original-"+token+".db");
+  _=LocalStoragePath.FilePath(retained,mustExist:false,mustBeNew:true,rejectSidecars:true);
+  _=LocalStoragePath.FilePath(pendingPath,mustExist:false,mustBeNew:true,rejectSidecars:true);
+  using(var stage=new RecoveryStaging(target))
+  {
+   using(var input=new FileStream(prepared.StagedPath,FileMode.Open,FileAccess.Read,FileShare.Read))
+   {Require(Hash(input)==receipt.TargetHash);Copy(input,stage.FilePath,targetBytes,receipt.TargetHash);}
+   stage.Publish(targetBytes,receipt.TargetHash);
+  }
+  Write(pendingPath,JsonSerializer.SerializeToUtf8Bytes(new{Format="CRC-UpgradePromotion-v1",Workspace=identity,Source=receipt.SourceHash,Target=receipt.TargetHash,Recovery=dir,Retained=retained,Replacement=target}));
+  RecoveryStaging.VerifyIdentity(live,receipt.SourceBytes,receipt.SourceHash);
+  RecoveryStaging.VerifyIdentity(target,targetBytes,receipt.TargetHash);
+  // File.Replace performs the same-volume replacement and keeps the old file.
+  File.Replace(target,live,retained,false);
+  Require(WorkspaceConfidentiality.HasRestrictedFileAcl(live)&&WorkspaceConfidentiality.HasRestrictedFileAcl(retained));
+  RecoveryStaging.VerifyIdentity(live,targetBytes,receipt.TargetHash);
+  RecoveryStaging.VerifyIdentity(retained,receipt.SourceBytes,receipt.SourceHash);
+  RecoveryStaging.VerifyIdentity(prepared.RollbackPath,receipt.SourceBytes,receipt.SourceHash);
+  Require(ProductionWorkspaceIdentityCandidate.VerifyExisting(layout,true)==identity);
+  Require(JsonSerializer.SerializeToUtf8Bytes(readPreferences().ToArray()).SequenceEqual(preferences));
+  // The test-only caller clears the marker after this exact verification.
+  // Installed dispatch will also need successful program registration.
+ }
  internal static Result Prepare(ProductionStorageBoundary layout,string identity,string expectedSourceHash,Func<IReadOnlyList<byte[]>> readPreferences,Func<bool> bindingStillCurrent)
  {
   Require(OperatingSystem.IsWindows()&&expectedSourceHash.Length==64&&expectedSourceHash.All(ch=>ch is >= '0' and <= '9' or >= 'a' and <= 'f'));
