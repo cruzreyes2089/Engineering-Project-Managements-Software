@@ -60,6 +60,9 @@ internal static class WorkEntriesTests
   Invalid(()=>admin.CorrectAttendance(open.Id,null,correction.ClockIn,correction.ClockOut,"Stale correction",true),"stale attendance correction denied");
   var revised=admin.CorrectAttendance(open.Id,correction.Id,correction.ClockIn.AddMinutes(1),correction.ClockOut,"Verified further correction",true);
   check(admin.ReadAttendanceCorrections(open.Id).Count==2&&worker.ReadMyAttendance(utc.AddDays(-1),utc).Single().CorrectionId==revised.Id,"append-only attendance revision history");
+   check(worker.ReadMyAttendanceCorrections(open.Id).SequenceEqual(admin.ReadAttendanceCorrections(open.Id)),"employee can inspect own immutable attendance corrections");
+   Invalid(()=>worker.ReadMyAttendanceCorrections(long.MaxValue),"employee cannot read unavailable attendance correction history");
+   check(admin.ReadLocalAttendanceReview(localAttendanceDay.AddDays(-1),localAttendanceDay).Any(x=>x.Id==open.Id&&x.CorrectionId==revised.Id),"manager local range includes corrected attendance");
   check(worker.ClockIn()=="ClockedIn","corrected closed session does not block clock-in");
   var missed=worker.ReadMyOpenAttendance()!;
   Invalid(()=>admin.CorrectAttendance(missed.Id,null,revised.ClockIn,revised.ClockOut,"Overlapping",true),"attendance overlap rejected");
@@ -225,6 +228,7 @@ internal static class WorkEntriesTests
   Denied(()=>admin.RecordMissingAttendance(Guid.NewGuid(),own,missingIn,missingOut,"Own historical interval",true),"administrator cannot manually record own attendance");
   check(admin.ClockIn()=="ClockedIn","synthetic owner attendance opened");var ownClock=admin.ReadMyOpenAttendance()!;check(admin.ClockOut(ownClock.Id)=="ClockedOut","synthetic owner attendance closed");
   Denied(()=>admin.VoidAttendance(ownClock.Id,null,"Own clock",true),"administrator cannot void own attendance");
+   Invalid(()=>worker.ReadMyAttendanceCorrections(ownClock.Id),"employee cannot inspect another employee attendance correction history");
   Invalid(()=>admin.ReadMyWorkReplacement(expenseId),"cross-employee replacement history denied");
   Invalid(()=>admin.ReplaceRejectedWork(expenseId,corrected with{OperationKey=Guid.NewGuid()}),"cross-employee replacement creation denied");
   Invalid(()=>admin.ReadMyOverheadReplacement(rejected),"cross-employee overhead replacement history denied");
