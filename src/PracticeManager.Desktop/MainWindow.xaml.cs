@@ -315,15 +315,32 @@ public partial class MainWindow : Window
    p.Children.Add(new TextBlock{Text="Backups",FontSize=20,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,16,0,4)});
    if(S.IsProductionAcceptance)
    {
-    p.Children.Add(new TextBlock{Text="Managed backups run daily while an authorized backup user is signed in. Automatic retention keeps seven daily and four weekly recovery points; manual and older unclassified backups are retained. Keep an independent protected copy on another drive. Recovery copies never replace the active database.",TextWrapping=TextWrapping.Wrap});
+    p.Children.Add(new TextBlock{Text="Automatic backups become eligible 24 hours after the last active backup. The application checks approximately every 15 minutes during an authorized idle signed-in session, beginning after sign-in; no backups run while the application is closed. Automatic retention keeps seven represented daily and four weekly recovery points. Manual backups are retained. External project and administrative files are not included in database recovery copies.",TextWrapping=TextWrapping.Wrap});
+    var backupLocation=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,2)};p.Children.Add(backupLocation);
+    var backupTiming=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,8)};p.Children.Add(backupTiming);
     var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
     var history=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,Height=210,SelectionMode=DataGridSelectionMode.Single};
-    history.Columns.Add(new DataGridTextColumn{Header="Created (local)",Binding=LocalTimestampConverter.Bind("CreatedUtc"),Width=150});
+    history.Columns.Add(new DataGridTextColumn{Header="Created (local)",Binding=LocalTimestampConverter.Bind("CreatedUtc"),Width=220});
     history.Columns.Add(new DataGridTextColumn{Header="Backup file",Binding=new System.Windows.Data.Binding("FileName"),Width=new DataGridLength(1,DataGridLengthUnitType.Star),MinWidth=200});
     history.Columns.Add(new DataGridCheckBoxColumn{Header="Automatic",Binding=new System.Windows.Data.Binding("Automatic"),Width=85});
     history.Columns.Add(new DataGridTextColumn{Header="Status",Binding=new System.Windows.Data.Binding("RetirementState"),Width=145});
     var bar=new WrapPanel();var restore=new Button{Content="Verify selected backup",IsEnabled=false};
-    void LoadHistory(){history.ItemsSource=null;restore.IsEnabled=false;try{history.ItemsSource=S.ReadManagedBackupHistory();}catch(Exception){feedback.Text="Backup history unavailable; review storage or access.";}}
+    void LoadHistory()
+    {
+     history.ItemsSource=null;restore.IsEnabled=false;backupLocation.Text="Backup location unavailable.";backupTiming.Text="Backup timing unavailable.";
+     try{backupLocation.Text="Backup location: "+S.ReadManagedBackupDestination();}catch(Exception){backupLocation.Text="Backup location unavailable or requires permission/storage review.";}
+     try
+     {
+      var records=S.ReadManagedBackupHistory();history.ItemsSource=records;
+      var latest=records.FirstOrDefault(x=>x.RetirementState=="Active");
+      if(latest==null)backupTiming.Text="No active backup receipt recorded. Automatic backup is eligible during the next authorized check.";
+      else
+      {
+       var due=latest.CreatedUtc.AddHours(24);
+       backupTiming.Text="Last active backup recorded: "+LocalTimestampConverter.Display(latest.CreatedUtc)+"\nNext automatic backup eligible: "+LocalTimestampConverter.Display(due)+(due<=DateTimeOffset.UtcNow?" (due; next eligible check)":"")+"\nActual execution depends on an authorized idle session and available storage.";
+      }
+     }catch(Exception){feedback.Text="Backup history unavailable; review storage or access.";}
+    }
     var backup=new Button{Content="Backup now"};backup.Click+=(_,_)=>Run(()=>{try{var saved=S.CreateManagedBackup();feedback.Text="Backup saved and verified: "+saved.FileName;BackupHealth.Text="Backup verified "+LocalTimestampConverter.Display(saved.CreatedUtc);BackupHealth.Visibility=Visibility.Visible;LoadHistory();}catch(Exception){feedback.Text="Backup not confirmed. Check storage and history before retrying.";BackupHealth.Text="Backup needs attention";BackupHealth.Visibility=Visibility.Visible;}});bar.Children.Add(backup);
     var refresh=new Button{Content="Refresh history"};refresh.Click+=(_,_)=>Run(LoadHistory);bar.Children.Add(refresh);
     if(admin){history.SelectionChanged+=(_,_)=>restore.IsEnabled=history.SelectedItem is ManagedBackupReceipt selected&&selected.RetirementState=="Active";restore.Click+=(_,_)=>Run(()=>{if(history.SelectedItem is not ManagedBackupReceipt selected)return;if(MessageBox.Show(this,"Verify this backup into a new separate file? The active database will not be replaced.","Verify recovery",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;try{var result=S.VerifyManagedBackup(selected.FileName);feedback.Text=$"Isolated restore verified. Clients: {result.Clients}; projects: {result.Projects}. Active database unchanged. Saved: {result.Path}"+(result.WorkflowPreferencesPath==null?" — Older backup; company settings bundle unavailable.":" — Company settings bundle verified: "+result.WorkflowPreferencesPath);}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Restore not confirmed. Review the selected backup.";}});bar.Children.Add(restore);var external=new Button{Content="Verify other backup (advanced)"};external.Click+=(_,_)=>Run(()=>RestoreBackup(this));bar.Children.Add(external);}
