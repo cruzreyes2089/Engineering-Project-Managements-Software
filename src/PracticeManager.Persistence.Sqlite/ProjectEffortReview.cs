@@ -38,7 +38,14 @@ public sealed partial class LocalPractice
    rows.Add(row);
   }
   r.Close();
-  return new ProjectEffortReview(p.Number,rows.AsReadOnly()){ProjectId=project,SourceEvidenceHash=EffortEvidenceHash(c,t,project)};
+  var direct=new List<DirectActivityEffort>();bool access=false;
+  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==DirectWorkLedgerMigrationCandidate.Version)
+  {
+   using(var d=Command(c,t,@"SELECT target_id,activity,sum(CASE WHEN review_state='Approved' THEN minutes ELSE 0 END),sum(CASE WHEN review_state='Submitted' THEN minutes ELSE 0 END),sum(CASE WHEN review_state='Rejected' THEN minutes ELSE 0 END),sum(CASE WHEN review_state='Invalidated' THEN minutes ELSE 0 END) FROM direct_work_common_ledger WHERE project_id=$p AND target_kind='DirectActivity' AND kind='Time' GROUP BY target_id,activity ORDER BY target_id LIMIT 501",("$p",project)))
+   using(var dr=d.ExecuteReader())while(dr.Read()){if(direct.Count==500)throw new ArgumentException("Direct effort exceeds 500 activities.");direct.Add(new(dr.GetInt64(0),dr.GetString(1),dr.GetInt64(2),dr.GetInt64(3),dr.GetInt64(4),dr.GetInt64(5)));}
+   access=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM direct_work_access_current WHERE project_id=$p AND coalesce(valid_until,'9999-12-31')>=date('now','localtime')",("$p",project)))>0;
+  }
+  return new ProjectEffortReview(p.Number,rows.AsReadOnly()){ProjectId=project,SourceEvidenceHash=EffortEvidenceHash(c,t,project),DirectActivities=direct.AsReadOnly(),HasDirectAccess=access};
  }
  // Exact project-local plan and raw time evidence, in the same read transaction as totals.
  // No raw notes, credentials, expense values, rates or other-project records are returned.
@@ -48,14 +55,23 @@ public sealed partial class LocalPractice
   h.AppendData("CRC-ProjectEffortEvidence-v1\n"u8);
   var total=0;
   long bytes=0;
-  foreach(var sql in new[]{
+  var queries=new List<string>{
    "SELECT h.* FROM project_phases h WHERE h.project_id=$p ORDER BY h.id",
    "SELECT w.* FROM project_tasks w JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p ORDER BY w.id",
    "SELECT z.* FROM task_cancellations z JOIN project_tasks w ON w.id=z.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p ORDER BY z.task_id",
    "SELECT z.* FROM task_discontinuations z JOIN project_tasks w ON w.id=z.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p ORDER BY z.task_id",
    "SELECT s.* FROM work_submissions s JOIN project_tasks w ON w.id=s.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p AND s.kind='Time' ORDER BY s.id",
    "SELECT r.* FROM work_reviews r JOIN work_submissions s ON s.id=r.submission_id JOIN project_tasks w ON w.id=s.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p AND s.kind='Time' ORDER BY r.submission_id",
-   "SELECT z.* FROM work_invalidations z JOIN work_submissions s ON s.id=z.submission_id JOIN project_tasks w ON w.id=s.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p AND s.kind='Time' ORDER BY z.submission_id"})
+   "SELECT z.* FROM work_invalidations z JOIN work_submissions s ON s.id=z.submission_id JOIN project_tasks w ON w.id=s.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p AND s.kind='Time' ORDER BY z.submission_id"};
+  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==DirectWorkLedgerMigrationCandidate.Version)
+   queries.AddRange(new[]{
+    "SELECT g.* FROM direct_work_access g WHERE g.project_id=$p ORDER BY g.id",
+    "SELECT z.* FROM direct_work_revocations z JOIN direct_work_access g ON g.id=z.access_id WHERE g.project_id=$p ORDER BY z.access_id",
+    "SELECT a.* FROM direct_work_activities a JOIN direct_work_access g ON g.id=a.access_id WHERE g.project_id=$p ORDER BY a.id",
+    "SELECT s.* FROM work_submissions s JOIN direct_work_common_ledger h ON h.submission_id=s.id WHERE h.project_id=$p AND h.target_kind='DirectActivity' ORDER BY s.id",
+    "SELECT r.* FROM work_reviews r JOIN direct_work_common_ledger h ON h.submission_id=r.submission_id WHERE h.project_id=$p AND h.target_kind='DirectActivity' ORDER BY r.submission_id",
+    "SELECT z.* FROM work_invalidations z JOIN direct_work_common_ledger h ON h.submission_id=z.submission_id WHERE h.project_id=$p AND h.target_kind='DirectActivity' ORDER BY z.submission_id"});
+  foreach(var sql in queries)
   {
    h.AppendData(Encoding.UTF8.GetBytes(sql+"\n"));
    using var q=Command(c,t,sql,("$p",project));using var r=q.ExecuteReader();
