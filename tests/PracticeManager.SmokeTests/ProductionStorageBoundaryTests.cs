@@ -298,6 +298,16 @@ internal static class ProductionStorageBoundaryTests
    Refuse(()=>folderService.ReadConfiguredFolderPreferences(),"modified folder preferences fail audit binding");
    File.WriteAllBytes(preferencePath,preferenceBytes);
    check(folderService.ReadConfiguredFolderPreferences().Automatic,"original verified preferences recover after fixture tamper test");
+   var library=folderService.ReadConfiguredPlanningSuggestions();
+   check(library.Phases.Contains("Preliminary design")&&library.Activities.Contains("Structural design"),"planning library provides suggested defaults");
+   Refuse(()=>folderService.SaveConfiguredPlanningSuggestions(1,new[]{"Design","design"},new[]{"Calculations"}),"duplicate library names refused");
+   var savedLibrary=folderService.SaveConfiguredPlanningSuggestions(1,new[]{"Design","Permitting"},new[]{"Calculations","Custom review"});
+   check(savedLibrary.Revision==2&&savedLibrary.Automatic&&savedLibrary.Template.SequenceEqual(customFolderTemplate),"library change preserves folder automation and template");
+   var readLibrary=folderService.ReadConfiguredPlanningSuggestions();
+   check(readLibrary.Phases.SequenceEqual(new[]{"Design","Permitting"})&&readLibrary.Activities.SequenceEqual(new[]{"Calculations","Custom review"}),"configured activity choices are read back exactly");
+   var revisedPreferences=folderService.SaveConfiguredFolderPreferences(2,true,customFolderTemplate);
+   check(revisedPreferences.Activities!.SequenceEqual(readLibrary.Activities),"folder change preserves customized activity library");
+
 
 
 
