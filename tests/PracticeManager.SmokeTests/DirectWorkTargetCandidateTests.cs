@@ -193,6 +193,16 @@ internal static class DirectWorkTargetCandidateTests
   var newDirect=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),newAccess,"Post-migration design",day,5,"Synthetic combined-schema time"));
   check(admin.ReadWorkReview(day,day).Any(x=>x.Id==newDirect)&&admin.ReviewWork(newDirect,true,"Synthetic combined review")=="Approved","combined schema supports new direct submission and standard review");
   check(admin.ReadProjectEffort(active).DirectApprovedMinutes==158&&admin.ReadProjectOperations(active,day,day).ApprovedMinutes==218,"combined direct activity counts remain correct after new work");
+  var completedTask=admin.ReadProjectTasks(active).Single(x=>x.Id==task);
+  Invalid(()=>admin.ReopenCompletedTask(active,task,completedTask.Revision,"Synthetic followup",false),"completed task reopening requires explicit confirmation");
+  Denied(()=>worker.ReopenCompletedTask(active,task,completedTask.Revision,"Unauthorized",true),"ordinary employee cannot reopen completed task");
+  admin.ReopenCompletedTask(active,task,completedTask.Revision,"Synthetic followup",true);
+  var reopenedTask=admin.ReadProjectTasks(active).Single(x=>x.Id==task);
+  check(reopenedTask.State=="InProgress"&&reopenedTask.Revision==completedTask.Revision+1&&reopenedTask.EstimateMinutes==completedTask.EstimateMinutes&&admin.ReadTaskReopenHistory(active,task).Single().Reason=="Synthetic followup","planner reopening preserves plan and records exact completed revision");
+  Invalid(()=>admin.ReopenCompletedTask(active,task,completedTask.Revision,"Stale",true),"stale completed revision cannot reopen again");
+  worker.AdvanceMyTask(task,reopenedTask.Revision,"Completed");
+  check(admin.ReadProjectOperations(active,day,day).ApprovedMinutes==218,"reopening and completion do not modify actual work");
+
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");

@@ -13,6 +13,7 @@ public sealed record ProjectTask(long Id,long ProjectId,string ProjectNumber,str
    &&(historical?ProjectState=="OperationalClosed"&&ClosureId.HasValue&&ClosedOn.HasValue&&date<=ClosedOn.Value:ProjectState=="Active");
  public string WorkEntryLabel=>$"{ProjectNumber} / {Phase} / "+( ClosedOn.HasValue?$"{Title} — closed {ClosedOn.Value:yyyy-MM-dd}{(ClosureDateInferred?" (inferred local date)":"")}; historical only{(StoppedOn.HasValue?$", stopped {StoppedOn.Value:yyyy-MM-dd}":"")}":StoppedOn.HasValue?$"{Title} — discontinued {StoppedOn.Value:yyyy-MM-dd} (historical only)":Title);
 }
+public sealed record TaskReopenEvidence(int CompletedRevision,string Reason,long ActorId,string RecordedUtc);
 public sealed record TaskScopeOption(long? Id,string Label,string State);
 
  // Display hours and minutes while storing exact integer minutes.

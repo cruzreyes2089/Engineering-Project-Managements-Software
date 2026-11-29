@@ -26,7 +26,7 @@ internal sealed class ProjectPlanningPage:UserControl
   this.service=service;this.project=project;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Project planning",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Planning is allowed while Pending; employees may start work only after explicit project authorization. Estimate is original total task hours, not allocated daily capacity. Cancelled and discontinued assignments remain visible for history and are excluded from operational estimate totals.",TextWrapping=TextWrapping.Wrap});head.Children.Add(status);
   var buttons=new WrapPanel();void Add(string label,Action a){var b=new Button{Content=label,Margin=new Thickness(2)};b.Click+=(_,_)=>Run(a);buttons.Children.Add(b);actions.Add(label,b);}
-  if(service.SupportsDirectWork)Add("Project time access",OpenTimeAccess);Add("New phase",()=>EditPhase(null));Add("Edit phase",()=>EditPhase(phases.SelectedItem as ProjectPhase??throw new ArgumentException("Select phase.")));Add("New task",()=>EditTask(null));Add("Edit planned task",()=>EditTask(tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.")));Add("Cancel planned task",CancelTask);Add("Cancellation evidence",ViewCancellation);Add("Discontinue started task",DiscontinueTask);Add("Discontinuation evidence",ViewDiscontinuation);Add("Refresh",Refresh);head.Children.Add(buttons);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+  if(service.SupportsDirectWork)Add("Project time access",OpenTimeAccess);Add("New phase",()=>EditPhase(null));Add("Edit phase",()=>EditPhase(phases.SelectedItem as ProjectPhase??throw new ArgumentException("Select phase.")));Add("New task",()=>EditTask(null));Add("Edit planned task",()=>EditTask(tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.")));Add("Cancel planned task",CancelTask);Add("Cancellation evidence",ViewCancellation);Add("Discontinue started task",DiscontinueTask);Add("Discontinuation evidence",ViewDiscontinuation);if(service.SupportsProposalIntake){Add("Reopen completed task",ReopenTask);Add("Reopen history",ViewReopenHistory);}Add("Refresh",Refresh);head.Children.Add(buttons);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   void Col(DataGrid g,string title,string prop)=>g.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(prop),Width=DataGridLength.Auto});
   foreach(var (label,prop) in new[]{("Phase","Name"),("Start","Start"),("End","End")})Col(phases,label,prop);
   foreach(var (label,prop) in new[]{("Task","Title"),("Phase","Phase"),("Employee","Employee"),("Start","Start"),("End","End"),("Estimated hours","EstimatedHours"),("Scope status","ScopeState"),("Conflict screening","ConflictStatus"),("State","State"),("Stopped on","StoppedOn")})Col(tasks,label,prop);
@@ -61,6 +61,8 @@ internal sealed class ProjectPlanningPage:UserControl
  {
   var editable=planningState is "Pending" or "Active";var selected=tasks.SelectedItem as ProjectTask;
   if(actions.TryGetValue("Project time access",out var access))access.IsEnabled=planningState!=null;
+  if(actions.TryGetValue("Reopen completed task",out var reopen))reopen.IsEnabled=planningState=="Active"&&selected?.State=="Completed";
+  if(actions.TryGetValue("Reopen history",out var history))history.IsEnabled=selected!=null;
   actions["New phase"].IsEnabled=editable;
   actions["Edit phase"].IsEnabled=editable&&phases.SelectedItem is ProjectPhase;
   actions["New task"].IsEnabled=editable&&phases.Items.Count>0;
@@ -83,6 +85,19 @@ internal sealed class ProjectPlanningPage:UserControl
  void Editor(string title,StackPanel panel,Action save)
  {
   var w=new Window{Owner=owner,Title=title,Width=500,Height=500,WindowStartupLocation=WindowStartupLocation.CenterOwner};var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=System.Windows.Media.Brushes.DarkRed};panel.Children.Add(feedback);var b=new Button{Content="Save"};panel.Children.Add(b);w.Content=new ScrollViewer{Content=panel};b.Click+=(_,_)=>{feedback.Text="";try{save();w.DialogResult=true;}catch(UnauthorizedAccessException){w.DialogResult=false;ClearPlanning();status.Text="Access denied.";}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed. Refresh before retrying.";}};if(w.ShowDialog()==true)Refresh();
+ }
+ void ReopenTask()
+ {
+  var task=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select a completed task.");
+  var reason=WorkWindowFields.Note(owner,"Reopen completed task — reason");if(reason==null)return;
+  if(MessageBox.Show(owner,"Reopen this task? Existing time, approvals, estimates and original dates remain unchanged.","Reopen task",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+  service.ReopenCompletedTask(project,task.Id,task.Revision,reason,true);Refresh();
+ }
+ void ViewReopenHistory()
+ {
+  var task=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.");
+  var rows=service.ReadTaskReopenHistory(project,task.Id);
+  MessageBox.Show(owner,rows.Count==0?"No reopening recorded.":string.Join("\n\n",rows.Select(x=>$"Completed revision {x.CompletedRevision} | Actor {x.ActorId} | {x.RecordedUtc}\n{x.Reason}")),"Task reopening history");
  }
  void CancelTask()
  {

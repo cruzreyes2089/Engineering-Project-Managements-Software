@@ -14,6 +14,13 @@ internal static class ProposalIntakeMigrationCandidate
  const string NoUpdate=@"CREATE TRIGGER proposal_revision_no_update BEFORE UPDATE ON proposal_issued_revisions BEGIN SELECT RAISE(ABORT,'Issued revision history retained'); END";
  const string NoDelete=@"CREATE TRIGGER proposal_revision_no_delete BEFORE DELETE ON proposal_issued_revisions BEGIN SELECT RAISE(ABORT,'Issued revision history retained'); END";
  const string Reopen=@"(OLD.state='Issued' AND NEW.state='Draft' AND NEW.revision=OLD.revision+1 AND NEW.title=OLD.title AND NEW.site=OLD.site AND NEW.scope=OLD.scope AND NEW.fee_cents IS OLD.fee_cents AND NEW.snapshot IS NULL AND NEW.snapshot_hash IS NULL AND NEW.issued_by IS NULL AND NEW.issued_utc IS NULL AND EXISTS(SELECT 1 FROM proposal_issued_revisions a WHERE a.proposal_id=OLD.id AND a.revision=OLD.revision AND a.snapshot=OLD.snapshot AND a.snapshot_hash=OLD.snapshot_hash AND a.issued_by=OLD.issued_by AND a.issued_utc=OLD.issued_utc))";
+ const string OldTaskState=@"CREATE TRIGGER task_state_guard BEFORE UPDATE OF state ON project_tasks WHEN NOT ((OLD.state='Planned' AND NEW.state='InProgress') OR (OLD.state='InProgress' AND NEW.state='Completed')) OR NOT EXISTS(SELECT 1 FROM project_phases h JOIN projects p ON p.id=h.project_id JOIN project_start_authorizations a ON a.project_id=p.id JOIN employees e ON e.id=OLD.employee_id WHERE h.id=OLD.phase_id AND p.state='Active' AND e.active=1) BEGIN SELECT RAISE(ABORT,'Authorized active project required'); END";
+ const string TaskReopenTable=@"CREATE TABLE task_reopen_events(task_id INTEGER NOT NULL REFERENCES project_tasks(id) ON DELETE RESTRICT,completed_revision INTEGER NOT NULL CHECK(completed_revision>=1),reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 1000),actor_id INTEGER NOT NULL REFERENCES users(id),recorded_utc TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),PRIMARY KEY(task_id,completed_revision))";
+ const string TaskReopenGuard=@"CREATE TRIGGER task_reopen_insert_guard BEFORE INSERT ON task_reopen_events WHEN NOT EXISTS(SELECT 1 FROM project_tasks w JOIN project_phases h ON h.id=w.phase_id JOIN projects p ON p.id=h.project_id JOIN project_operational_state v ON v.project_id=p.id JOIN project_start_authorizations a ON a.project_id=p.id JOIN project_conflict_cleared cr ON cr.project_id=p.id JOIN engagements e ON e.id=p.engagement_id JOIN proposals s ON s.id=e.proposal_id JOIN clients cl ON cl.id=s.client_id JOIN employees emp ON emp.id=w.employee_id JOIN users u ON u.id=NEW.actor_id WHERE w.id=NEW.task_id AND w.state='Completed' AND w.revision=NEW.completed_revision AND p.state='Active' AND v.state='Active' AND cl.status='Active' AND emp.active=1 AND u.active=1 AND u.force_password_change=0 AND NOT EXISTS(SELECT 1 FROM task_cancellations z WHERE z.task_id=w.id) AND NOT EXISTS(SELECT 1 FROM task_discontinuations z WHERE z.task_id=w.id) AND (w.scope_change_id IS NULL OR EXISTS(SELECT 1 FROM project_scope_decisions d WHERE d.change_id=w.scope_change_id AND d.decision='Authorized')) AND (SELECT count(*) FROM role_permissions rp WHERE rp.role_id=u.role_id AND rp.allowed=1 AND rp.permission_code IN ('Projects.Plan','Projects.View','Clients.View','Employees.View'))=4) BEGIN SELECT RAISE(ABORT,'Current completed task and authorized project planner required'); END";
+ const string TaskReopenApply=@"CREATE TRIGGER task_reopen_apply AFTER INSERT ON task_reopen_events BEGIN UPDATE project_tasks SET state='InProgress',revision=revision+1 WHERE id=NEW.task_id AND revision=NEW.completed_revision AND state='Completed'; SELECT CASE WHEN changes()!=1 THEN RAISE(ABORT,'Task reopen did not apply') END; END";
+ const string TaskReopenNoUpdate=@"CREATE TRIGGER task_reopen_no_update BEFORE UPDATE ON task_reopen_events BEGIN SELECT RAISE(ABORT,'Task reopen history retained'); END";
+ const string TaskReopenNoDelete=@"CREATE TRIGGER task_reopen_no_delete BEFORE DELETE ON task_reopen_events BEGIN SELECT RAISE(ABORT,'Task reopen history retained'); END";
+ static string TaskState=>OldTaskState.Replace("(OLD.state='InProgress' AND NEW.state='Completed'))","(OLD.state='InProgress' AND NEW.state='Completed') OR (OLD.state='Completed' AND NEW.state='InProgress' AND NEW.revision=OLD.revision+1 AND EXISTS(SELECT 1 FROM task_reopen_events r WHERE r.task_id=OLD.id AND r.completed_revision=OLD.revision)))",StringComparison.Ordinal);
  static string Frozen=>OldFrozen.Replace("WHEN OLD.state!='Draft'","WHEN OLD.state!='Draft' AND NOT "+Reopen,StringComparison.Ordinal);
  static string State=>OldState.Replace("WHEN NOT ((","WHEN NOT ("+Reopen+" OR (",StringComparison.Ordinal);
  static string NewTable=>OldTable.Replace("site TEXT NOT NULL CHECK(length(trim(site)) BETWEEN 1 AND 300)","site TEXT NOT NULL CHECK(length(trim(site))<=300)",StringComparison.Ordinal).Replace("scope TEXT NOT NULL CHECK(length(trim(scope)) BETWEEN 1 AND 20000)","scope TEXT NOT NULL CHECK(length(trim(scope))<=20000)",StringComparison.Ordinal).Replace("fee_cents INTEGER NOT NULL CHECK(fee_cents BETWEEN 0 AND 999999999999)","fee_cents INTEGER CHECK(fee_cents BETWEEN 0 AND 999999999999)",StringComparison.Ordinal)[..^1]+",CHECK(state='Draft' OR (length(trim(site))>=1 AND fee_cents IS NOT NULL)))";
@@ -25,8 +32,8 @@ internal static class ProposalIntakeMigrationCandidate
  static void CheckFk(SqliteConnection c,SqliteTransaction t){using var q=Q(c,t,"PRAGMA foreign_key_check");using var rows=q.ExecuteReader();if(rows.Read())throw new InvalidOperationException("Proposal migration foreign key failure.");}
  static HashSet<string> Excluded(bool next)
  {
-  var x=new HashSet<string>(StringComparer.Ordinal){"table:proposals","index:sqlite_autoindex_proposals_1","trigger:proposal_frozen","trigger:proposal_state_guard"};
-  if(next)x.UnionWith(new[]{"table:proposal_issued_revisions","index:sqlite_autoindex_proposal_issued_revisions_1","trigger:proposal_revision_archive_guard","trigger:proposal_revision_no_update","trigger:proposal_revision_no_delete"});
+  var x=new HashSet<string>(StringComparer.Ordinal){"table:proposals","index:sqlite_autoindex_proposals_1","trigger:proposal_frozen","trigger:proposal_state_guard","trigger:task_state_guard"};
+  if(next)x.UnionWith(new[]{"table:proposal_issued_revisions","index:sqlite_autoindex_proposal_issued_revisions_1","trigger:proposal_revision_archive_guard","trigger:proposal_revision_no_update","trigger:proposal_revision_no_delete","table:task_reopen_events","index:sqlite_autoindex_task_reopen_events_1","trigger:task_reopen_insert_guard","trigger:task_reopen_apply","trigger:task_reopen_no_update","trigger:task_reopen_no_delete"});
   return x;
  }
  internal static void Apply(SqliteConnection c)
@@ -38,7 +45,7 @@ internal static class ProposalIntakeMigrationCandidate
   {
    using var t=c.BeginTransaction(deferred:false);
    if(Count(c,t,"PRAGMA foreign_keys")!=0||Count(c,t,"PRAGMA user_version")!=52||Count(c,t,"PRAGMA application_id")!=0)throw new ArgumentException("Fixture changed.");
-   if(Definition(c,t,"proposals")!=OldTable||Definition(c,t,"proposal_frozen")!=OldFrozen||Definition(c,t,"proposal_state_guard")!=OldState)throw new ArgumentException("Unexpected proposal layout.");
+   if(Definition(c,t,"proposals")!=OldTable||Definition(c,t,"proposal_frozen")!=OldFrozen||Definition(c,t,"proposal_state_guard")!=OldState||Definition(c,t,"task_state_guard")!=OldTaskState)throw new ArgumentException("Unexpected proposal layout.");
    CheckFk(c,t);
    var before=DatabasePreservationWitness.Capture(c,t,52,false,Excluded(false));
    var objects=new List<(string Type,string Name,string Sql)>();
@@ -52,8 +59,8 @@ internal static class ProposalIntakeMigrationCandidate
    Exec(c,t,"DROP TABLE proposals; ALTER TABLE proposals_candidate RENAME TO proposals");
    foreach(var x in objects.Where(x=>x.Type=="index"))Exec(c,t,x.Sql);
    foreach(var x in objects.Where(x=>x.Type=="view"))Exec(c,t,x.Sql);
-   foreach(var x in objects.Where(x=>x.Type=="trigger"&&x.Name is not ("proposal_frozen" or "proposal_state_guard")))Exec(c,t,x.Sql);
-   foreach(var sql in new[]{Archive,ArchiveGuard,NoUpdate,NoDelete,Frozen,State})Exec(c,t,sql);
+   foreach(var x in objects.Where(x=>x.Type=="trigger"&&x.Name is not ("proposal_frozen" or "proposal_state_guard" or "task_state_guard")))Exec(c,t,x.Sql);
+   foreach(var sql in new[]{Archive,ArchiveGuard,NoUpdate,NoDelete,Frozen,State,TaskReopenTable,TaskReopenGuard,TaskReopenApply,TaskReopenNoUpdate,TaskReopenNoDelete,TaskState})Exec(c,t,sql);
    Exec(c,t,"PRAGMA user_version=53");
    if(DatabasePreservationWitness.Capture(c,t,Version,false,Excluded(true))!=before)throw new InvalidOperationException("Unrelated evidence changed.");
    Verify(c,t);t.Commit();
@@ -64,7 +71,7 @@ internal static class ProposalIntakeMigrationCandidate
  {
   if(Count(c,t,"PRAGMA user_version")!=Version||Count(c,t,"PRAGMA application_id")!=0)throw new ArgumentException("Isolated proposal intake candidate required.");
   if(Definition(c,t,"proposals")!=NewTable.Replace("CREATE TABLE proposals(","CREATE TABLE \"proposals\"(",StringComparison.Ordinal))throw new ArgumentException("Proposal layout mismatch.");
-  foreach(var (name,sql) in new[]{("proposal_issued_revisions",Archive),("proposal_revision_archive_guard",ArchiveGuard),("proposal_revision_no_update",NoUpdate),("proposal_revision_no_delete",NoDelete),("proposal_frozen",Frozen),("proposal_state_guard",State)})
+  foreach(var (name,sql) in new[]{("proposal_issued_revisions",Archive),("proposal_revision_archive_guard",ArchiveGuard),("proposal_revision_no_update",NoUpdate),("proposal_revision_no_delete",NoDelete),("proposal_frozen",Frozen),("proposal_state_guard",State),("task_reopen_events",TaskReopenTable),("task_reopen_insert_guard",TaskReopenGuard),("task_reopen_apply",TaskReopenApply),("task_reopen_no_update",TaskReopenNoUpdate),("task_reopen_no_delete",TaskReopenNoDelete),("task_state_guard",TaskState)})
    if(Definition(c,t,name)!=sql)throw new ArgumentException("Proposal history guard mismatch.");
   CheckFk(c,t);
  }

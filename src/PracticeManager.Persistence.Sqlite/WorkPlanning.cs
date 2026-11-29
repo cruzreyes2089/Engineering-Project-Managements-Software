@@ -141,6 +141,21 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction();var employee=OwnEmployee(c,t);DateRange(start,end,366);
   using var q=Command(c,t,TaskProjection+" WHERE t.employee_id=$i AND t.start_on<=$e AND t.end_on>=$s ORDER BY t.start_on,t.id LIMIT 501",("$i",employee),("$s",PlanDate(start)),("$e",PlanDate(end)));return TaskRows(q);
  }
+ public void ReopenCompletedTask(long project,long task,int expectedRevision,string reason,bool confirmed)
+ {
+  if(!confirmed)throw new ArgumentException("Confirm reopening explicitly.");
+  var note=Validation.Text(reason,1000,"Reopen reason",true);
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireProposalIntakeCandidate(c,t);var actor=RequirePlan(c,t);ProjectRow(c,t,project);
+  if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM project_tasks w JOIN project_phases h ON h.id=w.phase_id WHERE w.id=$i AND h.project_id=$p AND w.revision=$r AND w.state='Completed'",("$i",task),("$p",project),("$r",expectedRevision)))!=1)throw new ArgumentException("Current completed task required.");
+  try{Exec(c,t,"INSERT INTO task_reopen_events(task_id,completed_revision,reason,actor_id) VALUES($i,$r,$n,$a)",("$i",task),("$r",expectedRevision),("$n",note),("$a",actor));}
+  catch(SqliteException ex) when(ex.SqliteErrorCode==19){throw new ArgumentException("Task cannot be reopened. Verify project, scope, employee and authorization.",ex);}
+  Audit(c,t,actor,"ReopenCompletedTask","ProjectTask",task);t.Commit();
+ }
+ public IReadOnlyList<TaskReopenEvidence> ReadTaskReopenHistory(long project,long task)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireProposalIntakeCandidate(c,t);RequirePlan(c,t);ProjectRow(c,t,project);
+  using var q=Command(c,t,"SELECT r.completed_revision,r.reason,r.actor_id,r.recorded_utc FROM task_reopen_events r JOIN project_tasks w ON w.id=r.task_id JOIN project_phases h ON h.id=w.phase_id WHERE h.project_id=$p AND w.id=$i ORDER BY r.completed_revision",("$p",project),("$i",task));using var rows=q.ExecuteReader();var result=new List<TaskReopenEvidence>();while(rows.Read()){if(result.Count>=500)throw new ArgumentException("Task history exceeds review limit.");result.Add(new(rows.GetInt32(0),rows.GetString(1),rows.GetInt64(2),rows.GetString(3)));}return result.AsReadOnly();
+ }
  public void AdvanceMyTask(long task,int revision,string next)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var employee=OwnEmployee(c,t);var actor=Require(c,t,"Work.Own");
