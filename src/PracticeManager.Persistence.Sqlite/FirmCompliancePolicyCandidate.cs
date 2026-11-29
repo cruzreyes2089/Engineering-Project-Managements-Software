@@ -10,7 +10,7 @@ public sealed partial class LocalPractice
  {
   var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
   if(schema==FirmComplianceCandidateSchema)return true;
-  if(schema is not (51 or 52))return false;
+  if(schema is not (51 or 52 or 53))return false;
   if(Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0)throw new ArgumentException("Direct work policy candidate must remain isolated.");
   var table=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='firm_compliance_policy'"));
   var events=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action IN ('InitializeFirmComplianceStandard','InitializeFirmComplianceEnhanced')"));
@@ -36,7 +36,7 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);
   var schema=Convert.ToInt32(Scalar(c,t,"PRAGMA user_version"));
   if(HasFirmComplianceCandidate(c,t))return(VerifyFirmComplianceLayout(c,t),schema,"Explicit initial company policy");
-  if(schema is 47 or 48 or 49 or 51 or 52)return("Enhanced",schema,"Legacy default — no explicit mode selection stored");
+  if(schema is 47 or 48 or 49 or 51 or 52 or 53)return("Enhanced",schema,"Legacy default — no explicit mode selection stored");
   throw new ArgumentException("Company compliance schema requires review.");
  }
  // Candidate is deliberately limited to newly initialized synthetic firms.
@@ -87,7 +87,7 @@ public sealed partial class LocalPractice
  internal static string VerifyFirmComplianceLayout(SqliteConnection c,SqliteTransaction? t)
  {
   var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
-  if(schema!=FirmComplianceCandidateSchema&&(schema is not (51 or 52)||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0))throw new ArgumentException("Expected firm compliance schema.");
+  if(schema!=FirmComplianceCandidateSchema&&(schema is not (51 or 52 or 53)||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0))throw new ArgumentException("Expected firm compliance schema.");
   foreach(var (name,sql) in FirmComplianceObjects())
    if(Scalar(c,t,"SELECT sql FROM sqlite_schema WHERE name=$n",("$n",name)) is not string actual||actual!=sql)
     throw new ArgumentException("Firm compliance policy layout requires review.");
