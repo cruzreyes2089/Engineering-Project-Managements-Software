@@ -310,8 +310,16 @@ public partial class MainWindow : Window
  void Reports_Click(object sender,RoutedEventArgs e)=>Run(()=>new ProjectReportsWindow(S){Owner=this}.ShowDialog());
  void Invoice_Click(object sender,RoutedEventArgs e)=>Run(()=>new InvoicePreparationWindow(S){Owner=this}.ShowDialog());
  void Review_Click(object sender,RoutedEventArgs e)=>Run(()=>new WorkReviewWindow(S){Owner=this}.ShowDialog());
- void Work_Click(object sender,RoutedEventArgs e)=>Run(()=>new WorkScheduleWindow(S,true){Owner=this}.ShowDialog());
- void Schedule_Click(object sender,RoutedEventArgs e)=>Run(()=>new WorkScheduleWindow(S,false){Owner=this}.ShowDialog());
+ void ShowSchedule(bool own)
+ {
+  if(own){if(!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active")throw new UnauthorizedAccessException();}
+  else if(!S.Can("Projects.Plan")||!S.Can("Projects.View")||!S.Can("Clients.View")||!S.Can("Employees.View"))throw new UnauthorizedAccessException();
+  if(!LeaveModule()||!CheckSession())return;
+  var page=new WorkSchedulePage(S,own,this);
+  DashboardPanel.Visibility=CrmPanel.Visibility=Visibility.Collapsed;ModuleHost.Content=page;ModuleHost.Visibility=Visibility.Visible;
+ }
+ void Work_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowSchedule(true));
+ void Schedule_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowSchedule(false));
  void RefreshLicenseReminders()
  {
   LicenseReminderText.Text="";LicenseReminderPanel.Visibility=Visibility.Collapsed;
