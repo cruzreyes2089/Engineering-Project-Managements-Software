@@ -38,9 +38,9 @@ public sealed partial class LocalPractice
   // billing classification, expense amounts, attendance or free-text notes.
   using var q=Command(c,t,@"WITH time_rows AS (
    SELECT 'Project' AS source,s.id AS submission_id,s.employee_id,e.employee_no,trim(e.first_name||' '||e.last_name) AS employee,
-   p.id AS project_id,p.project_no,t.title AS task_or_category,s.work_date,s.minutes,
+   p.id AS project_id,p.project_no,h.activity AS task_or_category,s.work_date,s.minutes,
    CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END AS status
-   FROM work_submissions s JOIN project_tasks t ON t.id=s.task_id JOIN project_phases h ON h.id=t.phase_id
+   FROM work_submissions s"+WorkSubmissionTargetJoin(c,t)+"
    JOIN projects p ON p.id=h.project_id JOIN employees e ON e.id=s.employee_id LEFT JOIN work_reviews r ON r.submission_id=s.id
    WHERE s.kind='Time' AND s.work_date BETWEEN $start AND $end AND ($employee IS NULL OR s.employee_id=$employee) AND ($project IS NULL OR p.id=$project)
    UNION ALL
