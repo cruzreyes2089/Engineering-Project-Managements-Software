@@ -292,6 +292,13 @@ internal static class ProductionStorageBoundaryTests
    var customFile=Path.Combine(folderPath,"Custom Deliverables","existing.txt");File.WriteAllText(customFile,"preserve");
    folderService.ProvisionConfiguredFoldersAfterStart(folderProject);
    check(File.ReadAllText(customFile)=="preserve","automatic provisioning retry preserves existing files");
+   var preferencePath=Path.Combine(startupData,"folder-preferences","000001.json");
+   var preferenceBytes=File.ReadAllBytes(preferencePath);
+   File.AppendAllText(preferencePath," ");
+   Refuse(()=>folderService.ReadConfiguredFolderPreferences(),"modified folder preferences fail audit binding");
+   File.WriteAllBytes(preferencePath,preferenceBytes);
+   check(folderService.ReadConfiguredFolderPreferences().Automatic,"original verified preferences recover after fixture tamper test");
+
 
 
    firstReopen.Service.Logout();
