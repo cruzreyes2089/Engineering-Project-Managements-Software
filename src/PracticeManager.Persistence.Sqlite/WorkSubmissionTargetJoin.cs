@@ -10,7 +10,7 @@ public sealed partial class LocalPractice
   var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
   if(schema is DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version)
   {
-   if(Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0)throw new InvalidOperationException("Direct ledger candidate must remain isolated.");
+   if(Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0&&(schema!=53||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=ProductionWorkspaceIdentityCandidate.ApplicationId))throw new InvalidOperationException("Unexpected direct ledger identity.");
    return " JOIN direct_work_common_ledger h ON h.submission_id=s.id ";
   }
   return " JOIN (SELECT w.id AS task_id,p.project_id,w.scope_change_id,w.title AS activity FROM project_tasks w JOIN project_phases p ON p.id=w.phase_id) h ON h.task_id=s.task_id ";

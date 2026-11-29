@@ -25,12 +25,12 @@ public sealed partial class LocalPractice
   {
    if(binding!=FolderPlacementPrefix+flat&&binding!=FolderPlacementPrefix+annual)throw new ArgumentException("Project folder location binding requires review.");
    var byYear=annual!=flat&&binding==FolderPlacementPrefix+annual;
-   var path=ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,byYear,root);
+   var path=ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,byYear,root,qualifiedSchema53);
    if(path==null&&completed)throw new ArgumentException("Recorded project folder unavailable. Restore or reconcile its location before retrying.");
    return(byYear,path,root);
   }
-  var flatPath=ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,false,root);
-  var annualPath=annual==flat?null:ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,true,root);
+  var flatPath=ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,false,root,qualifiedSchema53);
+  var annualPath=annual==flat?null:ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,true,root,qualifiedSchema53);
   if(flatPath!=null&&annualPath!=null)throw new ArgumentException("Multiple verified project folders require review.");
   if(flatPath!=null)return(false,flatPath,root);
   if(annualPath!=null)return(true,annualPath,root);
@@ -94,7 +94,7 @@ public sealed partial class LocalPractice
   if(automatic&&(!latest.Automatic||current.State!="Active"||!ConflictCleared(connection,transaction,project)))throw new ArgumentException("Automatic setup requires current authorized active project.");
   var currentPlacement=ReadProjectFolderPlacement(connection,transaction,project,number);
   if(currentPlacement.ByYear!=byYear||currentPlacement.Root!=root)throw new ArgumentException("Project folder location changed. Reload.");
-  var result=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(layout,identity,number,frozen,latest.Template,byYear,root);
+  var result=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(layout,identity,number,frozen,latest.Template,byYear,root,qualifiedSchema53);
   if(sessionGeneration!=generation||Require(connection,transaction,"Projects.Setup")!=actor)
    throw new UnauthorizedAccessException("Folder outcome requires reconciliation.");
   Audit(connection,transaction,actor,"ProductionFixtureFolderSetupCompleted","Project",project);

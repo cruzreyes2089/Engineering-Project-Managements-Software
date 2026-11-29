@@ -82,9 +82,9 @@ internal static class DirectWorkLedgerMigrationCandidate
   }
   finally{Exec(c,null,"PRAGMA foreign_keys=ON");if(Count(c,null,"PRAGMA foreign_keys")!=1)throw new InvalidOperationException("Foreign-key enforcement could not be restored.");}
  }
- internal static void Verify(SqliteConnection c,SqliteTransaction t)
+ internal static void Verify(SqliteConnection c,SqliteTransaction t,int expectedApplicationId=0)
  {
-  if(Count(c,t,"PRAGMA user_version") is not (Version or ProposalIntakeMigrationCandidate.Version)||Count(c,t,"PRAGMA application_id")!=0)throw new ArgumentException("Isolated direct ledger candidate required.");
+  if(Count(c,t,"PRAGMA user_version") is not (Version or ProposalIntakeMigrationCandidate.Version)||Count(c,t,"PRAGMA application_id")!=expectedApplicationId)throw new ArgumentException("Isolated direct ledger candidate required.");
   foreach(var (name,sql) in new[]{("direct_work_common_ledger",Projection),("direct_work_submission_guard",DirectGuard),("invoice_source_guard",CommonInvoiceGuard),("work_invalidation_insert_guard",CommonInvalidationGuard),("work_replacement_insert_guard",PlannedReplacementGuard),("direct_work_replacement_guard",DirectReplacementGuard),("project_lifecycle_insert_guard",CommonCloseGuard)})
   {
    using var q=Q(c,t,"SELECT sql FROM sqlite_schema WHERE name=$n");q.Parameters.AddWithValue("$n",name);if(q.ExecuteScalar() is not string actual||actual!=sql)throw new InvalidOperationException("Direct ledger guard changed.");

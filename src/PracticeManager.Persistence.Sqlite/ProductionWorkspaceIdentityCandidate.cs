@@ -12,14 +12,28 @@ internal static class ProductionWorkspaceIdentityCandidate
  internal const int ApplicationId=0x43524350; // CRCP
  internal const int RecoveryApplicationId=0x43524352; // CRCR
  // Recovery copies retain origin identity but never qualify as a live workspace.
- internal static void VerifyRecoveryIdentity(SqliteConnection c,SqliteTransaction? tx,string expected)
+ internal static void VerifyRecoveryIdentity(SqliteConnection c,SqliteTransaction? tx,string expected,bool allow53=false)
  {
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"))!=RecoveryApplicationId||
-     Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")) is not (47 or 50)||
+     !SupportedSchema(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")),allow53)||
      Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM production_workspace_identity"))!=1||
      Scalar(c,tx,"SELECT workspace_id FROM production_workspace_identity WHERE singleton=1") is not string actual||actual!=expected)
    throw new ArgumentException("Recovery copy belongs to a different workspace or format.");
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==50)_=LocalPractice.VerifyFirmComplianceLayout(c,tx);
+  if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==53)VerifyQualifiedLayout(c,tx);
+ }
+ static bool SupportedSchema(long schema,bool allow53)=>schema is 47 or 50||(allow53&&schema==53);
+ static void VerifyQualifiedLayout(SqliteConnection c,SqliteTransaction? tx)
+ {
+  if(tx==null){using var read=c.BeginTransaction(deferred:true);VerifyQualifiedLayout(c,read);return;}
+  var app=(int)Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"));
+  if(app is not (ApplicationId or RecoveryApplicationId))throw new ArgumentException("Qualified workspace identity required.");
+  DirectWorkLedgerMigrationCandidate.Verify(c,tx,app);ProposalIntakeMigrationCandidate.Verify(c,tx,app);
+  var table=Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM sqlite_schema WHERE name='firm_compliance_policy' AND type='table'"));
+  var events=Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action IN ('InitializeFirmComplianceStandard','InitializeFirmComplianceEnhanced')"));
+  if(table==0&&events==0)return;
+  if(table!=1||events!=1)throw new ArgumentException("Qualified firm policy evidence mismatch.");
+  _=LocalPractice.VerifyFirmComplianceLayout(c,tx);
  }
  const int BaseSchema=47;
  static string Marker(Guid id)=>MarkerPrefix+id.ToString("N");
@@ -55,15 +69,16 @@ internal static class ProductionWorkspaceIdentityCandidate
   layout.VerifyExistingPrivateDataLayout();
   if(ReadMarker(layout)!=expected)throw new ArgumentException("Production workspace marker changed.");
  }
- internal static void VerifyConnectionIdentity(SqliteConnection c,SqliteTransaction? tx,string expected)
+ internal static void VerifyConnectionIdentity(SqliteConnection c,SqliteTransaction? tx,string expected,bool allow53=false)
  {
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"))!=ApplicationId||
-     Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")) is not (47 or 50)||
+     !SupportedSchema(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")),allow53)||
      Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='production_workspace_identity'"))!=1||
      Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM production_workspace_identity"))!=1||
      Scalar(c,tx,"SELECT workspace_id FROM production_workspace_identity WHERE singleton=1") is not string actual||actual!=expected)
    throw new ArgumentException("Production database identity or schema changed.");
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==50)_=LocalPractice.VerifyFirmComplianceLayout(c,tx);
+  if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==53)VerifyQualifiedLayout(c,tx);
  }
  // Explicit schema-specific review for isolated upgrade/recovery qualification.
  // Normal startup and existing recovery routes retain their schema-47 gate.
@@ -119,7 +134,7 @@ internal static class ProductionWorkspaceIdentityCandidate
   VerifyMarkerAndLayout(layout,expectedIdentity);
   return layout;
  }
- internal static string VerifyExisting(ProductionStorageBoundary layout)
+ internal static string VerifyExisting(ProductionStorageBoundary layout,bool allow53=false)
  {
   layout.VerifyExistingPrivateDataLayout();
   var id=ReadMarker(layout);
@@ -127,7 +142,7 @@ internal static class ProductionWorkspaceIdentityCandidate
   LocalStoragePath.FilePath(layout.DatabasePath,mustExist:true,rejectSidecars:true);
   using var c=Connection(layout.DatabasePath,SqliteOpenMode.ReadOnly);
   using var tx=c.BeginTransaction(deferred:true);
-  VerifyConnectionIdentity(c,tx,id);
+  VerifyConnectionIdentity(c,tx,id,allow53);
   VerifyConfiguredRoots(c,tx,layout);
   tx.Commit();
   layout.VerifyExistingPrivateDataLayout();

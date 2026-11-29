@@ -32,10 +32,10 @@ internal static class ProductionProjectFolderCreationCandidate
   if(!actual.SequenceEqual(expected))throw new ArgumentException("Project directory identity requires review.");
  }
  // Read-only lookup: never create or adopt an unmarked directory.
- internal static string? ReadVerifiedFolder(ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,bool byYear=false,string? approvedRoot=null)
+ internal static string? ReadVerifiedFolder(ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,bool byYear=false,string? approvedRoot=null,bool qualified=false)
  {
   var current=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,layout.ProjectRoot,layout.BackupRoot);
-  if(current.DatabasePath!=layout.DatabasePath||ProductionWorkspaceIdentityCandidate.VerifyExisting(current)!=expectedWorkspaceId)
+  if(current.DatabasePath!=layout.DatabasePath||ProductionWorkspaceIdentityCandidate.VerifyExisting(current,qualified)!=expectedWorkspaceId)
    throw new ArgumentException("Workspace identity changed; folder lookup stopped.");
   var storage=approvedRoot==null?layout:ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,approvedRoot,layout.BackupRoot);
   VerifyDirectory(storage.ProjectRoot);
@@ -55,7 +55,7 @@ internal static class ProductionProjectFolderCreationCandidate
   {
    var current=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,layout.ProjectRoot,layout.BackupRoot);
    if(current.DatabasePath!=layout.DatabasePath||
-      ProductionWorkspaceIdentityCandidate.VerifyExisting(current)!=expectedWorkspaceId)
+      ProductionWorkspaceIdentityCandidate.VerifyExisting(current,qualified)!=expectedWorkspaceId)
     throw new ArgumentException("Workspace identity changed; folder setup stopped.");
   }
   VerifyWorkspace();

@@ -12,14 +12,14 @@ public sealed partial class LocalPractice
   get
   {
    using var c=Open();using var t=c.BeginTransaction(deferred:true);
-   if(productionFixtureLayout!=null||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=ProposalIntakeMigrationCandidate.Version)return false;
+   if((productionFixtureLayout!=null&&!qualifiedSchema53)||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=ProposalIntakeMigrationCandidate.Version)return false;
    RequireProposalIntakeCandidate(c,t);return true;
   }
  }
  void RequireProposalIntakeCandidate(SqliteConnection c,SqliteTransaction t)
  {
-  if(productionFixtureLayout!=null)throw new UnauthorizedAccessException("Disposable proposal intake candidate required.");
-  ProposalIntakeMigrationCandidate.Verify(c,t);
+  if(productionFixtureLayout!=null&&!qualifiedSchema53)throw new UnauthorizedAccessException("Qualified proposal intake workspace required.");
+  ProposalIntakeMigrationCandidate.Verify(c,t,qualifiedSchema53?ProductionWorkspaceIdentityCandidate.ApplicationId:0);
  }
  static (string Title,string Site,string Description,long? Cents) ValidateIntake(ProposalIntakeInput input)
  {

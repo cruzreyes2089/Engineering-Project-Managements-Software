@@ -20,14 +20,14 @@ public sealed partial class LocalPractice
   {
    using var c=Open();using var t=c.BeginTransaction(deferred:true);
    var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
-   if(productionFixtureLayout!=null||schema is not (DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version))return false;
+   if((productionFixtureLayout!=null&&!qualifiedSchema53)||schema is not (DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version))return false;
    RequireDirectLedgerCandidate(c,t);return true;
   }
  }
  void RequireDirectLedgerCandidate(SqliteConnection c,SqliteTransaction t)
  {
-  if(productionFixtureLayout!=null)throw new UnauthorizedAccessException("Disposable direct work candidate required.");
-  DirectWorkLedgerMigrationCandidate.Verify(c,t);
+  if(productionFixtureLayout!=null&&!qualifiedSchema53)throw new UnauthorizedAccessException("Qualified direct work workspace required.");
+  DirectWorkLedgerMigrationCandidate.Verify(c,t,qualifiedSchema53?ProductionWorkspaceIdentityCandidate.ApplicationId:0);
  }
  public long GrantDirectWorkCandidate(long project,long employee,long? scope,DateOnly from,DateOnly? through,string reason)
  {
