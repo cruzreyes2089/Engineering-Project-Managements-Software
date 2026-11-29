@@ -40,30 +40,37 @@ public sealed partial class LocalPractice
   while(r.Read()){if(rows.Count==500)throw new ArgumentException("Too many accessible projects.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),ReadOptionalId(r,3),ReadPlanDate(r.GetString(4)),r.IsDBNull(5)?null:ReadPlanDate(r.GetString(5))));}
   return rows.AsReadOnly();
  }
- internal long SubmitDirectTimeCandidate(DirectTimeInput input)
+ internal long SubmitDirectTimeCandidate(DirectTimeInput input)=>SubmitDirectTimeCandidateCore(input,null);
+ internal long ReplaceDirectTimeCandidate(long original,DirectTimeInput input)
+ {
+  if(original<=0)throw new ArgumentException("Select original direct work.");
+  return SubmitDirectTimeCandidateCore(input,original);
+ }
+ long SubmitDirectTimeCandidateCore(DirectTimeInput input,long? original)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireDirectLedgerCandidate(c,t);var employee=OwnEmployee(c,t);var actor=Require(c,t,"Work.Own");
   if(input.OperationKey==Guid.Empty||input.Date==DateOnly.MinValue||input.Date>DateOnly.FromDateTime(DateTime.Today)||input.Minutes is <1 or >1440)throw new ArgumentException("Valid work date, operation and duration required.");
   var activity=Validation.Text(input.Activity,200,"Activity",true);var note=Validation.Text(input.Description,1000,"Work description",true);
   var key=input.OperationKey.ToString("D");var date=PlanDate(input.Date);
-  using(var q=Command(c,t,@"SELECT s.id,s.employee_id,s.submitted_by,s.kind,s.work_date,s.minutes,s.description,d.access_id,d.activity FROM work_submissions s LEFT JOIN direct_work_activities d ON d.id=s.direct_activity_id WHERE s.operation_key=$k",("$k",key)))
+  using(var q=Command(c,t,@"SELECT s.id,s.employee_id,s.submitted_by,s.kind,s.work_date,s.minutes,s.description,d.access_id,d.activity,s.replaces_submission_id FROM work_submissions s LEFT JOIN direct_work_activities d ON d.id=s.direct_activity_id WHERE s.operation_key=$k",("$k",key)))
   using(var row=q.ExecuteReader())
   {
    if(row.Read())
    {
-    if(row.IsDBNull(7)||row.GetInt64(1)!=employee||row.GetInt64(2)!=actor||row.GetString(3)!="Time"||row.GetString(4)!=date||row.GetInt32(5)!=input.Minutes||row.GetString(6)!=note||row.GetInt64(7)!=input.AccessId||!string.Equals(row.GetString(8),activity,StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Operation conflict.");
+    if(row.IsDBNull(7)||row.GetInt64(1)!=employee||row.GetInt64(2)!=actor||row.GetString(3)!="Time"||row.GetString(4)!=date||row.GetInt32(5)!=input.Minutes||row.GetString(6)!=note||row.GetInt64(7)!=input.AccessId||!string.Equals(row.GetString(8),activity,StringComparison.OrdinalIgnoreCase)||ReadOptionalId(row,9)!=original)throw new ArgumentException("Operation conflict.");
     return row.GetInt64(0);
    }
   }
   if(Scalar(c,t,"SELECT id FROM overhead_time WHERE operation_key=$k",("$k",key))!=null)throw new ArgumentException("Operation conflict.");
   if(Convert.ToInt64(Scalar(c,t,@"SELECT count(*) FROM direct_work_access_current g WHERE g.id=$i AND g.employee_id=$e AND $d BETWEEN g.valid_from AND coalesce(g.valid_until,'9999-12-31') AND date('now','localtime') BETWEEN g.valid_from AND coalesce(g.valid_until,'9999-12-31')",("$i",input.AccessId),("$e",employee),("$d",date)))!=1)
    throw new ArgumentException("Select a currently authorized project and scope.");
+  if(original.HasValue&&Convert.ToInt64(Scalar(c,t,@"SELECT count(*) FROM work_submissions s JOIN direct_work_activities d ON d.id=s.direct_activity_id JOIN work_reviews r ON r.submission_id=s.id WHERE s.id=$o AND s.employee_id=$e AND s.submitted_by=$a AND s.kind='Time' AND s.work_date=$d AND d.access_id=$i AND d.activity=$n COLLATE NOCASE AND (r.decision='Rejected' OR EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id)) AND (r.decision='Approved' OR NOT EXISTS(SELECT 1 FROM work_billing_classifications b WHERE b.submission_id=s.id)) AND NOT EXISTS(SELECT 1 FROM work_submissions x WHERE x.replaces_submission_id=s.id) AND (NOT EXISTS(SELECT 1 FROM invoice_draft_lines l WHERE l.source_id=s.id) OR EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id AND z.allocation_review_hash IS NOT NULL))",("$o",original),("$e",employee),("$a",actor),("$d",date),("$i",input.AccessId),("$n",activity)))!=1)throw new ArgumentException("Own rejected or invalidated direct work, original activity and date, and no prior replacement required.");
   var existing=Convert.ToInt64(Scalar(c,t,"SELECT coalesce((SELECT minutes FROM combined_daily_time WHERE employee_id=$e AND work_date=$d),0)",("$e",employee),("$d",date)));
   if(existing+input.Minutes>1440)throw new ArgumentException("Daily time exceeds 24 hours.");
   var target=Scalar(c,t,"SELECT id FROM direct_work_activities WHERE access_id=$i AND activity=$n COLLATE NOCASE",("$i",input.AccessId),("$n",activity));
   if(target==null){Exec(c,t,"INSERT INTO direct_work_activities(access_id,activity,actor_id) VALUES($i,$n,$a)",("$i",input.AccessId),("$n",activity),("$a",actor));target=Last(c,t);}
-  Exec(c,t,@"INSERT INTO work_submissions(operation_key,employee_id,direct_activity_id,kind,work_date,minutes,description,submitted_by,submitted_utc) VALUES($k,$e,$i,'Time',$d,$m,$n,$a,$u)",("$k",key),("$e",employee),("$i",target),("$d",date),("$m",input.Minutes),("$n",note),("$a",actor),("$u",UtcNow()));
-  var id=Last(c,t);Audit(c,t,actor,"SubmitDirectTime","WorkSubmission",id);t.Commit();return id;
+  Exec(c,t,@"INSERT INTO work_submissions(operation_key,employee_id,direct_activity_id,kind,work_date,minutes,description,submitted_by,submitted_utc,replaces_submission_id) VALUES($k,$e,$i,'Time',$d,$m,$n,$a,$u,$o)",("$k",key),("$e",employee),("$i",target),("$d",date),("$m",input.Minutes),("$n",note),("$a",actor),("$u",UtcNow()),("$o",original));
+  var id=Last(c,t);Audit(c,t,actor,original.HasValue?"ReplaceDirectTime":"SubmitDirectTime","WorkSubmission",id);t.Commit();return id;
  }
  // Review and billing projections deliberately remain separately permissioned.
  internal IReadOnlyList<DirectReviewRow> ReadDirectReviewCandidate(DateOnly start,DateOnly end,bool pendingOnly=true)
