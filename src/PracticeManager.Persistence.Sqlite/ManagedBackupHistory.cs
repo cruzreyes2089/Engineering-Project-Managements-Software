@@ -77,7 +77,11 @@ public sealed partial class LocalPractice
   if(generation!=sessionGeneration||RequireManagedBackupAccess()!=actor)throw new UnauthorizedAccessException();
   return root;
  }
- public ManagedBackupReceipt CreateManagedBackup()=>CreateManagedBackupCore(false);
+ public ManagedBackupReceipt CreateManagedBackup()
+ {
+  using var lease=AcquireManagedBackupOperation();
+  return CreateManagedBackupCore(false);
+ }
  internal ManagedBackupReceipt CreateManagedBackupCore(bool automatic)
  {
   var actor=RequireManagedBackupAccess();var generation=sessionGeneration;
@@ -104,6 +108,7 @@ public sealed partial class LocalPractice
  // administrator, unlock an expired session, or run with a substitute identity.
  public ManagedBackupReceipt? CreateManagedBackupIfDue()
  {
+  using var lease=AcquireManagedBackupOperation();
   var policy=ReadManagedBackupSchedule();
   var history=ReadManagedBackupHistory();var last=history.FirstOrDefault(x=>x.RetirementState=="Active");
   var now=DateTimeOffset.UtcNow;
