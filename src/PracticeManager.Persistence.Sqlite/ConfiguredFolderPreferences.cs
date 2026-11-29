@@ -6,7 +6,7 @@ namespace PracticeManager.Persistence;
 
 public sealed record ProjectFolderOverride(long ProjectId,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template);
 public sealed record EffectiveProjectFolderPreferences(int Revision,bool InheritsCompany,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template);
-public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace,IReadOnlyList<string>? Phases=null,IReadOnlyList<string>? Activities=null,IReadOnlyList<ProjectFolderOverride>? ProjectOverrides=null,bool OrganizeByYear=true);
+public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace,IReadOnlyList<string>? Phases=null,IReadOnlyList<string>? Activities=null,IReadOnlyList<ProjectFolderOverride>? ProjectOverrides=null,bool OrganizeByYear=true,string? AdministrativeRoot=null,bool AutomaticAdministrativeFolders=true);
 public sealed partial class LocalPractice
 {
  // Preferences do not change the reviewed root or relocate any existing folder.
@@ -128,7 +128,8 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);
   try{RequireAdministration(c,t);}catch(UnauthorizedAccessException){RequireProjectView(c,t);Require(c,t,"Projects.Setup");}
-  return LoadFolderPreferences(c,t);
+  var result=LoadFolderPreferences(c,t);
+  return Can("Administration.Manage")?result:result with{AdministrativeRoot=null,AutomaticAdministrativeFolders=false};
  }
  public string ReadConfiguredProjectRoot()
  {
@@ -143,6 +144,8 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
   var candidate=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,proposed,layout.BackupRoot);
+  foreach(var root in AdministrativeRootHistory(c,t))
+   if(ProjectFolderPolicy.Overlaps(root,candidate.ProjectRoot))throw new ArgumentException("Proposed project root overlaps administrative storage.");
   if(ProjectFolderPolicy.Overlaps(layout.ProjectRoot,candidate.ProjectRoot))throw new ArgumentException("Choose a separate new project directory, not the current root or its parent or child.");
   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(candidate.ProjectRoot))throw new ArgumentException("New project root requires permissions review.");
   if(Directory.EnumerateFileSystemEntries(candidate.ProjectRoot).Any())throw new ArgumentException("Select an empty new project directory; existing content requires separate migration review.");
@@ -176,7 +179,7 @@ public sealed partial class LocalPractice
   {stream.Write(bytes);stream.Flush(true);}
   Audit(c,t,actor,"SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)),"Firm",1);
   var read=LoadFolderPreferences(c,t);
-  if(read.Revision!=next.Revision||read.Automatic!=next.Automatic||read.OrganizeByYear!=next.OrganizeByYear||!read.Template.SequenceEqual(next.Template)||!read.Phases!.SequenceEqual(next.Phases??PlanningSuggestions.Phases)||!read.Activities!.SequenceEqual(next.Activities??PlanningSuggestions.Activities))throw new InvalidOperationException("Company preference readback failed.");
+  if(read.Revision!=next.Revision||read.Automatic!=next.Automatic||read.OrganizeByYear!=next.OrganizeByYear||read.AdministrativeRoot!=next.AdministrativeRoot||read.AutomaticAdministrativeFolders!=next.AutomaticAdministrativeFolders||!read.Template.SequenceEqual(next.Template)||!read.Phases!.SequenceEqual(next.Phases??PlanningSuggestions.Phases)||!read.Activities!.SequenceEqual(next.Activities??PlanningSuggestions.Activities))throw new InvalidOperationException("Company preference readback failed.");
   if(!JsonSerializer.SerializeToUtf8Bytes(read.ProjectOverrides??Array.Empty<ProjectFolderOverride>()).SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(next.ProjectOverrides??Array.Empty<ProjectFolderOverride>())))throw new InvalidOperationException("Project folder preference readback failed.");
   t.Commit();return read;
  }
