@@ -59,9 +59,10 @@ internal static class InstalledSchema53Tests
   var pdf="%PDF-1.7\nSynthetic external issued document\n%%EOF"u8.ToArray();
   var document=upgraded.RegisterIssuedProposalPdf(proposal,1,hash,"original.pdf",pdf,true);
   var day=DateOnly.FromDateTime(DateTime.Today);
-  var access=upgraded.GrantDirectWorkCandidate(project,employee,null,day,null,"Synthetic access");
   var worker=LocalPractice.OpenQualifiedUpgradeFixture(layout,opened.Identity);
+  try{upgraded.GrantDirectWorkCandidate(project,employee,null,day,null,"Synthetic premature access");throw new Exception("FAIL: access before required password change");}catch(ArgumentException){check(true,"qualified employee must change temporary password before project access");}
   check(worker.ChangeRequiredPassword("upgrade-worker","Synthetic-upgrade-temp-0001","Synthetic-upgrade-password-0001")&&worker.Login("upgrade-worker","Synthetic-upgrade-password-0001"),"qualified installed-layout employee authenticated");
+  var access=upgraded.GrantDirectWorkCandidate(project,employee,null,day,null,"Synthetic access");
   var actual=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),access,"Structural design",day,90,"Synthetic direct time"));
   check(worker.ReadMySubmissions(day,day).Single().IsDirectActivity&&upgraded.ReviewWork(actual,true,"Synthetic approved")=="Approved","qualified workspace records and reviews direct time without tasks");
   worker.Logout();
