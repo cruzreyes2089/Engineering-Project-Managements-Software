@@ -23,7 +23,7 @@ internal sealed class EmployeeRequestsWindow:Window
    var p=new DockPanel();var bar=new WrapPanel();foreach(var (label,action) in actions)WorkWindowFields.Button(bar,label,()=>Run(action));
    WorkWindowFields.Button(bar,"Refresh",()=>Run(Refresh));DockPanel.SetDock(bar,Dock.Top);p.Children.Add(bar);p.Children.Add(grid);return p;
   }
-  WorkWindowFields.Columns(schedules,("Requested effective date","Effective"),("First cycle Monday","Anchor"),("Schedule hours","Hours"),("Status","State"),("Decision comments","Note"));
+  WorkWindowFields.Columns(schedules,("Requested effective date","Effective"),("First cycle Monday","Anchor"),("Schedule hours","Hours"),("Daily hours (Mon–Sun)","Daily"),("Status","State"),("Decision comments","Note"));
   WorkWindowFields.Columns(leave,("Leave type","Category"),("Start","Start"),("End","End"),("Estimated hours","Hours"),("Status","State"),("Comments","Note"));
   if(employee==null)
   {
@@ -55,6 +55,7 @@ internal sealed class EmployeeRequestsWindow:Window
  {
   public DateOnly Effective=>Request.Input.EffectiveOn;public DateOnly Anchor=>Request.Input.CycleMonday;
   public string Hours=>string.Join(" / ",Request.Input.DailyMinutes.Chunk(7).Select(x=>(x.Sum()/60m).ToString("0.##")+" h"));
+  public string Daily=>string.Join(" / ",Request.Input.DailyMinutes.Chunk(7).Select(w=>string.Join(", ",w.Select(m=>(m/60m).ToString("0.##")))));
   public string State=>Request.State;public string Note=>Request.DecisionNote;
  }
  sealed record LeaveDisplay(EmployeeLeaveRequest Request)
