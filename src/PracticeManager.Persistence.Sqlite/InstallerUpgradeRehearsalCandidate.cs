@@ -16,7 +16,7 @@ internal static class InstallerUpgradeRehearsalCandidate
  {stream.Position=0;return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();}
  internal static Result Run(string syntheticSource,string expectedSourceHash,string protectedStagingParent,int targetSchema)
  {
-  Require(OperatingSystem.IsWindows()&&targetSchema is >=47 and <=49);
+  Require(OperatingSystem.IsWindows()&&(targetSchema is >=47 and <=49 or 52));
   Require(expectedSourceHash.Length==64&&expectedSourceHash.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f'));
   var source=LocalStoragePath.FilePath(syntheticSource,mustExist:true,rejectSidecars:true);
   var parent=LocalStoragePath.DirectoryPath(protectedStagingParent);
@@ -49,25 +49,30 @@ internal static class InstallerUpgradeRehearsalCandidate
    using var q=db.CreateCommand();
    q.CommandText="PRAGMA trusted_schema=OFF";q.ExecuteNonQuery();
    q.CommandText="PRAGMA user_version";initial=Convert.ToInt32(q.ExecuteScalar());
-   Require(initial is >=47 and <=49&&targetSchema>=initial);
+   Require(targetSchema==52?initial is 47 or 50:initial is >=47 and <=49&&targetSchema>=initial);
    q.CommandText="PRAGMA integrity_check";using(var rows=q.ExecuteReader())Require(rows.Read()&&rows.GetString(0)=="ok"&&!rows.Read());
    q.CommandText="PRAGMA foreign_key_check";using(var rows=q.ExecuteReader())Require(!rows.Read());
    using(var t=db.BeginTransaction(deferred:false))
    {
     q.Transaction=t;
     q.CommandText="SELECT count(*) FROM firms";Require(Convert.ToInt64(q.ExecuteScalar())==1);
-    if(initial>=48){EffortBudgetMigrationCandidate.VerifyLayout(db,t);_=EffortBudgetStore.VerifyDatabase(db,t);}
+    if(initial is 48 or 49){EffortBudgetMigrationCandidate.VerifyLayout(db,t);_=EffortBudgetStore.VerifyDatabase(db,t);}
+    if(initial==50)_=LocalPractice.VerifyFirmComplianceLayout(db,t);
     if(initial==49){DocumentRegisterMigrationCandidate.VerifyLayout(db,t);_=DocumentRegisterVerification.Verify(db,t);}
     var before=DatabasePreservationWitness.Capture(db,t,initial,false);
-    if(initial==47&&targetSchema>=48)_=EffortBudgetMigrationCandidate.Apply(db,t);
-    if(initial<=48&&targetSchema==49)_=DocumentRegisterMigrationCandidate.Apply(db,t);
+    if(targetSchema==52)_=DirectWorkTargetMigrationCandidate.Apply(db,t);
+    else{if(initial==47&&targetSchema>=48)_=EffortBudgetMigrationCandidate.Apply(db,t);
+    if(initial<=48&&targetSchema==49)_=DocumentRegisterMigrationCandidate.Apply(db,t);}
     if(initial==targetSchema)Require(DatabasePreservationWitness.Capture(db,t,initial,false)==before);
-    q.CommandText="PRAGMA user_version";Require(Convert.ToInt32(q.ExecuteScalar())==targetSchema);
+    q.CommandText="PRAGMA user_version";Require(Convert.ToInt32(q.ExecuteScalar())==(targetSchema==52?51:targetSchema));
     q.CommandText="PRAGMA foreign_key_check";using(var rows=q.ExecuteReader())Require(!rows.Read());
     t.Commit();
     q.Transaction=null;
    }
+   if(targetSchema==52){DirectWorkLedgerMigrationCandidate.Apply(db);using var verification=db.BeginTransaction(deferred:true);DirectWorkLedgerMigrationCandidate.Verify(db,verification);verification.Commit();}
+   q.CommandText="PRAGMA user_version";Require(Convert.ToInt32(q.ExecuteScalar())==targetSchema);
    q.CommandText="PRAGMA integrity_check";using(var rows=q.ExecuteReader())Require(rows.Read()&&rows.GetString(0)=="ok"&&!rows.Read());
+   q.CommandText="PRAGMA foreign_key_check";using(var rows=q.ExecuteReader())Require(!rows.Read());
   }
   _=LocalStoragePath.FilePath(source,mustExist:true,rejectSidecars:true);
   Require(input.Length==length&&Hash(input)==expectedSourceHash);
