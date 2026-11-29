@@ -6,7 +6,7 @@ namespace PracticeManager.Persistence;
 
 public sealed record ProjectFolderOverride(long ProjectId,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template);
 public sealed record EffectiveProjectFolderPreferences(int Revision,bool InheritsCompany,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template);
-public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace,IReadOnlyList<string>? Phases=null,IReadOnlyList<string>? Activities=null,IReadOnlyList<ProjectFolderOverride>? ProjectOverrides=null);
+public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace,IReadOnlyList<string>? Phases=null,IReadOnlyList<string>? Activities=null,IReadOnlyList<ProjectFolderOverride>? ProjectOverrides=null,bool OrganizeByYear=true);
 public sealed partial class LocalPractice
 {
  // Preferences do not change the reviewed root or relocate any existing folder.
@@ -148,13 +148,13 @@ public sealed partial class LocalPractice
   if(Directory.EnumerateFileSystemEntries(candidate.ProjectRoot).Any())throw new ArgumentException("Select an empty new project directory; existing content requires separate migration review.");
   return(layout.ProjectRoot,candidate.ProjectRoot,Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM projects")));
  }
- public ConfiguredFolderPreferences SaveConfiguredFolderPreferences(int expectedRevision,bool automatic,IReadOnlyList<ProjectFolderTemplateItem> template)
+ public ConfiguredFolderPreferences SaveConfiguredFolderPreferences(int expectedRevision,bool automatic,IReadOnlyList<ProjectFolderTemplateItem> template,bool? organizeByYear=null)
  {
   var frozen=template.ToArray();_=ProjectFolderTemplate.Preview(frozen);
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
   var prior=LoadFolderPreferences(c,t);
   if(prior.Revision!=expectedRevision||prior.Revision>=1000)throw new ArgumentException("Folder settings changed or require review. Reload.");
-  var next=prior with{Revision=prior.Revision+1,Automatic=automatic,Template=Array.AsReadOnly(frozen)};
+  var next=prior with{Revision=prior.Revision+1,Automatic=automatic,Template=Array.AsReadOnly(frozen),OrganizeByYear=organizeByYear??prior.OrganizeByYear};
   return PublishWorkflowPreferences(c,t,actor,next);
  }
  public ConfiguredFolderPreferences SaveConfiguredPlanningSuggestions(int expectedRevision,IReadOnlyList<string> phases,IReadOnlyList<string> activities)
@@ -176,7 +176,7 @@ public sealed partial class LocalPractice
   {stream.Write(bytes);stream.Flush(true);}
   Audit(c,t,actor,"SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)),"Firm",1);
   var read=LoadFolderPreferences(c,t);
-  if(read.Revision!=next.Revision||read.Automatic!=next.Automatic||!read.Template.SequenceEqual(next.Template)||!read.Phases!.SequenceEqual(next.Phases??PlanningSuggestions.Phases)||!read.Activities!.SequenceEqual(next.Activities??PlanningSuggestions.Activities))throw new InvalidOperationException("Company preference readback failed.");
+  if(read.Revision!=next.Revision||read.Automatic!=next.Automatic||read.OrganizeByYear!=next.OrganizeByYear||!read.Template.SequenceEqual(next.Template)||!read.Phases!.SequenceEqual(next.Phases??PlanningSuggestions.Phases)||!read.Activities!.SequenceEqual(next.Activities??PlanningSuggestions.Activities))throw new InvalidOperationException("Company preference readback failed.");
   if(!JsonSerializer.SerializeToUtf8Bytes(read.ProjectOverrides??Array.Empty<ProjectFolderOverride>()).SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(next.ProjectOverrides??Array.Empty<ProjectFolderOverride>())))throw new InvalidOperationException("Project folder preference readback failed.");
   t.Commit();return read;
  }
