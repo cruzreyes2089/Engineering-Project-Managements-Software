@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using System.Security.Cryptography;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
@@ -19,19 +21,24 @@ public sealed partial class LocalPractice
   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(dir))throw new ArgumentException("Folder preferences permissions require review.");
   return dir;
  }
- ConfiguredFolderPreferences LoadFolderPreferences()
+ ConfiguredFolderPreferences LoadFolderPreferences(SqliteConnection c,SqliteTransaction t)
  {
   var current=new ConfiguredFolderPreferences(0,false,ProjectFolderTemplate.Defaults,productionFixtureIdentity??throw new UnauthorizedAccessException("Configured workspace required."));
-  var dir=FolderPreferencesDirectory(false);if(dir==null)return current;
+  var digests=new List<string>();
+  using(var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action LIKE 'SaveConfiguredFolderPreferences:%' ORDER BY id"))
+  using(var rows=q.ExecuteReader())while(rows.Read())digests.Add(rows.GetString(0));
+  var dir=FolderPreferencesDirectory(false);if(dir==null){if(digests.Count!=0)throw new ArgumentException("Folder preferences history missing.");return current;}
   var files=Directory.EnumerateFileSystemEntries(dir).Take(1001).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
-  if(files.Length>1000)throw new ArgumentException("Folder preferences history requires review.");
+  if(files.Length>1000||files.Length!=digests.Count)throw new ArgumentException("Folder preferences history and audit require review.");
   foreach(var entry in files)
   {
    var path=LocalStoragePath.FilePath(entry,mustExist:true,rejectSidecars:true);
    if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(path)||Path.GetFileName(path)!=$"{current.Revision+1:D6}.json")throw new ArgumentException("Folder preferences history invalid.");
    using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
    if(stream.Length is <2 or >16384)throw new ArgumentException("Folder preferences record invalid.");
-   var stored=JsonSerializer.Deserialize<ConfiguredFolderPreferences>(stream)??throw new ArgumentException("Folder preferences record invalid.");
+   var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);
+   if(digests[current.Revision]!="SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)))throw new ArgumentException("Folder preferences audit digest mismatch.");
+   var stored=JsonSerializer.Deserialize<ConfiguredFolderPreferences>(bytes)??throw new ArgumentException("Folder preferences record invalid.");
    if(stored.Revision!=current.Revision+1||stored.Template==null||stored.Workspace!=current.Workspace)throw new ArgumentException("Folder preferences revision invalid.");
    _=ProjectFolderTemplate.Preview(stored.Template);
    current=stored with{Template=Array.AsReadOnly(stored.Template.ToArray())};
@@ -42,7 +49,7 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);
   try{RequireAdministration(c,t);}catch(UnauthorizedAccessException){RequireProjectView(c,t);Require(c,t,"Projects.Setup");}
-  return LoadFolderPreferences();
+  return LoadFolderPreferences(c,t);
  }
  public string ReadConfiguredProjectRoot()
  {
@@ -54,16 +61,18 @@ public sealed partial class LocalPractice
  {
   var frozen=template.ToArray();_=ProjectFolderTemplate.Preview(frozen);
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
-  var prior=LoadFolderPreferences();
+  var prior=LoadFolderPreferences(c,t);
   if(prior.Revision!=expectedRevision||prior.Revision>=1000)throw new ArgumentException("Folder settings changed or require review. Reload.");
   var next=new ConfiguredFolderPreferences(prior.Revision+1,automatic,Array.AsReadOnly(frozen),prior.Workspace);
   var dir=FolderPreferencesDirectory(true)!;
   var path=LocalStoragePath.FilePath(Path.Combine(dir,$"{next.Revision:D6}.json"),mustExist:false,mustBeNew:true,rejectSidecars:true);
+  var bytes=JsonSerializer.SerializeToUtf8Bytes(next);
   using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-  {stream.Write(JsonSerializer.SerializeToUtf8Bytes(next));stream.Flush(true);}
-  var read=LoadFolderPreferences();
+  {stream.Write(bytes);stream.Flush(true);}
+  Audit(c,t,actor,"SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)),"Firm",1);
+  var read=LoadFolderPreferences(c,t);
   if(read.Revision!=next.Revision||read.Automatic!=automatic||!read.Template.SequenceEqual(frozen))throw new InvalidOperationException("Folder preference readback failed.");
-  Audit(c,t,actor,"SaveConfiguredFolderPreferences","Firm",1);t.Commit();return read;
+  t.Commit();return read;
  }
  // Called only after start authorization commits. Failure is reported separately
  // and must never undo authorization or cause duplicate project creation.
