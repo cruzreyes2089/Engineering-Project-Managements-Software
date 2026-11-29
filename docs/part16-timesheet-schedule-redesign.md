@@ -18,3 +18,10 @@ Owner approved simplified manual timesheet, optional attendance, leave requests,
 5. Complete direct expense service and UI, confidential mileage, previously approved storage/agreement/workflow corrections, safe migration/backup and regression before a new qualified Windows installer. The current schema-53 installed candidate and synthetic test records remain unchanged. Do not merge or release production.
 
 No actual employee, leave, accounting or payroll records are introduced by this change.
+
+
+## Owner follow-up — missed clock-in / clock-out corrections
+
+Owner approved manager correction of missed clock events. Existing permissioned service already supports correcting a closed or open interval (missed end), reconstructing a completely missed closed interval, immutable revisions and void evidence. Retain Work.Review + Work.Correct and project/employee read guards, no self-correction, explicit reason and confirmation, overlap/future/stale checks and UTC evidence. Do not automatically alter project time, office allocations or payroll.
+
+This batch converts the manager review and entry UI to local computer time zone, with explicit offsets for ambiguous daylight-saving times and rejection of nonexistent wall times. Original and effective local timestamps remain distinguishable; UTC evidence unchanged. Employee may inspect their own correction revisions; cross-employee history denied. Regression cases added for ownership, local date filter and DST. Still required: employee-initiated persisted correction request and decision workflow, original/manual/void evidence in unified employee detail, optional company/employee timekeeping policy and protected pay-period correction review. Do not require employee clock events for ordinary design-firm timesheet use. No production migration or live employee data modified.
