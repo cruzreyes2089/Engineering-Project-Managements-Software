@@ -12,6 +12,11 @@ public sealed partial class LocalPractice
   ArgumentNullException.ThrowIfNull(input);
   using var c=Open();using var t=c.BeginTransaction(deferred:false);
   RequireWeeklyDraftCandidate(c,t);var employee=OwnEmployee(c,t);var actor=Require(c,t,"Work.Own");
+  if(string.Equals(input.Activity?.Trim(),"Mileage",StringComparison.OrdinalIgnoreCase)||original.HasValue&&ReadMileageEvidence(c,t,original.Value)!=null)throw new ArgumentException("Use the dedicated mileage entry or correction.");
+  var id=SubmitDirectExpenseCore(c,t,employee,actor,input,original);t.Commit();return id;
+ }
+ private long SubmitDirectExpenseCore(SqliteConnection c,SqliteTransaction t,long employee,long actor,DirectExpenseInput input,long? original)
+ {
   if(input.OperationKey==Guid.Empty||input.AccessId<=0||input.Date.Year<1900||input.Date>DateOnly.FromDateTime(DateTime.Today)||input.Amount<=0||input.Amount>9999999999.99m||decimal.Round(input.Amount,2)!=input.Amount||!ExpenseCategories.Contains(input.Category)||original is <=0)
    throw new ArgumentException("Enter an authorized project, actual date, positive USD cents and expense category.");
   var activity=Validation.Text(input.Activity,200,"Activity",true);
@@ -39,6 +44,6 @@ public sealed partial class LocalPractice
    Exec(c,t,@"INSERT INTO work_submissions(operation_key,employee_id,direct_activity_id,kind,work_date,amount_cents,category,description,submitted_by,submitted_utc,replaces_submission_id) VALUES($k,$e,$i,'Expense',$d,$c,$cat,$n,$a,$u,$o)",("$k",key),("$e",employee),("$i",target),("$d",date),("$c",cents),("$cat",input.Category),("$n",note),("$a",actor),("$u",UtcNow()),("$o",original));
   }
   catch(SqliteException ex) when(ex.SqliteErrorCode==19){throw new ArgumentException("Expense submission unavailable. Check access, date and previous records.",ex);}
-  var id=Last(c,t);Audit(c,t,actor,original.HasValue?"ReplaceDirectExpense":"SubmitDirectExpense","WorkSubmission",id);t.Commit();return id;
+  var id=Last(c,t);Audit(c,t,actor,original.HasValue?"ReplaceDirectExpense":"SubmitDirectExpense","WorkSubmission",id);return id;
  }
 }
