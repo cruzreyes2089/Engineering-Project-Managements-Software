@@ -16,12 +16,25 @@ public sealed partial class LocalPractice
  {
   if(Convert.ToString(Scalar(c,t,"SELECT status FROM clients WHERE id=$i",("$i",id)))!="Active")throw new ArgumentException("Select an active client.");
  }
- private static string NextNumber(SqliteConnection c,SqliteTransaction t,string sequence,string prefix)
+ // Annual numbering uses the local creation year. Full year keys keep
+ // proposal and project counters independent; old identifiers stay immutable.
+ // The caller holds the same immediate transaction as the record creation.
+ internal static string NextAnnualEngagementNumber(SqliteConnection c,SqliteTransaction t,string kind,int year)
  {
-  var n=Convert.ToInt64(Scalar(c,t,"SELECT next_value FROM sequences WHERE name=$n",("$n",sequence)));
-  if(n<=0||n==long.MaxValue)throw new InvalidOperationException("Number sequence unavailable.");
-  if(Exec(c,t,"UPDATE sequences SET next_value=next_value+1 WHERE name=$n",("$n",sequence))!=1)throw new InvalidOperationException("Number sequence unavailable.");
-  return prefix+"-"+n.ToString("D6",CultureInfo.InvariantCulture);
+  if(kind is not ("Proposal" or "Project"))throw new ArgumentException("Unknown annual number type.");
+  if(year is <2000 or >2099)throw new ArgumentException("Two-digit year numbering supports years 2000–2099.");
+  var key=kind+":"+year.ToString("D4",CultureInfo.InvariantCulture);
+  var prefix=(year%100).ToString("D2",CultureInfo.InvariantCulture)+"-";
+  // The table/column names are fixed allow-listed identifiers, never user SQL.
+  var table=kind=="Proposal"?"proposals":"projects";
+  var column=kind=="Proposal"?"proposal_no":"project_no";
+  var high=Convert.ToInt64(Scalar(c,t,$"SELECT coalesce(max(CAST(substr({column},4) AS INTEGER)),0) FROM {table} WHERE {column} GLOB $pattern",("$pattern",prefix+"[0-9][0-9][0-9][0-9]")));
+  Exec(c,t,"INSERT OR IGNORE INTO sequences(name,next_value) VALUES($n,$v)",("$n",key),("$v",high+1));
+  var n=Convert.ToInt64(Scalar(c,t,"SELECT next_value FROM sequences WHERE name=$n",("$n",key)));
+  if(n<=high||n<1)throw new InvalidOperationException("Annual number sequence requires review; existing identifiers were not changed.");
+  if(n>9999)throw new ArgumentException("Annual "+kind.ToLowerInvariant()+" number limit reached (9,999).");
+  if(Exec(c,t,"UPDATE sequences SET next_value=next_value+1 WHERE name=$n AND next_value=$v",("$n",key),("$v",n))!=1)throw new InvalidOperationException("Annual number sequence unavailable.");
+  return prefix+n.ToString("D4",CultureInfo.InvariantCulture);
  }
  public IReadOnlyList<ProposalSummary> SearchProposals(string search="")
  {
@@ -36,7 +49,7 @@ public sealed partial class LocalPractice
  public long CreateProposal(ProposalInput input)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=Require(c,t,"Engagements.Edit");Require(c,t,"Engagements.View");Require(c,t,"Clients.View");
-  ActiveClient(c,t,input.ClientId);var p=ValidateProposal(input);var number=NextNumber(c,t,"Proposal","P");
+  ActiveClient(c,t,input.ClientId);var p=ValidateProposal(input);var number=NextAnnualEngagementNumber(c,t,"Proposal",DateTime.Today.Year);
   Exec(c,t,"INSERT INTO proposals(proposal_no,client_id,title,site,scope,fee_cents,revision,state,created_by,created_utc) VALUES($n,$c,$title,$site,$scope,$fee,1,'Draft',$a,$u)",("$n",number),("$c",input.ClientId),("$title",p.Title),("$site",p.Site),("$scope",p.Scope),("$fee",p.Cents),("$a",actor),("$u",UtcNow()));
   var id=Last(c,t);Audit(c,t,actor,"Create","Proposal",id);t.Commit();return id;
  }
@@ -96,7 +109,7 @@ public sealed partial class LocalPractice
   Audit(c,t,actor,accepted?"RecordAccepted":"RecordRejected","Proposal",id);
   if(!accepted){t.Commit();return new("Rejected");}
   Exec(c,t,"INSERT INTO engagements(proposal_id,created_by,created_utc) VALUES($i,$a,$u)",("$i",id),("$a",actor),("$u",UtcNow()));var engagement=Last(c,t);Audit(c,t,actor,"Create","Engagement",engagement);
-  var number=NextNumber(c,t,"Project","PRJ");
+  var number=NextAnnualEngagementNumber(c,t,"Project",DateTime.Today.Year);
   Exec(c,t,"INSERT INTO projects(project_no,engagement_id,state,setup_state,created_by,created_utc) VALUES($n,$e,'Pending','NotStarted',$a,$u)",("$n",number),("$e",engagement),("$a",actor),("$u",UtcNow()));var project=Last(c,t);Audit(c,t,actor,"CreatePending","Project",project);
   t.Commit();return new("Accepted",project,number);
  }

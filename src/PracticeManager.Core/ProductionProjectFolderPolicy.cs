@@ -8,9 +8,14 @@ public static class ProductionProjectFolderPolicy
 {
  public static string ResolveProjectDirectory(ProductionStorageBoundary layout,string projectNumber)
  {
-  if(string.IsNullOrEmpty(projectNumber)||!projectNumber.StartsWith("PRJ-",StringComparison.Ordinal)||
-    !long.TryParse(projectNumber.AsSpan(4),NumberStyles.None,CultureInfo.InvariantCulture,out var n)||
-    n<=0||n==long.MaxValue||projectNumber!="PRJ-"+n.ToString("D6",CultureInfo.InvariantCulture))
+  // Historical PRJ numbers remain valid; new records use YY-NNNN.
+  bool legacy=!string.IsNullOrEmpty(projectNumber)&&projectNumber.StartsWith("PRJ-",StringComparison.Ordinal)&&
+    long.TryParse(projectNumber.AsSpan(4),NumberStyles.None,CultureInfo.InvariantCulture,out var n)&&
+    n>0&&n!=long.MaxValue&&projectNumber=="PRJ-"+n.ToString("D6",CultureInfo.InvariantCulture);
+  bool annual=projectNumber is {Length:7}&&projectNumber[2]=='-'&&
+    projectNumber.Take(2).All(char.IsAsciiDigit)&&projectNumber.Skip(3).All(char.IsAsciiDigit)&&
+    projectNumber.AsSpan(3).SequenceEqual("0000".AsSpan())==false;
+  if(!legacy&&!annual)
    throw new ArgumentException("Use the current assigned project number.");
   var root=ProjectFolderPolicy.ReviewRoot(layout.ProjectRoot,layout.DatabasePath);
   if(!OperatingSystem.IsWindows()||!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(root))

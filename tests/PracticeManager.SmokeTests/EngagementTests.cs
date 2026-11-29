@@ -16,8 +16,9 @@ internal static class EngagementTests
   var input=new ProposalInput(client,"Synthetic design","Synthetic site","Synthetic structural scope",1200m);
   Invalid(()=>s.CreateProposal(input with{Fee=1.001m}),"proposal rejects fractional cents");
   Invalid(()=>s.CreateProposal(input with{ClientId=999}),"proposal rejects missing client");
+  var yearPrefix=DateTime.Today.ToString("yy",System.Globalization.CultureInfo.InvariantCulture)+"-";
   var id=s.CreateProposal(input);var d=s.SearchProposals().Single();
-  check(d.Id==id&&d.State=="Draft"&&d.Number=="P-000001"&&d.Revision==1,"proposal draft persisted");
+  check(d.Id==id&&d.State=="Draft"&&d.Number==yearPrefix+"0001"&&d.Revision==1,"proposal draft persisted");
   s.EditProposal(id,d.Revision,input with{Fee=1300m});d=s.SearchProposals().Single();
   Invalid(()=>s.EditProposal(id,1,input),"stale draft revision denied");
   check(d.Revision==2&&d.Fee==1300m,"draft edit increments revision");
@@ -42,7 +43,7 @@ internal static class EngagementTests
   var peer=new LocalPractice(path);check(peer.Login("admin",pw),"second engagement session");
   var results=await Task.WhenAll(Task.Run(()=>s.RecordProposalDecision(id,hash,true,"Synthetic acceptance")),Task.Run(()=>peer.RecordProposalDecision(id,hash,true,"Synthetic acceptance")));
   check(results.Count(x=>x.Outcome=="Accepted")==1&&results.Count(x=>x.Outcome=="AlreadyAccepted")==1&&results.Select(x=>x.ProjectId).Distinct().Count()==1,"concurrent acceptance creates one project");
-  var project=s.SearchPendingProjects().Single();check(project.State=="Pending"&&project.SetupState=="NotStarted"&&project.ProposalId==id,"acceptance never authorizes start");
+  var project=s.SearchPendingProjects().Single();check(project.Number==yearPrefix+"0001","independent annual project sequence starts at one");check(project.State=="Pending"&&project.SetupState=="NotStarted"&&project.ProposalId==id,"acceptance never authorizes start");
   check(s.ReadClientCount()==1&&s.ReadProjectDashboardCounts()==(1L,0L),"dashboard counts actual pending project and client");
   check(project.ReportLabel==project.Number+" — "+project.Title,"report project selector retains number and title");
   check(s.SearchPendingProjects("Synthetic site","Pending").Single().Id==project.Id&&s.SearchPendingProjects("Synthetic site","Active").Count==0,"project site and status filters intersect");
@@ -50,7 +51,7 @@ internal static class EngagementTests
   check(s.SearchProposals("Synthetic site").Single().Id==id,"proposal search includes site");
   Invalid(()=>s.SearchPendingProjects("","Unknown"),"invalid project state filter denied");
   check(s.RecordProposalDecision(id,hash,false,"Synthetic rejection").Outcome=="DecisionAlreadyRecorded","accepted proposal cannot reject");
-  var rejected=s.CreateProposal(input);var rh=ConflictReviewTests.Issue(s,rejected,1);
+  var rejected=s.CreateProposal(input);check(s.SearchProposals().Single(x=>x.Id==rejected).Number==yearPrefix+"0002","proposal increments independently");var rh=ConflictReviewTests.Issue(s,rejected,1);
   Invalid(()=>s.RetrieveProposalReviewDocument(rejected,review.Id,review.Sha256),"cross-proposal review retrieval denied");
   check(s.RecordProposalDecision(rejected,rh,false,"Synthetic rejection").Outcome=="Rejected"&&s.SearchPendingProjects().Count==1,"rejection creates no project");
   var failure=s.CreateProposal(input);var fh=ConflictReviewTests.Issue(s,failure,1);
@@ -58,7 +59,23 @@ internal static class EngagementTests
   try{s.RecordProposalDecision(failure,fh,true,"Synthetic acceptance");throw new Exception("FAIL: rollback injection");}catch(SqliteException){check(true,"injected project write failure");}
   check(s.SearchProposals().Single(x=>x.Id==failure).State=="Issued"&&s.SearchPendingProjects().Count==1,"acceptance rolls back completely");
   Sql("DROP TRIGGER test_abort_project");
-  check(s.RecordProposalDecision(failure,fh,true,"Synthetic acceptance").ProjectNumber=="PRJ-000002","rollback preserves project sequence");
+  check(s.RecordProposalDecision(failure,fh,true,"Synthetic acceptance").ProjectNumber==yearPrefix+"0002","rollback preserves project sequence");
+  // Exercise deterministic year rollover without changing the OS clock
+  // or storing fake business records. Roll back all test-only reservations.
+  using(var annualDb=new SqliteConnection($"Data Source={path};Foreign Keys=True"))
+  {
+   annualDb.Open();using var annualTx=annualDb.BeginTransaction(deferred:false);
+   var y=DateTime.Today.Year;var prior=y==2000?2002:2000;var next=prior+1;
+   string prefix(int v)=>(v%100).ToString("D2",System.Globalization.CultureInfo.InvariantCulture)+"-";
+   string N(string kind,int year)=>LocalPractice.NextAnnualEngagementNumber(annualDb,annualTx,kind,year);
+   check(N("Proposal",prior)==prefix(prior)+"0001"&&N("Proposal",prior)==prefix(prior)+"0002","annual proposal counter increments");
+   check(N("Project",prior)==prefix(prior)+"0001","annual project counter independent");
+   check(N("Proposal",next)==prefix(next)+"0001"&&N("Project",next)==prefix(next)+"0001","both sequences restart each year");
+   check(N("Proposal",prior)==prefix(prior)+"0003","prior year counter is retained");
+   using(var limit=annualDb.CreateCommand()){limit.Transaction=annualTx;limit.CommandText="UPDATE sequences SET next_value=10000 WHERE name=$key";limit.Parameters.AddWithValue("$key","Proposal:"+next);limit.ExecuteNonQuery();}
+   Invalid(()=>N("Proposal",next),"four-digit annual limit fails explicitly without duplicates");
+   annualTx.Rollback();
+  }
   Sql("UPDATE role_permissions SET allowed=0 WHERE permission_code='Engagements.Accept'");
   Denied(()=>s.RecordProposalDecision(id,hash,true,"Synthetic"),"revoked decision grant enforced");
   Sql("UPDATE role_permissions SET allowed=0 WHERE permission_code='Projects.View'");

@@ -71,7 +71,8 @@ internal static class ProductionStorageBoundaryTests
    var children=ProductionProjectFolderPolicy.ResolveTemplateDirectories(folders,"PRJ-000001",ProjectFolderTemplate.Defaults);
    check(children.Count==9&&children.Contains(Path.Combine(target,"Structural DWGs"))&&children.Contains(Path.Combine(target,"Plancheck Comment Responses"))&&!children.Contains(Path.Combine(target,"Correspondence")),"production folder plan preserves nine approved defaults and optional correspondence");
    check(!Directory.Exists(target),"folder plan never creates project directory");
-   foreach(var invalid in new[]{"PRJ-1","PRJ-000000","PRJ-000001/other","prj-000001","PRJ-0000001","../PRJ-000001"})
+   check(ProductionProjectFolderPolicy.ResolveProjectDirectory(folders,"26-0001")==Path.Combine(protectedProjects,"26-0001"),"annual project number maps to safe folder");
+   foreach(var invalid in new[]{"PRJ-1","PRJ-000000","PRJ-000001/other","prj-000001","PRJ-0000001","../PRJ-000001","26-0000","26-001","26-00001","26-0001/other","xx-0001","26-00a1"})
     Refuse(()=>ProductionProjectFolderPolicy.ResolveProjectDirectory(folders,invalid),"noncanonical project number refused: "+invalid);
    File.WriteAllText(target,"existing file");
    Refuse(()=>ProductionProjectFolderPolicy.ResolveTemplateDirectories(folders,"PRJ-000001",ProjectFolderTemplate.Defaults),"existing project file collision rejected");
@@ -121,7 +122,7 @@ internal static class ProductionStorageBoundaryTests
    var issued=ConflictReviewTests.Issue(service,proposal,1);
    var projectId=service.RecordProposalDecision(proposal,issued,true,"Synthetic").ProjectId!.Value;
    var setup=service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults);
-   check(setup.Created==9&&Path.GetFileName(setup.ProjectDirectory)=="PRJ-000001","authenticated project setup derives number from accepted project");
+   check(setup.Created==9&&Path.GetFileName(setup.ProjectDirectory)==DateTime.Today.ToString("yy",System.Globalization.CultureInfo.InvariantCulture)+"-0001","authenticated project setup derives number from accepted project");
    check(service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults).Existing==9,"authorized retry preserves existing folders");
    Refuse(()=>service.SetupProductionFixtureFolders(long.MaxValue,ProjectFolderTemplate.Defaults),"unknown project cannot create folders");
    using(var sql=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=workflow.DatabasePath,Pooling=false}.ToString()))
