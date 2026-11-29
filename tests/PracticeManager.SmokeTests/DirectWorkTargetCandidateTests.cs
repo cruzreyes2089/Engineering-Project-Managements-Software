@@ -102,6 +102,35 @@ internal static class DirectWorkTargetCandidateTests
    using var q=db.CreateCommand();q.Transaction=tx;q.CommandText="SELECT count(*) FROM project_tasks";check(Convert.ToInt64(q.ExecuteScalar())==1,"direct submission never creates artificial scheduled tasks");
    q.CommandText=$"SELECT minutes FROM combined_daily_time WHERE employee_id={employee} AND work_date='{day:yyyy-MM-dd}'";check(Convert.ToInt64(q.ExecuteScalar())==150,"combined daily total includes direct and planned time exactly once");
   }
+  // Use existing financial APIs, not a parallel invoice ledger.
+  var newAccess=admin.GrantDirectWorkCandidate(active,employee,null,day,null,"Synthetic regrant");
+  var billable=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),newAccess,"Design",day,30,"Synthetic hourly design"));
+  var additionalAccess=worker.ReadOwnDirectWorkChoicesCandidate(day).Single(x=>x.ScopeChangeId==authorized).AccessId;
+  var extra=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),additionalAccess,"Additional design",day,15,"Synthetic extra scope"));
+  admin.RecordEmployeeRate(new(employee,day.AddDays(-1),180m,36m));
+  admin.RecordBillingPolicy(new(active,"Hourly",0m,500m,true,"Synthetic hourly contract"));
+  check(admin.ReadInvoiceCandidates(active,day).Single().SourceId==submission,"unreviewed direct work and nonbillable direct work excluded from invoices");
+  check(admin.ReadProjectCloseoutReview(active).PendingTimeSubmissions==2,"closeout review includes pending direct facts");
+  foreach(var id in new[]{billable,extra})
+   check(admin.ReviewWork(id,true,"Synthetic reviewed direct fact")=="Approved"&&admin.ClassifyWork(id,true,"Synthetic billable")=="Billable","direct approved billing classification");
+  var eligible=admin.ReadInvoiceCandidates(active,day);
+  check(eligible.Single(x=>x.SourceId==billable).Amount==90m&&eligible.Single(x=>x.SourceId==extra).Status=="Additional scope terms required","direct hourly rate and additional scope controls match existing contract rules");
+  Denied(()=>worker.ReadInvoiceCandidates(active,day),"employee cannot read direct billing rates");
+  Denied(()=>worker.ReadProjectFinancialReport(active,day,day),"employee cannot read financial report");
+  var operations=admin.ReadProjectOperations(active,day,day);
+  var finance=admin.ReadProjectFinancialReport(active,day,day);
+  var times=admin.ReadEmployeeTimeReport(new(employee,active,day,day,"All"));
+  check(operations.ApprovedMinutes==195&&operations.SubmittedMinutes==195&&operations.StartedTasks==1,"operations include direct actuals without inflating task counts");
+  check(finance.ApprovedMinutes==195&&finance.BillableMinutes==105&&finance.NonbillableMinutes==90&&finance.EstimatedLaborCost==117m,"financial report includes both time targets exactly once");
+  check(times.ApprovedMinutes==195&&times.Rows.Count==4&&times.Rows.Any(x=>x.SubmissionId==billable&&x.TaskOrCategory=="Design"),"employee operational report includes direct activity labels");
+  var draftInput=new InvoiceDraftInput(Guid.NewGuid(),active,day,day.AddDays(30),Array.Empty<FixedFeeInput>(),new[]{submission,billable});
+  Invalid(()=>admin.CreateInvoiceDraft(draftInput with{OperationKey=Guid.NewGuid(),Sources=new[]{extra}}),"additional scope cannot enter base invoice without terms");
+  Invalid(()=>admin.CreateInvoiceDraft(draftInput with{OperationKey=Guid.NewGuid(),Sources=new[]{direct}}),"nonbillable direct work cannot be allocated");
+  var draft=admin.CreateInvoiceDraft(draftInput);
+  var detail=admin.ReadInvoiceDraft(active,draft);
+  check(detail.Summary.Total==270m&&detail.Lines.Count==2&&detail.Lines.Any(x=>x.SourceId==billable)&&admin.CreateInvoiceDraft(draftInput)==draft,"shared invoice draft preserves source IDs, exact pricing and retry");
+  Invalid(()=>admin.CreateInvoiceDraft(draftInput with{OperationKey=Guid.NewGuid()}),"direct and planned sources cannot be billed twice");
+  check(admin.DecideInvoiceDraft(active,draft,detail.Summary.PayloadHash,false,"Synthetic unsent cancellation")=="Cancelled"&&admin.ReadInvoiceCandidates(active,day).Any(x=>x.SourceId==billable&&x.Status=="Eligible"),"unsent cancellation releases direct allocation under existing rules");
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
