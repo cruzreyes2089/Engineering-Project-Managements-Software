@@ -12,3 +12,7 @@ Approved consolidated scope:
 - Dashboard count issue closed by updated screenshot; leave numbering and accepted proposal workflow unchanged.
 
 Regression: test independent annual numbering, authorization and access denial, approved base/additional scope boundaries, historical time and approval/billing totals, task dates, custom templates, idempotent folder creation and failure recovery, backup/restore and restart. Do not mark implementation or acceptance complete on this document alone. New executable bytes require fresh qualification.
+
+## Additional employee identity usability acceptance
+
+Owner reports task created but time entry still shows no eligible started task. Prior task plan displayed assigned employee "test engineer"; current authenticated employee mapping and task-start status not established. Prior attendance success suggests an employee identity exists, but does not prove it matches task assignee. Do not classify as identity defect until verified. Display signed-in employee name/role and own profile access, make first-run administrator/employee link explicit, expose account-to-employee association to authorized staff managers, prevent ambiguous/missing/duplicate associations, and show actionable inline reason for unavailable project/task. Do not permit choosing another employee for ordinary self-service time entries. Test own time, unrelated employee assignment denial, missing association, and initial administrator setup. Fold into approved simple timekeeping correction; no extra candidate rebuild for this observation alone.
