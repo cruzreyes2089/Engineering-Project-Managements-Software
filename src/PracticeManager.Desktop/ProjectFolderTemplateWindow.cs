@@ -18,9 +18,9 @@ internal sealed class ProjectFolderTemplateWindow:Window
  {
   this.service=service;this.project=project;this.projectLabel=projectLabel??"Selected project";
   if(service!=null&&!service.IsDocumentAcceptance&&!service.IsProductionAcceptance)throw new UnauthorizedAccessException();
-  Title=service==null?"Project folder template — preview":"Project folders — synthetic test";Width=650;Height=720;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Title=service==null?"Project folder template — preview":service.IsProductionAcceptance?"Project folders":"Project folders — synthetic test";if(service?.IsProductionAcceptance==true)create.Content="Create selected folders";Width=650;Height=720;WindowStartupLocation=WindowStartupLocation.CenterOwner;
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();
-  head.Children.Add(new TextBlock{Text=service==null?"Choose folders for your project. Consultant MEP belongs in Reference Documents. Preview only.":"Choose project folders to create in the dedicated synthetic test workspace. Existing files are preserved.",TextWrapping=TextWrapping.Wrap});
+  head.Children.Add(new TextBlock{Text=service==null?"Choose folders for your project. Consultant MEP belongs in Reference Documents. Preview only.":service.IsProductionAcceptance?"Choose folders to create in the configured project workspace. Existing files are preserved.":"Choose project folders to create in the dedicated synthetic test workspace. Existing files are preserved.",TextWrapping=TextWrapping.Wrap});
   if(service!=null)head.Children.Add(new TextBlock{Text=this.projectLabel,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
   var bar=new WrapPanel();WorkWindowFields.Button(bar,"Reset selection",Reset);if(service!=null){WorkWindowFields.Button(bar,"Reload",()=>Load());create.Click+=(_,_)=>Create();bar.Children.Add(create);}
   head.Children.Add(bar);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
@@ -58,7 +58,7 @@ internal sealed class ProjectFolderTemplateWindow:Window
  void Create()
  {
   if(service==null||!ready||!create.IsEnabled)return;
-  try{var selected=Items();var names=ProjectFolderTemplate.Preview(selected);if(MessageBox.Show(this,"Create the selected folders for "+projectLabel+" in the synthetic project workspace? Existing files remain unchanged.\n"+string.Join("\n",names),"Create project folders",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+  try{var selected=Items();var names=ProjectFolderTemplate.Preview(selected);if(MessageBox.Show(this,"Create the selected folders for "+projectLabel+(service.IsProductionAcceptance?" in the configured project workspace?":" in the synthetic project workspace?")+" Existing files remain unchanged.\n"+string.Join("\n",names),"Create project folders",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
    (string ProjectFolder,int Created,int Existing) result=service.IsProductionAcceptance?service.SetupProductionAcceptanceFolders(project,selected):service.SetupAcceptanceProjectFolders(project,configuration?.Hash,reference?.Hash,selected,true);if(Load())preview.Text=$"{result.Created} created; {result.Existing} already present.\n{result.ProjectFolder}";else preview.Text="Folder setup recorded. Reload failed; do not repeat until reconciled. "+preview.Text;}
   catch(UnauthorizedAccessException){ready=false;create.IsEnabled=false;configuration=null;reference=null;choices.Clear();rows.Children.Clear();preview.Text="Access denied. Reload before retrying.";}
   catch(ArgumentException e){ready=false;create.IsEnabled=false;preview.Text=e.Message+" Reload before retrying; earlier setup steps may remain.";}
