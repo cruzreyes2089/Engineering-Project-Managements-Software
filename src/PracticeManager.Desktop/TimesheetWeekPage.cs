@@ -26,6 +26,7 @@ internal sealed class TimesheetWeekPage:UserControl
   WorkWindowFields.Button(navigation,"Current week",()=>{monday=TimesheetWeekSummary.MondayOf(DateOnly.FromDateTime(DateTime.Today));Refresh();});
   WorkWindowFields.Button(navigation,"Next week",()=>Move(7));
   WorkWindowFields.Button(navigation,"Refresh",Refresh);
+  WorkWindowFields.Button(navigation,"My requests",()=>{try{new EmployeeRequestsWindow(service){Owner=Window.GetWindow(this)}.ShowDialog();Refresh();}catch(Exception){Clear("Requests unavailable. Refresh to continue.");}});
   top.Children.Add(navigation);top.Children.Add(period);
   var actions=new WrapPanel();
   actions.Children.Add(new TextBlock{Text="Entry date",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(2)});actions.Children.Add(entryDay);
