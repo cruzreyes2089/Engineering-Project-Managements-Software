@@ -49,15 +49,17 @@ internal sealed class EngagementPage:UserControl
   var history=new Button{Content="Review document history",IsEnabled=service.Can("Engagements.Export")};history.Click+=(_,_)=>Run(()=>{var x=Selected();new ReviewDocumentHistoryWindow(()=>service.ReadProposalReviewDocuments(x.Id),d=>service.RetrieveProposalReviewDocument(x.Id,d.Id,d.Sha256)){Owner=owner}.ShowDialog();});
   foreach(var b in new[]{create,edit,compliance,issue,accept,reject,refresh}){b.Margin=new Thickness(2);buttons.Children.Add(b);}
   var proposalExtra=new WrapPanel();foreach(var b in new[]{reviewDoc,history,snapshot}){b.Margin=new Thickness(2);proposalExtra.Children.Add(b);}
+  var proposalAdmin=new Button{Content="Open / create proposal folder",IsEnabled=false};proposalAdmin.Click+=(_,_)=>Run(()=>OpenAdministrativeFolder("Proposal",Selected().Id));
+  if(service.IsProductionAcceptance&&service.Can("Administration.Manage"))proposalExtra.Children.Add(proposalAdmin);
   proposalTools.Children.Add(buttons);proposalTools.Children.Add(nextStep);proposalTools.Children.Add(new Expander{Header="Proposal copies and history",Content=proposalExtra,IsExpanded=false});
-  void UpdateProposalTools(){compliance.IsEnabled=proposals.SelectedItem is ProposalSummary {State:"Draft"}&&service.Can("Compliance.View");reviewDoc.IsEnabled=history.IsEnabled=proposals.SelectedItem is ProposalSummary&&service.Can("Engagements.Export");}
+  void UpdateProposalTools(){compliance.IsEnabled=proposals.SelectedItem is ProposalSummary {State:"Draft"}&&service.Can("Compliance.View");reviewDoc.IsEnabled=history.IsEnabled=proposals.SelectedItem is ProposalSummary&&service.Can("Engagements.Export");proposalAdmin.IsEnabled=proposals.SelectedItem is ProposalSummary&&service.Can("Administration.Manage");}
   proposals.SelectionChanged+=(_,_)=>Run(UpdateProposalTools);UpdateProposalTools();
   DockPanel.SetDock(proposalTools,Dock.Top);pp.Children.Add(proposalTools);proposalBody.Content=proposals;pp.Children.Add(proposalBody);
   if(service.Can("Engagements.View")&&service.Can("Clients.View"))tabs.Items.Add(new TabItem{Header="Proposals",Content=pp});
   var projectPanel=new DockPanel();var projectBody=new ContentControl();var openProject=new Button{Content="Open project",Margin=new Thickness(2),IsEnabled=false};
   projects.SelectionChanged+=(_,_)=>openProject.IsEnabled=projects.SelectedItem is PendingProject;
   openProject.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is PendingProject p){new ProjectHandoffWindow(service,p.Id){Owner=owner}.ShowDialog();Refresh();}});
-  var actions=new WrapPanel();actions.Children.Add(new TextBlock{Text="Project status:",VerticalAlignment=VerticalAlignment.Center});actions.Children.Add(projectState);actions.Children.Add(openProject);
+  var actions=new WrapPanel();var projectAdmin=new Button{Content="Open / create administrative folder",IsEnabled=false};projectAdmin.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");OpenAdministrativeFolder("Project",p.Id);});if(service.IsProductionAcceptance&&service.Can("Administration.Manage"))actions.Children.Add(projectAdmin);actions.Children.Add(new TextBlock{Text="Project status:",VerticalAlignment=VerticalAlignment.Center});actions.Children.Add(projectState);actions.Children.Add(openProject);
   var plan=new Button{Content="Tasks & schedule",Margin=new Thickness(2)};plan.IsEnabled=service.Can("Projects.Plan")&&service.Can("Employees.View");
   plan.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");var page=new DockPanel();var back=new Button{Content="Back to projects",HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,8)};back.Click+=(_,_)=>Run(()=>{projectBody.Content=projects;actions.Visibility=Visibility.Visible;Refresh();});DockPanel.SetDock(back,Dock.Top);page.Children.Add(back);page.Children.Add(new ProjectPlanningPage(service,p.Id,owner));projectBody.Content=page;actions.Visibility=Visibility.Collapsed;});
   actions.Children.Add(plan);
@@ -86,7 +88,7 @@ internal sealed class EngagementPage:UserControl
   }
   var quality=new Button{Content="QA/QC and scope",Margin=new Thickness(2),IsEnabled=service.Can("QA.View")};
   quality.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectQualityWindow(service,p.Id){Owner=owner}.ShowDialog();});actions.Children.Add(quality);
-  void UpdateProjectActions(){var selected=projects.SelectedItem is PendingProject;openProject.IsEnabled=selected;plan.IsEnabled=selected&&service.Can("Projects.Plan")&&service.Can("Employees.View");documents.IsEnabled=selected&&service.Can("Documents.View");quality.IsEnabled=selected&&service.Can("QA.View");}
+  void UpdateProjectActions(){var selected=projects.SelectedItem is PendingProject;openProject.IsEnabled=selected;projectAdmin.IsEnabled=selected&&service.Can("Administration.Manage");plan.IsEnabled=selected&&service.Can("Projects.Plan")&&service.Can("Employees.View");documents.IsEnabled=selected&&service.Can("Documents.View");quality.IsEnabled=selected&&service.Can("QA.View");}
   projects.SelectionChanged+=(_,_)=>Run(()=>{UpdateProjectActions();UpdateFolder();});UpdateProjectActions();UpdateFolder();
   var projectTools=new StackPanel();projectTools.Children.Add(actions);if(service.IsProductionAcceptance)projectTools.Children.Add(folderPath);
   if(service.Can("Documents.View")&&service.Can("Projects.View")&&service.Can("Clients.View")){var optional=new StackPanel();optional.Children.Add(new TextBlock{Text="Use only if a project needs formal file and revision tracking. Ordinary project files stay in your project folders.",TextWrapping=TextWrapping.Wrap});optional.Children.Add(documents);if(service.IsDocumentAcceptance&&service.Can("Administration.Manage")){var sendOuts=new WrapPanel();WorkWindowFields.Button(sendOuts,"Send Outs history (test)",()=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new TransmittalAcceptanceWindow(service,p.Id){Owner=owner}.ShowDialog();}));optional.Children.Add(sendOuts);}projectTools.Children.Add(new Expander{Header="Optional document management",Content=optional,IsExpanded=false});}
@@ -100,6 +102,22 @@ internal sealed class EngagementPage:UserControl
  void ShowProposalTask(UIElement content){proposalTools.Visibility=Visibility.Collapsed;proposalBody.Content=content;}
  void ReturnToProposals(){proposalBody.Content=proposals;proposalTools.Visibility=Visibility.Visible;Refresh();}
  ProposalSummary Selected()=>proposals.SelectedItem as ProposalSummary??throw new ArgumentException("Select a proposal.");
+ void OpenAdministrativeFolder(string kind,long id)
+ {
+  var path=service.ReadAdministrativeFolder(kind,id);
+  if(path==null)
+  {
+   if(MessageBox.Show(owner,"Create the administrative folder for this record? No existing documents will be copied.","Administrative folder",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   path=service.ProvisionAdministrativeFolder(kind,id)??throw new ArgumentException("Administrative folder unavailable.");
+  }
+  System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo{FileName=path,UseShellExecute=true});
+ }
+ string AutomaticAdministrativeFolder(string kind,long id)
+ {
+  if(!service.IsProductionAcceptance||!service.Can("Administration.Manage"))return "";
+  try{return service.ProvisionAdministrativeFolder(kind,id,true)==null?"":" Administrative folder ready.";}
+  catch(Exception){return " Record saved; administrative folder setup needs attention. Use Open / create administrative folder to retry.";}
+ }
  void Run(Action action){try{action();}catch(UnauthorizedAccessException){status.Text="Access denied.";}catch(ArgumentException e){status.Text=e.Message;}catch(Exception){status.Text="Operation failed. Refresh before retrying.";}}
  void Refresh(bool preserveSelection=true)
  {
@@ -146,7 +164,7 @@ internal sealed class EngagementPage:UserControl
   const string externalScope="Detailed scope is not captured in this tracking record; refer to the separately prepared proposal and agreement.";
   long? savedId=x?.Id;
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content="Save draft"};var bar=new WrapPanel();bar.Children.Add(save);WorkWindowFields.Button(bar,"Cancel",ReturnToProposals);panel.Children.Add(bar);panel.Children.Add(feedback);
-  save.Click+=(_,_)=>{try{var cid=x?.ClientId??(client.SelectedItem as Client)?.Id??throw new ArgumentException("Select an active client.");if(!decimal.TryParse(fee.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var amount))throw new ArgumentException("Enter fee as 1200.00.");var input=new ProposalInput(cid,title.Text,site.Text,x?.Scope??externalScope,amount);if(x==null)savedId=service.CreateProposal(input);else service.EditProposal(x.Id,x.Revision,input);ReturnToProposals();proposals.SelectedItem=(proposals.ItemsSource as IEnumerable<ProposalSummary>)?.FirstOrDefault(row=>row.Id==savedId);}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed; no success assumed.";}};
+  save.Click+=(_,_)=>{try{var cid=x?.ClientId??(client.SelectedItem as Client)?.Id??throw new ArgumentException("Select an active client.");if(!decimal.TryParse(fee.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var amount))throw new ArgumentException("Enter fee as 1200.00.");var input=new ProposalInput(cid,title.Text,site.Text,x?.Scope??externalScope,amount);if(x==null)savedId=service.CreateProposal(input);else service.EditProposal(x.Id,x.Revision,input);ReturnToProposals();proposals.SelectedItem=(proposals.ItemsSource as IEnumerable<ProposalSummary>)?.FirstOrDefault(row=>row.Id==savedId);if(x==null)status.Text+=AutomaticAdministrativeFolder("Proposal",savedId);}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed; no success assumed.";}};
   ShowProposalTask(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
  }
  void Issue(){var x=Selected();if(MessageBox.Show(owner,"Freeze this draft as issued? This only records the event; it does not send a proposal.","Record issue",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;service.RecordProposalIssued(x.Id,x.Revision);Refresh();}
@@ -163,7 +181,7 @@ internal sealed class EngagementPage:UserControl
    var result=service.RecordProposalDecision(x.Id,x.SnapshotHash??"",accepted,note.Text);
    if(result.Outcome is not ("Accepted" or "AlreadyAccepted" or "Rejected")){feedback.Text=result.Outcome;return;}
    ReturnToProposals();
-   if(accepted&&result.ProjectId.HasValue&&projectTab!=null){search.Clear();projectState.SelectedIndex=0;Refresh();projects.SelectedItem=(projects.ItemsSource as IEnumerable<PendingProject>)?.FirstOrDefault(row=>row.Id==result.ProjectId.Value);tabs.SelectedItem=projectTab;status.Text="Project created. Select Open project to review agreement and start requirements.";}
+   if(accepted&&result.ProjectId.HasValue&&projectTab!=null){search.Clear();projectState.SelectedIndex=0;Refresh();projects.SelectedItem=(projects.ItemsSource as IEnumerable<PendingProject>)?.FirstOrDefault(row=>row.Id==result.ProjectId.Value);tabs.SelectedItem=projectTab;status.Text="Project created. Select Open project to review agreement and start requirements."+AutomaticAdministrativeFolder("Project",result.ProjectId.Value);}
   }catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Decision failed; return to list and refresh before retrying.";}};
   ShowProposalTask(new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
  }
