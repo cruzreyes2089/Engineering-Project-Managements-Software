@@ -10,7 +10,8 @@ internal sealed class ProjectHandoffWindow:Window
 {
  readonly LocalPractice service;readonly long project;
  readonly TextBlock summary=new(){TextWrapping=TextWrapping.Wrap};
- readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
+ readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap},nextStep=new(){TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold},clientSummary=new(){TextWrapping=TextWrapping.Wrap};
+ readonly Expander agreementSection=new(){Header="Agreement",IsExpanded=true},checklistSection=new(){Header="Project setup checklist (additional details)",IsExpanded=false};
  readonly TextBox evidence=new(){MaxLength=1000,AcceptsReturn=true,Height=75,TextWrapping=TextWrapping.Wrap};
  readonly TextBox startNote=new(){MaxLength=1000,AcceptsReturn=true,Height=55,TextWrapping=TextWrapping.Wrap};
  readonly CheckBox reviewed=new(){Content="I reviewed the signatures, parties and terms against the accepted proposal."};
@@ -27,8 +28,14 @@ internal sealed class ProjectHandoffWindow:Window
   var panel=new StackPanel{Margin=new Thickness(18)};
   panel.Children.Add(new TextBlock{Text="Project setup",FontSize=22,FontWeight=FontWeights.SemiBold});
   panel.Children.Add(new TextBlock{Text="Development only. Review the signed agreement and conflict status before starting work. The software does not verify signatures or legal enforceability.",TextWrapping=TextWrapping.Wrap});
-  panel.Children.Add(summary);var conflict=new Button{Content="Conflict review"};conflict.Click+=(_,_)=>Run(()=>{new ConflictReviewWindow(service,project){Owner=this}.ShowDialog();startNote.Clear();Refresh();});conflict.IsEnabled=service.Can("Compliance.View");panel.Children.Add(conflict);var parties=new Button{Content="Project contacts",IsEnabled=service.Can("Contacts.View")};parties.Click+=(_,_)=>Run(()=>{new ProjectPartiesWindow(service,project){Owner=this}.ShowDialog();startNote.Clear();Refresh();});panel.Children.Add(parties);panel.Children.Add(new TextBlock{Text="Signed agreement review note"});panel.Children.Add(evidence);panel.Children.Add(reviewed);panel.Children.Add(attach);panel.Children.Add(new TextBlock{Text="Start authorization note"});panel.Children.Add(startNote);panel.Children.Add(authorize);
-  panel.Children.Add(new TextBlock{Text="Project setup checklist",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,4)});panel.Children.Add(checklist);panel.Children.Add(new TextBlock{Text="Review note for changed items"});panel.Children.Add(setupNote);panel.Children.Add(saveSetup);saveSetup.Click+=(_,_)=>Run(SaveChecklist);panel.Children.Add(status);
+  panel.Children.Add(summary);panel.Children.Add(clientSummary);panel.Children.Add(nextStep);
+  panel.Children.Add(status);
+  var conflict=new Button{Content="Confirm project conflict screening",IsEnabled=service.Can("Compliance.View")};
+  conflict.Click+=(_,_)=>Run(()=>{new ConflictReviewWindow(service,project){Owner=this}.ShowDialog();startNote.Clear();Refresh();});panel.Children.Add(conflict);
+  var parties=new Button{Content="View client and project contacts",IsEnabled=service.Can("Contacts.View")};parties.Click+=(_,_)=>Run(()=>{new ProjectPartiesWindow(service,project){Owner=this}.ShowDialog();startNote.Clear();Refresh();});panel.Children.Add(parties);
+  var agreement=new StackPanel{Margin=new Thickness(8)};agreement.Children.Add(new TextBlock{Text="Agreement review note"});agreement.Children.Add(evidence);agreement.Children.Add(reviewed);agreement.Children.Add(attach);agreementSection.Content=agreement;panel.Children.Add(agreementSection);
+  panel.Children.Add(new TextBlock{Text="Start authorization note (required when ready)"});panel.Children.Add(startNote);panel.Children.Add(authorize);
+  var detail=new StackPanel{Margin=new Thickness(8)};detail.Children.Add(checklist);detail.Children.Add(new TextBlock{Text="Review note for changed items"});detail.Children.Add(setupNote);detail.Children.Add(saveSetup);saveSetup.Click+=(_,_)=>Run(SaveChecklist);checklistSection.Content=detail;panel.Children.Add(checklistSection);
   var refresh=new Button{Content="Refresh"};refresh.Click+=(_,_)=>{if(!HasUnsavedChecklist()||MessageBox.Show(this,"Discard unsaved checklist edits and reload?","Reload checklist",MessageBoxButton.YesNo)==MessageBoxResult.Yes)Refresh(true);};panel.Children.Add(refresh);Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
   attach.Click+=(_,_)=>Run(Attach);authorize.Click+=(_,_)=>Run(Authorize);Refresh();
  }
@@ -38,12 +45,13 @@ internal sealed class ProjectHandoffWindow:Window
  bool Refresh(bool discardSetup=false)
  {
   var previous=handoff;var dirty=!discardSetup&&HasUnsavedChecklist();var messages=new List<string>();bool success=true;
-  handoff=null;summary.Text="Agreement information restricted or unavailable.";attach.IsEnabled=authorize.IsEnabled=false;reviewed.IsChecked=false;
+  handoff=null;nextStep.Text="Project requirements unavailable.";clientSummary.Text="";summary.Text="Agreement information restricted or unavailable.";attach.IsEnabled=authorize.IsEnabled=false;reviewed.IsChecked=false;
   try{if(service.Can("Agreements.View")){handoff=service.ReadProjectHandoff(project);var a=handoff.CurrentAgreement;
    summary.Text=$"{handoff.ProjectNumber} — {handoff.State}\n"+(a==null?"No reviewed signed PDF registered.":$"Signed agreement: {a.FileName}");
-   var conflictState=service.ReadProjectConflictStatus(project);summary.Text+="\nConflict review: "+conflictState;attach.IsEnabled=handoff.State=="Pending"&&service.Can("Agreements.Record");authorize.IsEnabled=handoff.State=="Pending"&&a!=null&&conflictState=="Clear"&&service.Can("Projects.Authorize");}}
+   var conflictState=service.ReadProjectConflictStatus(project);summary.Text+="\nConflict review: "+conflictState;attach.IsEnabled=handoff.State=="Pending"&&service.Can("Agreements.Record");authorize.IsEnabled=handoff.State=="Pending"&&a!=null&&conflictState=="Clear"&&service.Can("Projects.Authorize");agreementSection.IsExpanded=a==null;attach.Content=a==null?"Attach signed agreement":"Replace recorded agreement";nextStep.Text=handoff.State!="Pending"?"Project is "+handoff.State+".":conflictState!="Clear"?"Next: confirm project screening. Prior clear proposal screening is prefilled when available.":a==null?"Next: attach reviewed signed agreement.":authorize.IsEnabled?"Ready to start: enter a start note and select Start project.":"Await an authorized manager to start the project.";}}
   catch(Exception){handoff=null;attach.IsEnabled=authorize.IsEnabled=false;summary.Text="Agreement information unavailable.";messages.Add("Agreement refresh failed.");success=false;}
   if(handoff==null||previous?.CurrentAgreement?.Id!=handoff.CurrentAgreement?.Id||previous?.State!=handoff.State){evidence.Clear();startNote.Clear();}
+  try{if(service.Can("Contacts.View")){var id=service.ReadEngagedClientId(project);var client=service.SearchClients("").SingleOrDefault(x=>x.Id==id);clientSummary.Text="Client: "+(client?.DisplayName??"Unavailable")+" | Contacts: "+string.Join(", ",service.Contacts(id).Select(x=>x.Name));}}catch(Exception){clientSummary.Text="Client contacts unavailable.";}
   evidence.IsEnabled=reviewed.IsEnabled=attach.IsEnabled;startNote.IsEnabled=authorize.IsEnabled;
   try{var setup=service.ReadProjectSetup(project);var editable=service.Can("Projects.Setup");
    if(dirty&&editable&&setupSnapshot!=null){
@@ -77,7 +85,7 @@ internal sealed class ProjectHandoffWindow:Window
   // Copy only bounded bytes; do not execute or render the selected file.
   var source=LocalStoragePath.FilePath(picker.FileName,mustExist:true);using var stream=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read);
   if(stream.Length is <8 or >10485760)throw new ArgumentException("PDF must be 10 MiB or smaller.");
-  var bytes=new byte[(int)stream.Length];try{stream.ReadExactly(bytes);if(stream.ReadByte()!=-1)throw new ArgumentException("File changed while reading.");service.RecordReviewedAgreement(project,h.IssuedHash,h.CurrentAgreement?.Id,Path.GetFileName(source),bytes,evidence.Text,true);}finally{CryptographicOperations.ZeroMemory(bytes);}evidence.Clear();startNote.Clear();if(Refresh())status.Text="Agreement recorded.";else status.Text="Agreement recorded. "+status.Text;
+  var bytes=new byte[(int)stream.Length];try{stream.ReadExactly(bytes);if(stream.ReadByte()!=-1)throw new ArgumentException("File changed while reading.");service.RecordReviewedAgreement(project,h.IssuedHash,h.CurrentAgreement?.Id,Path.GetFileName(source),bytes,evidence.Text,true);}finally{CryptographicOperations.ZeroMemory(bytes);}evidence.Clear();startNote.Clear();if(Refresh())status.Text="Agreement recorded: "+Path.GetFileName(source)+". Follow the next step above.";else status.Text="Agreement recorded. "+status.Text;
  }
  void Authorize()
  {

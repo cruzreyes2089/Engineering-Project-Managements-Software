@@ -54,7 +54,11 @@ internal sealed class ConflictReviewPanel:UserControl
   Content=new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
   jurisdiction.TextChanged+=(_,_)=>{policyConfirm.IsChecked=false;confirm.IsChecked=false;policyLoaded=false;currentPolicy=null;reviewedPolicyLabel=null;policyDecision.SelectedIndex=0;policyEvidence.Clear();policyStatus.Text="Check jurisdiction policy before saving screening.";continueButton.IsEnabled=false;};
   jurisdiction.LostFocus+=(_,_)=>Run(LoadPolicy);
-  Run(()=>{Refresh();if(grid.ItemsSource is IEnumerable<ConflictReview> history&&history.FirstOrDefault() is ConflictReview latest)jurisdiction.Text=latest.Jurisdiction;LoadPolicy();});
+  Run(()=>{Refresh();if(grid.ItemsSource is IEnumerable<ConflictReview> history&&history.FirstOrDefault() is ConflictReview latest)jurisdiction.Text=latest.Jurisdiction;
+   else if(!proposalRevision.HasValue&&service.ReadAcceptedProposalScreening(project) is ConflictReviewInput prior){
+    jurisdiction.Text=prior.Jurisdiction;var values=new[]{prior.RestrictedJurisdiction,prior.PublicDutyOverlap,prior.PublicResources,prior.OtherConflict};for(int i=0;i<answers.Length;i++)answers[i].SelectedItem=values[i];
+    feedback.Text="Previous proposal screening prefilled. Confirm current project facts and participants; add a brief note, then Save screening.";
+   }LoadPolicy();});
  }
  void Run(Action a){try{a();}catch(UnauthorizedAccessException){feedback.Text="Access denied. Ask an authorized manager.";continueButton.IsEnabled=false;}catch(ArgumentException e){feedback.Text=e.Message;continueButton.IsEnabled=false;}catch(Exception){feedback.Text="Review unavailable. Return to the list and reopen before retrying.";continueButton.IsEnabled=false;}}
  void LoadPolicy()

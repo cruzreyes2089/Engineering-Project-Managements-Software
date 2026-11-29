@@ -160,8 +160,9 @@ public partial class MainWindow : Window
  }
  void RefreshWorkProfile()
  {
+  AttendancePanel.Visibility=Visibility.Collapsed;AttendanceStatus.Text="";ClockInButton.IsEnabled=ClockOutButton.IsEnabled=false;
   WorkProfilePanel.Visibility=WorkProfileButton.Visibility=Visibility.Collapsed;WorkProfileText.Text="";WorkNav.IsEnabled=TimeNav.IsEnabled=false;if(!authenticated)return;
-  try{if(!S.Can("Work.Own"))return;var profile=S.ReadOwnWorkProfileStatus();WorkNav.IsEnabled=TimeNav.IsEnabled=profile.State=="Active";if(profile.State=="Active")return;
+  try{if(!S.Can("Work.Own"))return;var profile=S.ReadOwnWorkProfileStatus();WorkNav.IsEnabled=TimeNav.IsEnabled=profile.State=="Active";if(profile.State=="Active"){AttendancePanel.Visibility=Visibility.Visible;RefreshAttendance();return;}
    WorkProfileText.Text=profile.State=="Inactive"?"Your employee profile is inactive. Contact your administrator.":profile.CanCreate?"Create your employee profile once to use My work and time entry.":"Ask your administrator to link your employee profile before recording work.";
    WorkProfilePanel.Visibility=Visibility.Visible;WorkProfileButton.Visibility=profile.CanCreate?Visibility.Visible:Visibility.Collapsed;
   }catch(UnauthorizedAccessException){}catch(Exception){WorkProfileText.Text="Work profile unavailable. Refresh the dashboard.";WorkProfilePanel.Visibility=Visibility.Visible;}
@@ -174,7 +175,18 @@ public partial class MainWindow : Window
   save.Click+=(_,_)=>{try{S.CreateOwnEmployeeProfile(new(first.Text,last.Text,email.Text,title.Text,true));w.DialogResult=true;}catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){w.DialogResult=false;}catch(Exception){MessageBox.Show(w,"Profile not confirmed. Close and refresh before retrying.");}};
   w.ShowDialog();if(authenticated)RefreshWorkProfile();
  });
- void Time_Click(object sender,RoutedEventArgs e)=>Run(()=>new WorkEntriesWindow(S){Owner=this}.ShowDialog());
+ void RefreshAttendance(string? result=null)
+ {
+  ClockInButton.IsEnabled=ClockOutButton.IsEnabled=false;AttendanceStatus.Text="Attendance unavailable.";
+  if(!authenticated||!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active"){AttendancePanel.Visibility=Visibility.Collapsed;return;}
+  var open=S.ReadMyOpenAttendance();ClockInButton.IsEnabled=open==null;ClockOutButton.IsEnabled=open!=null;
+  var state=open==null?"Clocked out":"Clocked in since "+open.ClockIn.ToLocalTime().ToString("g");
+  AttendanceStatus.Text=(result==null?"":result+" — ")+state;
+ }
+ void ClockIn_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance(S.ClockIn()));
+ void ClockOut_Click(object sender,RoutedEventArgs e)=>Run(()=>{var open=S.ReadMyOpenAttendance();RefreshAttendance(open==null?"No open session":S.ClockOut(open.Id));});
+ void AttendanceRefresh_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance());
+ void Time_Click(object sender,RoutedEventArgs e)=>Run(()=>{new WorkEntriesWindow(S){Owner=this}.ShowDialog();if(authenticated)RefreshWorkProfile();});
  void Legacy_Click(object sender,RoutedEventArgs e)=>Run(()=>new LegacyCrmImportWindow(S){Owner=this}.ShowDialog());
  void Historical_Click(object sender,RoutedEventArgs e)=>Run(()=>new HistoricalProjectWindow(S,workspace?.IsAcceptance==true){Owner=this}.ShowDialog());
  void Company_Click(object sender,RoutedEventArgs e)=>Run(()=>{

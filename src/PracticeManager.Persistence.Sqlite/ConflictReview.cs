@@ -16,6 +16,14 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction();RequireProjectView(c,t);ProjectRow(c,t,project);
   return ConflictCleared(c,t,project)?"Clear":CurrentConflict(c,t,project)==null?"NotReviewed":"Hold";
  }
+ // Read exact accepted proposal's current clear screening for prefill only.
+ // No new approval; project facts and parties still require confirmation.
+ public ConflictReviewInput? ReadAcceptedProposalScreening(long project)
+ {
+  using var c=Open();using var t=c.BeginTransaction();RequireProjectView(c,t);Require(c,t,"Compliance.View");var p=ProjectRow(c,t,project);
+  using var q=Command(c,t,@"SELECT r.jurisdiction,r.restricted_jurisdiction,r.public_duty_overlap,r.public_resources,r.other_conflict,r.evidence FROM projects p JOIN engagements e ON e.id=p.engagement_id JOIN proposals s ON s.id=e.proposal_id JOIN proposal_conflict_current r ON r.proposal_id=s.id AND r.revision=s.revision AND r.snapshot_hash=s.snapshot_hash JOIN jurisdiction_policy_current j ON j.id=r.jurisdiction_event_id WHERE p.id=$p AND s.snapshot_hash=$h AND r.disposition='Clear'",("$p",project),("$h",p.ProposalHash));
+  using var reader=q.ExecuteReader();return reader.Read()?new(reader.GetString(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),reader.GetString(4),"Prior proposal screening: "+reader.GetString(5)):null;
+ }
  public IReadOnlyList<ConflictReview> ReadConflictHistory(long project)
  {
   using var c=Open();using var t=c.BeginTransaction();RequireProjectView(c,t);Require(c,t,"Compliance.View");ProjectRow(c,t,project);

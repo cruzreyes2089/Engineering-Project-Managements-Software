@@ -5,6 +5,10 @@ public sealed partial class LocalPractice
 {
  public static IReadOnlyList<string> ProjectPartyRoles{get;}=Array.AsReadOnly(new[]{"Client","Owner","Architect","Designer","Contractor","Consultant","Other"});
  private void RequirePartyView(SqliteConnection c,SqliteTransaction t){RequireProjectView(c,t);Require(c,t,"Contacts.View");}
+ public long ReadEngagedClientId(long project)
+ {
+  using var c=Open();using var t=c.BeginTransaction();RequirePartyView(c,t);return ProjectRow(c,t,project).Client;
+ }
  public IReadOnlyList<ProjectParty> ReadProjectParties(long project,bool includeRetired=false)
  {
   using var c=Open();using var t=c.BeginTransaction();RequirePartyView(c,t);ProjectRow(c,t,project);

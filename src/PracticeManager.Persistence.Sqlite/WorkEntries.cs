@@ -126,9 +126,20 @@ public sealed partial class LocalPractice
  }
  public IReadOnlyList<AttendanceSession> ReadMyAttendance(DateOnly start,DateOnly end)
  {
-  using var c=Open();using var t=c.BeginTransaction();var employee=OwnEmployee(c,t);DateRange(start,end,366);
-  // Explicit UTC date range; include sessions which overlap it.
-  var a=new DateTimeOffset(start.ToDateTime(TimeOnly.MinValue),TimeSpan.Zero).ToUnixTimeSeconds();var b=new DateTimeOffset(end.ToDateTime(TimeOnly.MaxValue),TimeSpan.Zero).ToUnixTimeSeconds();
+  DateRange(start,end,366);
+  return ReadOwnAttendanceInterval(new DateTimeOffset(start.ToDateTime(TimeOnly.MinValue),TimeSpan.Zero).ToUnixTimeSeconds(),new DateTimeOffset(end.ToDateTime(TimeOnly.MaxValue),TimeSpan.Zero).ToUnixTimeSeconds());
+ }
+ // Local dates for everyday timesheets; original UTC API and stored evidence unchanged.
+ public IReadOnlyList<AttendanceSession> ReadMyLocalAttendance(DateOnly start,DateOnly end)
+ {
+  DateRange(start,end,366);
+  var a=new DateTimeOffset(start.ToDateTime(TimeOnly.MinValue,DateTimeKind.Local)).ToUnixTimeSeconds();
+  var b=new DateTimeOffset(end.ToDateTime(TimeOnly.MaxValue,DateTimeKind.Local)).ToUnixTimeSeconds();
+  return ReadOwnAttendanceInterval(a,b);
+ }
+ private IReadOnlyList<AttendanceSession> ReadOwnAttendanceInterval(long a,long b)
+ {
+  using var c=Open();using var t=c.BeginTransaction();var employee=OwnEmployee(c,t);
   using var q=Command(c,t,"SELECT id,clock_in,clock_out,correction_id,entry_source,state FROM attendance_history WHERE employee_id=$e AND clock_in<=$b AND (clock_out IS NULL OR clock_out>=$a) ORDER BY clock_in DESC,id DESC LIMIT 501",("$e",employee),("$a",a),("$b",b));using var r=q.ExecuteReader();var rows=new List<AttendanceSession>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow attendance date range.");rows.Add(new(r.GetInt64(0),DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(1)),r.IsDBNull(2)?null:DateTimeOffset.FromUnixTimeSeconds(r.GetInt64(2)),ReadOptionalId(r,3),r.GetString(4),r.GetString(5)));}return rows.AsReadOnly();
  }
  public static IReadOnlyList<string> ExpenseCategories{get;}=Array.AsReadOnly(new[]{"Travel","Meals","Supplies","Permit","Other"});

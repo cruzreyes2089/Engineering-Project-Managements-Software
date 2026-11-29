@@ -21,13 +21,14 @@ internal sealed class WorkEntriesWindow:Window
  readonly LocalPractice service;readonly DataGrid entries=WorkWindowFields.Grid(),attendance=WorkWindowFields.Grid(),overhead=WorkWindowFields.Grid();
  readonly DatePicker start=new(){SelectedDate=DateTime.Today.AddDays(-30)},end=new(){SelectedDate=DateTime.Today};
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
+ readonly Button clockIn=new(){Content="Clock in"},clockOut=new(){Content="Clock out"};
  public WorkEntriesWindow(LocalPractice service)
  {
   this.service=service;Title="My time, expenses and attendance";Width=1050;Height=650;WindowStartupLocation=WindowStartupLocation.CenterOwner;
-  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Enter your actual work and expenses. Use office time for non-project work. Clock in and out separately.",TextWrapping=TextWrapping.Wrap});var bar=new WrapPanel();bar.Children.Add(start);bar.Children.Add(end);WorkWindowFields.Button(bar,"Refresh",()=>Run(Refresh));head.Children.Add(bar);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Enter your actual work and expenses. Use office time for non-project work. Clock in and out separately.",TextWrapping=TextWrapping.Wrap});var bar=new WrapPanel();bar.Children.Add(start);bar.Children.Add(end);WorkWindowFields.Button(bar,"Refresh",()=>Run(Refresh));head.Children.Add(bar);var clocks=new WrapPanel();clocks.Children.Add(clockIn);clocks.Children.Add(clockOut);clockIn.Click+=(_,_)=>Run(()=>RefreshAfterSave(service.ClockIn()));clockOut.Click+=(_,_)=>Run(()=>{var open=service.ReadMyOpenAttendance();if(open==null)throw new ArgumentException("No open attendance session.");RefreshAfterSave(service.ClockOut(open.Id));});head.Children.Add(clocks);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   WorkWindowFields.Columns(entries,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Current closure","CurrentClosureId"),("Entry closure","ClosureId"),("Historical evidence","HistoricalReason"),("Project","ProjectNumber"),("Task","Task"),("Kind","Kind"),("Date","Date"),("Minutes","Minutes"),("Expense USD","Amount"),("Category","Category"),("Description","Description"),("Review","ReviewState"));
   WorkWindowFields.Columns(overhead,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Date","Date"),("Minutes","Minutes"),("Category","Category"),("Description","Description"),("Review","ReviewState"));
-  WorkWindowFields.Columns(attendance,("Session ID","Id"),("Source","EntrySource"),("State","State"),("Recorded interval in UTC","ClockIn"),("Recorded interval out UTC","ClockOut"),("Correction ID","CorrectionId"));
+  WorkWindowFields.Columns(attendance,("Session ID","Id"),("Source","EntrySource"),("State","State"),("Clock in (local)","ClockIn"),("Clock out (local)","ClockOut"),("Correction ID","CorrectionId"));
   var tabs=new TabControl();
   DockPanel Page(DataGrid data,Action<WrapPanel> controls){var p=new DockPanel();var top=new WrapPanel();controls(top);DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);p.Children.Add(data);return p;}
   tabs.Items.Add(new TabItem{Header="Project time & expenses",Content=Page(entries,top=>{
@@ -37,10 +38,7 @@ internal sealed class WorkEntriesWindow:Window
    top.Children.Add(new Expander{Header="Closed projects",Content=extra,IsExpanded=false});
   })});
   tabs.Items.Add(new TabItem{Header="Office time",Content=Page(overhead,top=>{WorkWindowFields.Button(top,"Add office time",()=>Run(()=>SubmitOverhead()));WorkWindowFields.Button(top,"Correct selected",()=>Run(ReplaceOverhead));})});
-  tabs.Items.Add(new TabItem{Header="Attendance",Content=Page(attendance,top=>{
-   WorkWindowFields.Button(top,"Clock in",()=>Run(()=>{var outcome=service.ClockIn();RefreshAfterSave(outcome);}));
-   WorkWindowFields.Button(top,"Clock out",()=>Run(()=>{var a=service.ReadMyOpenAttendance();if(a==null)throw new ArgumentException("No open attendance session.");var outcome=service.ClockOut(a.Id);RefreshAfterSave(outcome);}));
-  })});
+  tabs.Items.Add(new TabItem{Header="Attendance",Content=Page(attendance,top=>{})});
   var details=new CheckBox{Content="Show record details",Margin=new Thickness(4)};bar.Children.Add(details);
   var technical=entries.Columns.Take(6).Concat(overhead.Columns.Take(3)).Concat(new[]{attendance.Columns[0],attendance.Columns[5]}).ToArray();
   void ShowDetails(bool show){foreach(var column in technical)column.Visibility=show?Visibility.Visible:Visibility.Collapsed;}
@@ -48,8 +46,8 @@ internal sealed class WorkEntriesWindow:Window
   root.Children.Add(tabs);Content=root;start.SelectedDateChanged+=(_,_)=>ClearForFilters();end.SelectedDateChanged+=(_,_)=>ClearForFilters();Run(Refresh);
  }
  void Run(Action a){try{a();}catch(UnauthorizedAccessException){entries.ItemsSource=attendance.ItemsSource=overhead.ItemsSource=null;status.Text="Access denied or no active employee link.";}catch(ArgumentException e){status.Text=e.Message;}catch(Exception){status.Text="Operation failed. Refresh before retrying.";}}
- void ClearForFilters(){entries.ItemsSource=attendance.ItemsSource=overhead.ItemsSource=null;status.Text="Refresh to view the selected dates.";}
- void Refresh(){ClearForFilters();var a=WorkWindowFields.Day(start);var b=WorkWindowFields.Day(end);var work=service.ReadMySubmissions(a,b);var clocks=service.ReadMyAttendance(a,b);var office=service.ReadMyOverheadTime(a,b);var open=service.ReadMyOpenAttendance();entries.ItemsSource=work;attendance.ItemsSource=clocks;overhead.ItemsSource=office;status.Text=(open is null?"Not clocked in.":"Attendance session open.")+" Attendance dates use UTC.";}
+ void ClearForFilters(){clockIn.IsEnabled=clockOut.IsEnabled=false;entries.ItemsSource=attendance.ItemsSource=overhead.ItemsSource=null;status.Text="Refresh to view the selected dates.";}
+ void Refresh(){ClearForFilters();var a=WorkWindowFields.Day(start);var b=WorkWindowFields.Day(end);var work=service.ReadMySubmissions(a,b);var clocks=service.ReadMyLocalAttendance(a,b);var office=service.ReadMyOverheadTime(a,b);var open=service.ReadMyOpenAttendance();entries.ItemsSource=work;attendance.ItemsSource=clocks.Select(x=>new{x.Id,x.EntrySource,x.State,ClockIn=x.ClockIn.ToLocalTime().ToString("g"),ClockOut=x.ClockOut?.ToLocalTime().ToString("g")??"Open",x.CorrectionId}).ToArray();overhead.ItemsSource=office;clockIn.IsEnabled=open==null;clockOut.IsEnabled=open!=null;status.Text=(open is null?"Clocked out.":"Clocked in since "+open.ClockIn.ToLocalTime().ToString("g")+".")+" Attendance dates and times are local.";}
  void RefreshAfterSave(string message){try{Refresh();status.Text=message+" "+status.Text;}catch(UnauthorizedAccessException){ClearForFilters();status.Text=message+" Access changed; history unavailable.";}catch(Exception){ClearForFilters();status.Text=message+" Refresh failed; reload before retrying.";} }
  void ReplaceOverhead()
  {
