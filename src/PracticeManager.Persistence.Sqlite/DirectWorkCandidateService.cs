@@ -84,6 +84,10 @@ public sealed partial class LocalPractice
  long SubmitDirectTimeCandidateCore(DirectTimeInput input,long? original)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireDirectLedgerCandidate(c,t);var employee=OwnEmployee(c,t);var actor=Require(c,t,"Work.Own");
+  var result=SubmitDirectTimeCandidateCore(c,t,employee,actor,input,original);t.Commit();return result;
+ }
+ private long SubmitDirectTimeCandidateCore(SqliteConnection c,SqliteTransaction t,long employee,long actor,DirectTimeInput input,long? original)
+ {
   if(input.OperationKey==Guid.Empty||input.Date==DateOnly.MinValue||input.Date>DateOnly.FromDateTime(DateTime.Today)||input.Minutes is <1 or >1440)throw new ArgumentException("Valid work date, operation and duration required.");
   var activity=Validation.Text(input.Activity,200,"Activity",true);var note=Validation.Text(input.Description,1000,"Work description",true);
   var key=input.OperationKey.ToString("D");var date=PlanDate(input.Date);
@@ -105,7 +109,7 @@ public sealed partial class LocalPractice
   var target=Scalar(c,t,"SELECT id FROM direct_work_activities WHERE access_id=$i AND activity=$n COLLATE NOCASE",("$i",input.AccessId),("$n",activity));
   if(target==null){Exec(c,t,"INSERT INTO direct_work_activities(access_id,activity,actor_id) VALUES($i,$n,$a)",("$i",input.AccessId),("$n",activity),("$a",actor));target=Last(c,t);}
   Exec(c,t,@"INSERT INTO work_submissions(operation_key,employee_id,direct_activity_id,kind,work_date,minutes,description,submitted_by,submitted_utc,replaces_submission_id) VALUES($k,$e,$i,'Time',$d,$m,$n,$a,$u,$o)",("$k",key),("$e",employee),("$i",target),("$d",date),("$m",input.Minutes),("$n",note),("$a",actor),("$u",UtcNow()),("$o",original));
-  var id=Last(c,t);Audit(c,t,actor,original.HasValue?"ReplaceDirectTime":"SubmitDirectTime","WorkSubmission",id);t.Commit();return id;
+  var id=Last(c,t);Audit(c,t,actor,original.HasValue?"ReplaceDirectTime":"SubmitDirectTime","WorkSubmission",id);return id;
  }
  // Review and billing projections deliberately remain separately permissioned.
  internal IReadOnlyList<DirectReviewRow> ReadDirectReviewCandidate(DateOnly start,DateOnly end,bool pendingOnly=true)
