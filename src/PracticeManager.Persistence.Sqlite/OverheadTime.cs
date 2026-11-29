@@ -35,6 +35,10 @@ public sealed partial class LocalPractice
  private long SubmitOverheadCore(OverheadTimeInput input,long? original,bool invalidated=false)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var employee=OwnEmployee(c,t);var actor=Require(c,t,"Work.Own");
+  var result=SubmitOverheadCore(c,t,employee,actor,input,original,invalidated);t.Commit();return result;
+ }
+ private long SubmitOverheadCore(SqliteConnection c,SqliteTransaction t,long employee,long actor,OverheadTimeInput input,long? original,bool invalidated)
+ {
   if(input.OperationKey==Guid.Empty||input.Date.Year<1900||input.Date>DateOnly.FromDateTime(DateTime.Today)||input.Minutes is <1 or >1440||!OverheadCategories.Contains(input.Category))throw new ArgumentException("Valid overhead date, category, operation and 1–1440 minutes required.");
   var date=PlanDate(input.Date);var key=input.OperationKey.ToString("D");var note=Validation.Text(input.Description,1000,"Overhead description",true);
   using(var q=Command(c,t,"SELECT id,employee_id,work_date,minutes,category,description,replaces_submission_id,EXISTS(SELECT 1 FROM overhead_invalidations i WHERE i.submission_id=overhead_time.replaces_submission_id) FROM overhead_time WHERE operation_key=$k",("$k",key)))
@@ -49,7 +53,7 @@ public sealed partial class LocalPractice
   var existing=Convert.ToInt64(Scalar(c,t,"SELECT coalesce((SELECT minutes FROM combined_daily_time WHERE employee_id=$e AND work_date=$d),0)",("$e",employee),("$d",date)));
   if(existing+input.Minutes>1440)throw new ArgumentException("Combined project and overhead time exceeds 24 hours.");
   Exec(c,t,"INSERT INTO overhead_time(operation_key,employee_id,work_date,minutes,category,description,submitted_by,submitted_utc,replaces_submission_id) VALUES($k,$e,$d,$m,$c,$n,$a,$u,$o)",("$k",key),("$e",employee),("$d",date),("$m",input.Minutes),("$c",input.Category),("$n",note),("$a",actor),("$u",UtcNow()),("$o",original));
-  var id=Last(c,t);Audit(c,t,actor,original.HasValue?(invalidated?"ReplaceInvalidatedOverheadTime":"ReplaceRejectedOverheadTime"):"SubmitOverheadTime","OverheadTime",id);t.Commit();return id;
+  var id=Last(c,t);Audit(c,t,actor,original.HasValue?(invalidated?"ReplaceInvalidatedOverheadTime":"ReplaceRejectedOverheadTime"):"SubmitOverheadTime","OverheadTime",id);return id;
  }
  public IReadOnlyList<OwnOverheadTime> ReadMyOverheadTime(DateOnly start,DateOnly end)
  {
