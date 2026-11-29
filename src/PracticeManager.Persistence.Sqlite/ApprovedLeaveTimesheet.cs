@@ -4,7 +4,7 @@ using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
 public sealed record ApprovedLeaveDay(DateOnly Date,int PaidMinutes,int UnpaidMinutes);
-public sealed record ApprovedLeavePlan(long RequestId,int Revision,int ReviewRevision,ApprovedLeaveDay[] Days);
+public sealed record ApprovedLeavePlan(long RequestId,int Revision,int ReviewRevision,ApprovedLeaveDay[] Days,DateOnly? CancelledFrom=null,string? CancellationNote=null);
 public sealed record TimesheetLeaveDay(long RequestId,DateOnly Date,string Category,int PaidMinutes,int UnpaidMinutes,string Status,bool ReviewChanged);
 public sealed partial class LocalPractice
 {
@@ -21,6 +21,8 @@ public sealed partial class LocalPractice
    var plan=JsonSerializer.Deserialize<ApprovedLeavePlan>(action[LeavePlanPrefix.Length..])??throw new ArgumentException("Invalid leave approval.");
    if(!byId.TryGetValue(plan.RequestId,out var request)||request.State!="Acknowledged"||plan.ReviewRevision<1||plan.ReviewRevision>request.ReviewRevision||plan.Revision!=(plans.GetValueOrDefault(plan.RequestId)?.Revision??0)+1||plan.Days==null||plan.Days.Length>366||plan.Days.Length==0||plan.Days.Any(x=>x==null||x.Date<request.Input.Start||x.Date>request.Input.End||x.PaidMinutes is <0 or >1440||x.UnpaidMinutes is <0 or >1440||x.PaidMinutes+x.UnpaidMinutes>1440)||plan.Days.Select(x=>x.Date).Distinct().Count()!=plan.Days.Length)
     throw new ArgumentException("Invalid leave approval revision.");
+   if(plan.CancelledFrom is DateOnly cutoff&&(cutoff<request.Input.Start||cutoff>request.Input.End||string.IsNullOrWhiteSpace(plan.CancellationNote)||plan.Days.Any(d=>d.Date>=cutoff&&(d.PaidMinutes!=0||d.UnpaidMinutes!=0))))throw new ArgumentException("Invalid leave cancellation evidence.");
+   if(plans.TryGetValue(plan.RequestId,out var earlier)&&earlier.CancelledFrom.HasValue&&!plan.CancelledFrom.HasValue)throw new ArgumentException("Cancelled leave cannot be reinstated implicitly.");
    plans[plan.RequestId]=plan;
   }
   return plans;
@@ -54,6 +56,7 @@ public sealed partial class LocalPractice
   if(request.ReviewRevision!=expectedReview||expectedReview<1||request.PayReview is not ("Paid" or "Unpaid")||request.ProtectionReview=="Needs review")throw new ArgumentException("Complete pay and protection review first. Mixed pay requires individual actual leave recording.");
   var plans=ReadApprovedLeavePlans(c,t,employee,requests);var prior=plans.GetValueOrDefault(requestId);
   if((prior?.Revision??0)!=expectedPlanRevision||expectedPlanRevision>=1000)throw new ArgumentException("Leave approval changed. Refresh.");
+  if(prior?.CancelledFrom!=null)throw new ArgumentException("Cancelled leave cannot be reinstated. Create a new request for future dates.");
   if(prior!=null&&prior.ReviewRevision==expectedReview)return prior;
   var schedule=new EmployeeScheduleHistory(ReadScheduleAssignments(c,t,employee).Select(x=>new EffectiveWorkSchedule(x.EffectiveOn,x.ToSchedule())));
   var partial=request.Input.PartialMinutes.HasValue?new Dictionary<DateOnly,int>{{request.Input.Start,request.Input.PartialMinutes.Value}}:null;
@@ -65,6 +68,20 @@ public sealed partial class LocalPractice
   if(days.Any(x=>x.PaidMinutes+x.UnpaidMinutes>0&&otherDates.Contains(x.Date)))throw new ArgumentException("Overlapping leave requires individual review. No automatic duplicate leave added.");
   var plan=new ApprovedLeavePlan(requestId,expectedPlanRevision+1,expectedReview,days);
   Audit(c,t,actor,LeavePlanPrefix+JsonSerializer.Serialize(plan),"Employee",employee);return plan;
+ }
+ public void CancelFutureEmployeeLeave(long employee,long requestId,int expectedPlanRevision,DateOnly from,string note)
+ {
+  var reason=Validation.Text(note,1000,"Cancellation comments",true);
+  if(from<=DateOnly.FromDateTime(DateTime.Today))throw new ArgumentException("Cancel future dates only. Correct actual leave for today or earlier.");
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);Require(c,t,"Employees.View");Require(c,t,"Employees.Edit");
+  if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM employees WHERE id=$e AND (user_id IS NULL OR user_id!=$a)",("$e",employee),("$a",actor)))!=1)throw new UnauthorizedAccessException("Independent employee review required.");
+  var requests=ReadLeaveRequests(c,t,employee);
+  var plan=ReadApprovedLeavePlans(c,t,employee,requests).GetValueOrDefault(requestId)??throw new ArgumentException("Select an approved request.");
+  if(plan.Revision!=expectedPlanRevision||plan.Revision>=1000)throw new ArgumentException("Leave approval changed. Refresh before cancelling.");
+  if(!plan.Days.Any(d=>d.Date>=from&&d.PaidMinutes+d.UnpaidMinutes>0))throw new ArgumentException("No approved future hours remain on or after this date.");
+  var first=plan.Days.Min(d=>d.Date);var cutoff=from<first?first:from;
+  var next=plan with{Revision=plan.Revision+1,CancelledFrom=cutoff,CancellationNote=reason,Days=plan.Days.Select(d=>d.Date>=cutoff?d with{PaidMinutes=0,UnpaidMinutes=0}:d).ToArray()};
+  Audit(c,t,actor,LeavePlanPrefix+JsonSerializer.Serialize(next),"Employee",employee);t.Commit();
  }
  public int ReadEmployeeLeavePlanRevision(long employee,long request)
  {
