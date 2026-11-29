@@ -5,6 +5,15 @@ internal static class TimesheetWeekTests
  {
   var monday=new DateOnly(2026,11,23);
   void Invalid(Action action,string name){try{action();}catch(ArgumentException){check(true,name);return;}throw new Exception("FAIL: "+name);}
+  var pacific=TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time");
+  var winter=AttendanceLocalTime.Parse("2026-11-23 08:00:00",pacific);
+  check(winter==new DateTimeOffset(2026,11,23,16,0,0,TimeSpan.Zero)&&AttendanceLocalTime.Format(winter,pacific)=="2026-11-23 08:00:00 -08:00","attendance local timestamp roundtrip preserves instant");
+  Invalid(()=>AttendanceLocalTime.Parse("2026-03-08 02:30:00",pacific),"nonexistent spring DST clock time rejected");
+  Invalid(()=>AttendanceLocalTime.Parse("2026-11-01 01:30:00",pacific),"ambiguous fall DST clock time requires explicit offset");
+  var first=AttendanceLocalTime.Parse("2026-11-01 01:30:00 -07:00",pacific);
+  var second=AttendanceLocalTime.Parse("2026-11-01 01:30:00 -08:00",pacific);
+  check(second-first==TimeSpan.FromHours(1),"repeated wall clock hour distinguishes two actual instants");
+  Invalid(()=>AttendanceLocalTime.Parse("2026-11-23 08:00:00 -07:00",pacific),"incorrect local offset rejected");
   var standard=RecurringWorkSchedule.Standard(monday);
   check(standard.ScheduledWeekMinutes(monday)==2400&&standard.ScheduledMinutes(monday.AddDays(5))==0,"5/8 schedule 40 hours and weekend off");
   var four=RecurringWorkSchedule.FourTen(monday);
