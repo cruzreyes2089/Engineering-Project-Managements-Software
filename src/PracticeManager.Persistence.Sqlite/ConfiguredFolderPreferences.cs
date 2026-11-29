@@ -21,30 +21,54 @@ public sealed partial class LocalPractice
   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(dir))throw new ArgumentException("Folder preferences permissions require review.");
   return dir;
  }
- ConfiguredFolderPreferences LoadFolderPreferences(SqliteConnection c,SqliteTransaction t)
+ const int MaxWorkflowPreferenceBytes=131072;
+ const int MaxWorkflowPreferenceRevisions=1000;
+ // The exact version bytes, rather than reserialized settings, are the
+ // evidence bound to the audit digest. Used by both daily use and recovery.
+ static IReadOnlyList<string> WorkflowPreferenceDigests(SqliteConnection c,SqliteTransaction t)
  {
-  var current=new ConfiguredFolderPreferences(0,false,ProjectFolderTemplate.Defaults,productionFixtureIdentity??throw new UnauthorizedAccessException("Configured workspace required."));
   var digests=new List<string>();
   using(var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action LIKE 'SaveConfiguredFolderPreferences:%' ORDER BY id"))
-  using(var rows=q.ExecuteReader())while(rows.Read())digests.Add(rows.GetString(0));
-  var dir=FolderPreferencesDirectory(false);if(dir==null){if(digests.Count!=0)throw new ArgumentException("Folder preferences history missing.");return current;}
-  var files=Directory.EnumerateFileSystemEntries(dir).Take(1001).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
-  if(files.Length>1000||files.Length!=digests.Count)throw new ArgumentException("Folder preferences history and audit require review.");
+  using(var rows=q.ExecuteReader())while(rows.Read())
+  {
+   if(digests.Count>=MaxWorkflowPreferenceRevisions)throw new ArgumentException("Folder preferences history requires review.");
+   digests.Add(rows.GetString(0));
+  }
+  return digests;
+ }
+ IReadOnlyList<byte[]> ReadWorkflowPreferenceBytes()
+ {
+  var dir=FolderPreferencesDirectory(false);
+  if(dir==null)return Array.Empty<byte[]>();
+  var files=Directory.EnumerateFileSystemEntries(dir).Take(MaxWorkflowPreferenceRevisions+1).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+  if(files.Length>MaxWorkflowPreferenceRevisions)throw new ArgumentException("Folder preferences history requires review.");
+  var result=new List<byte[]>();
   foreach(var entry in files)
   {
    var path=LocalStoragePath.FilePath(entry,mustExist:true,rejectSidecars:true);
-   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(path)||Path.GetFileName(path)!=$"{current.Revision+1:D6}.json")throw new ArgumentException("Folder preferences history invalid.");
+   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(path)||Path.GetFileName(path)!=$"{result.Count+1:D6}.json")throw new ArgumentException("Folder preferences history invalid.");
    using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-   if(stream.Length is <2 or >131072)throw new ArgumentException("Folder preferences record invalid.");
-   var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);
-   if(digests[current.Revision]!="SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)))throw new ArgumentException("Folder preferences audit digest mismatch.");
+   if(stream.Length is <2 or >MaxWorkflowPreferenceBytes)throw new ArgumentException("Folder preferences record invalid.");
+   var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);result.Add(bytes);
+  }
+  return result;
+ }
+ static ConfiguredFolderPreferences ValidateWorkflowPreferenceBytes(string workspace,IReadOnlyList<string> digests,IReadOnlyList<byte[]> records)
+ {
+  var current=new ConfiguredFolderPreferences(0,false,ProjectFolderTemplate.Defaults,workspace);
+  if(records.Count!=digests.Count||records.Count>MaxWorkflowPreferenceRevisions)throw new ArgumentException("Folder preferences history and audit require review.");
+  foreach(var bytes in records)
+  {
+   if(bytes==null||bytes.Length is <2 or >MaxWorkflowPreferenceBytes||digests[current.Revision]!="SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)))throw new ArgumentException("Folder preferences audit digest mismatch.");
    var stored=JsonSerializer.Deserialize<ConfiguredFolderPreferences>(bytes)??throw new ArgumentException("Folder preferences record invalid.");
-   if(stored.Revision!=current.Revision+1||stored.Template==null||stored.Workspace!=current.Workspace)throw new ArgumentException("Folder preferences revision invalid.");
+   if(stored.Revision!=current.Revision+1||stored.Template==null||stored.Workspace!=workspace)throw new ArgumentException("Folder preferences revision invalid.");
    _=ProjectFolderTemplate.Preview(stored.Template);
    current=stored with{Template=Array.AsReadOnly(stored.Template.ToArray()),Phases=ReviewPlanningNames(stored.Phases??PlanningSuggestions.Phases,120),Activities=ReviewPlanningNames(stored.Activities??PlanningSuggestions.Activities,200)};
   }
   return current;
  }
+ ConfiguredFolderPreferences LoadFolderPreferences(SqliteConnection c,SqliteTransaction t)
+  =>ValidateWorkflowPreferenceBytes(productionFixtureIdentity??throw new UnauthorizedAccessException("Configured workspace required."),WorkflowPreferenceDigests(c,t),ReadWorkflowPreferenceBytes());
  static IReadOnlyList<string> ReviewPlanningNames(IReadOnlyList<string> input,int maxLength)
  {
   if(input.Count is <1 or >100)throw new ArgumentException("Use 1–100 suggested names.");
