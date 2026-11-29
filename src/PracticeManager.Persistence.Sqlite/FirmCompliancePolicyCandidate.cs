@@ -49,10 +49,11 @@ public sealed partial class LocalPractice
   if(!confirmed)throw new ArgumentException("Confirm the firm's screening policy.");
   InitializeFirmCompliance(c,t,actor,mode);t.Commit();
  }
- private static void InitializeFirmCompliance(SqliteConnection c,SqliteTransaction t,long actor,string mode)
+ private static void InitializeFirmCompliance(SqliteConnection c,SqliteTransaction t,long actor,string mode,bool fresh53=false)
  {
   if(mode is not ("Standard" or "Enhanced"))throw new ArgumentException("Select Standard or Enhanced screening.");
-  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=47||
+  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=(fresh53?53:47)||
+     (fresh53&&(Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=ProductionWorkspaceIdentityCandidate.ApplicationId||Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM sqlite_schema WHERE name='firm_compliance_policy'"))!=0||Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action IN ('InitializeFirmComplianceStandard','InitializeFirmComplianceEnhanced')"))!=0))||
      Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM proposals"))!=0||
      Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM jurisdiction_policy_events"))!=0)
    throw new ArgumentException("Initial policy selection requires an unused schema-47 firm.");
@@ -63,7 +64,7 @@ public sealed partial class LocalPractice
    if(name=="firm_compliance_policy")Exec(c,t,"INSERT INTO firm_compliance_policy VALUES(1,$m,$a,$u)",("$m",mode),("$a",actor),("$u",UtcNow()));
   }
   Audit(c,t,actor,"InitializeFirmCompliance"+mode,"Firm",1);
-  Exec(c,t,"PRAGMA user_version=50");
+  if(!fresh53)Exec(c,t,"PRAGMA user_version=50");
   using(var fk=Command(c,t,"PRAGMA foreign_key_check"))using(var rows=fk.ExecuteReader()){if(rows.Read())throw new InvalidOperationException("Compliance candidate foreign key failure.");}
   VerifyFirmComplianceLayout(c,t);
  }

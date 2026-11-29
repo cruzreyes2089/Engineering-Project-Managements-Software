@@ -151,7 +151,7 @@ internal static class ProductionWorkspaceIdentityCandidate
  }
  // For a newly reserved blank fixture database only. This adds a proposed
  // production-only identity overlay to the base schema, not an active migration.
- internal static string InitializeNewFixture(ProductionStorageBoundary layout)
+ internal static string InitializeNewFixture(ProductionStorageBoundary layout,bool fresh53=false)
  {
   if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("Windows production storage required.");
   // Require a completely absent data directory. Never adopt an existing one.
@@ -165,11 +165,20 @@ internal static class ProductionWorkspaceIdentityCandidate
   using(var reserve=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){}
   if(!WorkspaceConfidentiality.HasWorkspaceFileAcl(path))throw new ArgumentException("New database permissions require review.");
   LocalPractice.InitializeReservedProductionFixture(path);
+  // The exclusively reserved, empty database is not yet a live workspace.
+  // Build the same schema as the verified upgrade before publishing identity.
+  if(fresh53)
+  {
+   using var empty=Connection(path,SqliteOpenMode.ReadWrite);
+   using(var t=empty.BeginTransaction(deferred:false)){_=DirectWorkTargetMigrationCandidate.Apply(empty,t,freshEmpty:true);t.Commit();}
+   DirectWorkLedgerMigrationCandidate.Apply(empty);ProposalIntakeMigrationCandidate.Apply(empty);
+   using(var t=empty.BeginTransaction(deferred:true)){DirectWorkTargetMigrationCandidate.VerifyObjects(empty,t);DirectWorkLedgerMigrationCandidate.Verify(empty,t);ProposalIntakeMigrationCandidate.Verify(empty,t);}
+  }
   var identity=Guid.NewGuid();
   using(var c=Connection(path,SqliteOpenMode.ReadWrite))
   using(var tx=c.BeginTransaction(deferred:false))
   {
-   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))!=BaseSchema||
+   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))!=(fresh53?53:BaseSchema)||
       Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"))!=0||
       Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM firms"))!=0)
     throw new ArgumentException("Reserved database is not a fresh base schema.");
@@ -190,6 +199,6 @@ internal static class ProductionWorkspaceIdentityCandidate
   LocalStoragePath.FilePath(layout.IdentityMarkerPath,mustExist:false,mustBeNew:true,rejectSidecars:true);
   using(var stream=new FileStream(layout.IdentityMarkerPath,FileMode.CreateNew,FileAccess.Write,FileShare.None))
   {stream.Write(Encoding.ASCII.GetBytes(Marker(identity)));stream.Flush(true);}
-  return VerifyExisting(layout);
+  return VerifyExisting(layout,fresh53);
  }
 }

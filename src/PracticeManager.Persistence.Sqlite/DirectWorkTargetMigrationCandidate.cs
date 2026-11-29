@@ -31,10 +31,10 @@ internal static class DirectWorkTargetMigrationCandidate
  static SqliteCommand Q(SqliteConnection c,SqliteTransaction t,string sql){var q=c.CreateCommand();q.Transaction=t;q.CommandText=sql;return q;}
  static long Count(SqliteConnection c,SqliteTransaction t,string sql){using var q=Q(c,t,sql);return Convert.ToInt64(q.ExecuteScalar());}
  static void Exec(SqliteConnection c,SqliteTransaction t,string sql){using var q=Q(c,t,sql);q.ExecuteNonQuery();}
- internal static string Apply(SqliteConnection c,SqliteTransaction t)
+ internal static string Apply(SqliteConnection c,SqliteTransaction t,bool freshEmpty=false)
  {
   var version=Count(c,t,"PRAGMA user_version");
-  if(version is not (47 or 50)||Count(c,t,"PRAGMA application_id")!=0||Count(c,t,"PRAGMA foreign_keys")!=1||Count(c,t,"SELECT count(*) FROM firms WHERE id=1")!=1)
+  if(version is not (47 or 50)||Count(c,t,"PRAGMA application_id")!=0||Count(c,t,"PRAGMA foreign_keys")!=1||(freshEmpty?(version!=47||Count(c,t,"SELECT count(*) FROM firms")!=0||Count(c,t,"SELECT count(*) FROM users")!=0||Count(c,t,"SELECT count(*) FROM audit_events")!=0||Count(c,t,"SELECT count(*) FROM proposals")!=0||Count(c,t,"SELECT count(*) FROM projects")!=0||Count(c,t,"SELECT count(*) FROM work_submissions")!=0):Count(c,t,"SELECT count(*) FROM firms WHERE id=1")!=1))
    throw new ArgumentException("Use a disposable initialized non-production schema-47 or schema-50 fixture.");
   if(version==50)_=LocalPractice.VerifyFirmComplianceLayout(c,t);
   if(Count(c,t,"SELECT count(*) FROM sqlite_schema WHERE name LIKE 'direct_work_%'")!=0)throw new ArgumentException("Unexpected existing direct work objects.");

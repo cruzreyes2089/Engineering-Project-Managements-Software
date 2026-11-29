@@ -45,6 +45,6 @@ public static class InstalledPracticeStartup
   Preflight(projects);Preflight(backups);
   WorkspaceConfidentiality.EnsureWorkspaceDirectory(projects);
   WorkspaceConfidentiality.EnsureWorkspaceDirectory(backups);
-  return ProductionWorkspaceStartupCandidate.CreateNew(profile,projects,backups).Service;
+  return ProductionWorkspaceStartupCandidate.CreateNew(profile,projects,backups,authorization.Reviewed).Service;
  }
 }

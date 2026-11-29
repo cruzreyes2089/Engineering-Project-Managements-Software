@@ -59,7 +59,7 @@ internal static class ProductionWorkspaceStartupCandidate
  }
  // The UI must ask for the two storage roots explicitly. Existing protected
  // directories are required, never silently relocated or repaired.
- internal static Opened CreateNew(string localAppData,string projectRoot,string backupRoot)
+ internal static Opened CreateNew(string localAppData,string projectRoot,string backupRoot,InstalledReleaseAuthorization.Binding? freshRelease=null)
  {
   if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("Windows workspace setup required.");
   var profile=LocalStoragePath.DirectoryPath(localAppData);
@@ -74,12 +74,13 @@ internal static class ProductionWorkspaceStartupCandidate
   WorkspaceConfidentiality.EnsureWorkspaceDirectory(control);
   using var lease=Acquire(control,true);
   Require(!Exists(layout.DataRoot));
-  var id=ProductionWorkspaceIdentityCandidate.InitializeNewFixture(layout);
+  var id=ProductionWorkspaceIdentityCandidate.InitializeNewFixture(layout,freshRelease!=null);
+  if(freshRelease!=null)FreshSchema53Workspace.Write(layout,id,freshRelease);
   var binding=LocalStoragePath.FilePath(Path.Combine(control,BindingName),mustExist:false,mustBeNew:true,rejectSidecars:true);
   using(var output=new FileStream(binding,FileMode.CreateNew,FileAccess.Write,FileShare.None))
   {output.Write(Encoding.ASCII.GetBytes(Prefix+id));output.Flush(true);}
   // The binding is last. A partial setup is not a new workspace on restart.
-  return OpenUnderLease(profile,control);
+  return freshRelease==null?OpenUnderLease(profile,control):OpenAuthorizedUnderLease(profile,control,freshRelease);
  }
  internal static Opened Reopen(string localAppData,Action<ProductionStorageBoundary>? reviewLayout=null)
  {
@@ -145,10 +146,19 @@ internal static class ProductionWorkspaceStartupCandidate
  {
   var profile=LocalStoragePath.DirectoryPath(localAppData);
   var control=Control(profile);using var lease=Acquire(control,false);
+  return OpenAuthorizedUnderLease(profile,control,launch);
+ }
+ static Opened OpenAuthorizedUnderLease(string profile,string control,InstalledReleaseAuthorization.Binding launch)
+ {
+  ReviewControl(control,true);
   var data=ProductionStorageBoundary.ReviewExistingDataDirectory(profile);
-  if(!Exists(Path.Combine(data,InstallerSchema53Approval.ActivationName)))return OpenUnderLease(profile,control);
+  var fresh=Exists(Path.Combine(data,FreshSchema53Workspace.FileName));
+  var upgraded=Exists(Path.Combine(data,InstallerSchema53Approval.ActivationName));
+  Require(!(fresh&&upgraded));
+  if(!fresh&&!upgraded)return OpenUnderLease(profile,control);
   var id=ReadBinding(control);
-  InstallerSchema53Approval.VerifyActivation(data,id,InstallerUpgradeWorkspaceReview.RecoveryKeyPin,launch);
+  if(fresh)FreshSchema53Workspace.Verify(data,id,launch);
+  else InstallerSchema53Approval.VerifyActivation(data,id,InstallerUpgradeWorkspaceReview.RecoveryKeyPin,launch);
   var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,id,true);
   var service=LocalPractice.OpenQualifiedUpgradeFixture(layout,id);
   Require(ReadBinding(control)==id);ReviewControl(control,true);
