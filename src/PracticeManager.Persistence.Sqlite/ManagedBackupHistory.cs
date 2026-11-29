@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using PracticeManager.Core;
@@ -94,7 +93,14 @@ public sealed partial class LocalPractice
  public ManagedBackupReceipt? CreateManagedBackupIfDue()
  {
   var last=ReadManagedBackupHistory().FirstOrDefault();
-  if(last!=null&&DateTimeOffset.UtcNow-last.CreatedUtc<TimeSpan.FromHours(24))return null;
+  if(last!=null&&DateTimeOffset.UtcNow-last.CreatedUtc<TimeSpan.FromHours(24))
+  {
+   var root=productionFixtureLayout!.VerifyBackupDestination();
+   var path=LocalStoragePath.FilePath(Path.Combine(root,last.FileName),mustExist:true,rejectSidecars:true);
+   if(!WorkspaceConfidentiality.HasRestrictedFileAcl(path)||new FileInfo(path).Length!=last.Bytes)
+    throw new ArgumentException("Most recent managed backup requires review.");
+   return null;
+  }
   return CreateManagedBackup();
  }
  public IsolatedRestoreResult VerifyManagedBackup(string fileName)
