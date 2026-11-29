@@ -10,7 +10,7 @@ public sealed partial class LocalPractice
  void RequireWeeklyDraftCandidate(SqliteConnection c,SqliteTransaction t)
  {
   if(productionFixtureLayout!=null||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=54)throw new UnauthorizedAccessException("Isolated schema-54 rehearsal required.");
-  WeeklyDraftSchemaCandidate.Verify(c,t);
+  DirectExpenseMigrationCandidate.Verify(c,t);
  }
  static void ValidateDraftWeek(DateOnly monday)
  {
@@ -34,6 +34,10 @@ public sealed partial class LocalPractice
  {
   ValidateDraftWeek(monday);
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireWeeklyDraftCandidate(c,t);var employee=OwnEmployee(c,t);
+  return ReadWeeklyDraft(c,t,employee,monday);
+ }
+ private WeeklyDraftSnapshot ReadWeeklyDraft(SqliteConnection c,SqliteTransaction t,long employee,DateOnly monday)
+ {
   using var q=Command(c,t,"SELECT revision,payload FROM weekly_time_drafts WHERE employee_id=$e AND week_monday=$m",("$e",employee),("$m",PlanDate(monday)));
   using var row=q.ExecuteReader();
   if(!row.Read())return new(0,new(monday,Array.Empty<DirectTimeInput>(),Array.Empty<OverheadTimeInput>()));
@@ -58,4 +62,29 @@ public sealed partial class LocalPractice
   else if(Exec(c,t,"UPDATE weekly_time_drafts SET revision=$r,payload=$p,actor_id=$a,recorded_utc=$u WHERE employee_id=$e AND week_monday=$m AND revision=$old",("$r",revision),("$p",payload),("$a",actor),("$u",UtcNow()),("$e",employee),("$m",monday),("$old",current))!=1)throw new ArgumentException("Draft changed.");
   Audit(c,t,actor,"SaveWeeklyTimeDraft","Employee",employee);t.Commit();return revision;
  }
+ // The selected saved revision, its actual-work rows and clearing the draft
+ // commit together. A stale or uncertain caller must reload the saved state.
+ internal WeeklyTimeBatchResult SubmitMyWeeklyDraftCandidate(DateOnly monday,int expectedRevision)
+ {
+  ValidateDraftWeek(monday);
+  if(expectedRevision<1||expectedRevision==int.MaxValue)throw new ArgumentException("Select a saved draft revision.");
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireWeeklyDraftCandidate(c,t);
+  var employee=OwnEmployee(c,t);var actor=Require(c,t,"Work.Own");
+  var current=ReadWeeklyDraft(c,t,employee,monday);
+  if(current.Revision!=expectedRevision)throw new ArgumentException("Draft changed or was already submitted. Reload before retrying.");
+  var batch=current.Batch;
+  if(batch.Project.Count+batch.Office.Count==0)throw new ArgumentException("No draft hours to submit.");
+  // Reject entries that escaped into the ledger separately. Never silently
+  // count a previous standalone submission as part of this saved draft.
+  foreach(var key in batch.Project.Select(x=>x.OperationKey).Concat(batch.Office.Select(x=>x.OperationKey)))
+   if(Scalar(c,t,"SELECT id FROM work_submissions WHERE operation_key=$k UNION ALL SELECT id FROM overhead_time WHERE operation_key=$k",("$k",key.ToString("D")))!=null)
+    throw new ArgumentException("A draft entry was already submitted separately. Review saved time.");
+  var project=batch.Project.Select(x=>SubmitDirectTimeCandidateCore(c,t,employee,actor,x,null)).ToArray();
+  var office=batch.Office.Select(x=>SubmitOverheadCore(c,t,employee,actor,x,null,false)).ToArray();
+  var cleared=JsonSerializer.Serialize(new WeeklyTimeBatch(monday,Array.Empty<DirectTimeInput>(),Array.Empty<OverheadTimeInput>()));
+  if(Exec(c,t,"UPDATE weekly_time_drafts SET revision=revision+1,payload=$p,actor_id=$a,recorded_utc=$u WHERE employee_id=$e AND week_monday=$m AND revision=$r",("$p",cleared),("$a",actor),("$u",UtcNow()),("$e",employee),("$m",PlanDate(monday)),("$r",expectedRevision))!=1)throw new ArgumentException("Draft changed.");
+  Audit(c,t,actor,"SubmitWeeklyTimeDraft","Employee",employee);t.Commit();
+  return new(Array.AsReadOnly(project),Array.AsReadOnly(office));
+ }
+
 }
