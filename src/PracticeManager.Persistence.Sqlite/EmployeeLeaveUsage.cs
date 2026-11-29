@@ -63,7 +63,13 @@ public sealed partial class LocalPractice
   var rows=ReadLeaveUsage(c,t,employee);
   var prior=rows.SingleOrDefault(x=>x.Input.RequestId==input.RequestId&&x.Input.Date==input.Date);
   if((prior?.Revision??0)!=expectedRevision)throw new ArgumentException("Leave usage changed. Refresh before saving.");
-  if(prior==null&&input.PaidMinutes+input.UnpaidMinutes==0)throw new ArgumentException("Enter actual leave hours.");
+  // A zero correction may also override an approved allocation even when
+  // no prior actual usage exists. Do not require a fabricated positive record.
+  if(prior==null&&input.PaidMinutes+input.UnpaidMinutes==0)
+  {
+   var plan=ReadApprovedLeavePlans(c,t,employee,ReadLeaveRequests(c,t,employee)).GetValueOrDefault(input.RequestId);
+   if(plan==null||!plan.Days.Any(d=>d.Date==input.Date&&d.PaidMinutes+d.UnpaidMinutes>0))throw new ArgumentException("Enter actual leave hours or select an existing allocation to correct.");
+  }
   if(rows.Where(x=>x.Input.Date==input.Date&&x.Input.RequestId!=input.RequestId).Sum(x=>x.TotalMinutes)+input.PaidMinutes+input.UnpaidMinutes>1440)
    throw new ArgumentException("Combined leave exceeds 24 hours for this date. Review overlapping requests.");
   var evidence=new LeaveUsageEvidence(input,expectedRevision+1,expectedPayReview);
