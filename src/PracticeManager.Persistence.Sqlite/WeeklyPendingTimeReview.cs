@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
+public sealed record WeeklyReviewEmployee(long Id,string Label);
 public sealed record WeeklyPendingTimeRow(long Id,bool Office,DateOnly Date,string Project,string Activity,int Minutes,string Description)
 {
  public decimal Hours=>Minutes/60m;
@@ -13,6 +14,14 @@ public sealed record WeeklyPendingTime(long EmployeeId,DateOnly Monday,IReadOnly
 }
 public sealed partial class LocalPractice
 {
+ public IReadOnlyList<WeeklyReviewEmployee> ReadWeeklyReviewEmployees(DateOnly monday)
+ {
+  ValidateDraftWeek(monday);
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireWorkReview(c,t,"Work.Review");
+  using var q=Command(c,t,@"SELECT e.id,e.employee_no||' — '||trim(e.first_name||' '||e.last_name) FROM employees e WHERE EXISTS(SELECT 1 FROM work_submissions s WHERE s.employee_id=e.id AND s.kind='Time' AND s.work_date BETWEEN $a AND $b AND NOT EXISTS(SELECT 1 FROM work_reviews r WHERE r.submission_id=s.id)) OR EXISTS(SELECT 1 FROM overhead_time s WHERE s.employee_id=e.id AND s.work_date BETWEEN $a AND $b AND NOT EXISTS(SELECT 1 FROM overhead_reviews r WHERE r.submission_id=s.id)) ORDER BY e.last_name,e.first_name,e.id LIMIT 501",("$a",PlanDate(monday)),("$b",PlanDate(monday.AddDays(6))));
+  using var r=q.ExecuteReader();var rows=new List<WeeklyReviewEmployee>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Weekly employee review limit exceeded.");rows.Add(new(r.GetInt64(0),r.GetString(1)));}
+  return rows.AsReadOnly();
+ }
  public WeeklyPendingTime ReadWeeklyPendingTime(long employee,DateOnly monday)
  {
   ValidateDraftWeek(monday);
