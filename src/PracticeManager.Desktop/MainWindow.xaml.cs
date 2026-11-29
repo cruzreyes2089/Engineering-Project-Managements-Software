@@ -183,9 +183,9 @@ public partial class MainWindow : Window
    if(MessageBox.Show(this,"Leave this proposal form? Unsaved changes will be discarded.","Leave proposal form",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return false;
    ModuleHost.Content=null;engagementPage=null;
   }
-  if(!CheckSession())return false;ModuleHost.Visibility=Visibility.Collapsed;return true;
+  if(!CheckSession())return false;ModuleHost.Visibility=Visibility.Collapsed;ModuleHost.Content=null;return true;
  }
- void Dashboard(){if(!LeaveModule())return;DashboardSubtitle.Text=IsProduction?"Local practice workspace":"Local practice workspace — development preview";DashboardPanel.Visibility=Visibility.Visible;CrmPanel.Visibility=Visibility.Collapsed;Status.Text=AcceptanceStatus();RefreshDashboardCounts();RefreshWorkProfile();RefreshLicenseReminders();}
+ void Dashboard(){if(!LeaveModule())return;DashboardSubtitle.Text=IsProduction?"Local practice workspace":"Local practice workspace — development preview";DashboardPanel.Visibility=Visibility.Visible;CrmPanel.Visibility=Visibility.Collapsed;Status.Text=AcceptanceStatus();RefreshDashboardCounts();RefreshWorkProfile();RefreshIdentity();RefreshLicenseReminders();}
  void RefreshDashboardCounts(){ClientCount.Text=ProjectSummaryText.Text="";ClientSummaryPanel.Visibility=ProjectSummaryPanel.Visibility=Visibility.Collapsed;if(!authenticated)return;
   try{if(S.Can("Clients.View")){ClientCount.Text=S.ReadClientCount().ToString();ClientSummaryPanel.Visibility=Visibility.Visible;}}catch(UnauthorizedAccessException){}catch(Exception){Status.Text="Client summary unavailable.";}
   try{if(S.Can("Clients.View")&&S.Can("Projects.View")){var counts=S.ReadProjectDashboardCounts();ProjectSummaryText.Text=$"{counts.Active} active · {counts.Pending} pending";ProjectSummaryPanel.Visibility=Visibility.Visible;}}catch(UnauthorizedAccessException){}catch(Exception){Status.Text="Project summary unavailable.";}
@@ -329,9 +329,16 @@ public partial class MainWindow : Window
   var receipt=new Window{Owner=owner,Title="Backup verified",Width=620,Height=340,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(18)};
   p.Children.Add(new TextBlock{Text="Backup saved and verified. The active database is unchanged.",TextWrapping=TextWrapping.Wrap});p.Children.Add(new TextBlock{Text="Saved file"});p.Children.Add(new TextBox{Text=result.Path,IsReadOnly=true,TextWrapping=TextWrapping.Wrap});p.Children.Add(new TextBlock{Text=$"Size: {result.Bytes:N0} bytes"});p.Children.Add(new TextBlock{Text="Verification hash (keep in a separate trusted record)"});p.Children.Add(new TextBox{Text=result.Sha256,IsReadOnly=true,TextWrapping=TextWrapping.Wrap});p.Children.Add(new TextBlock{Text="Select and copy the hash before closing. The hash verifies integrity; it does not encrypt the backup.",TextWrapping=TextWrapping.Wrap});var done=new Button{Content="Done",IsDefault=true};done.Click+=(_,_)=>receipt.Close();p.Children.Add(done);receipt.Content=new ScrollViewer{Content=p};receipt.ShowDialog();
  }
- void Reports_Click(object sender,RoutedEventArgs e)=>Run(()=>new ProjectReportsWindow(S){Owner=this}.ShowDialog());
- void Invoice_Click(object sender,RoutedEventArgs e)=>Run(()=>new InvoicePreparationWindow(S){Owner=this}.ShowDialog());
- void Review_Click(object sender,RoutedEventArgs e)=>Run(()=>new WorkReviewWindow(S){Owner=this}.ShowDialog());
+ void ShowModulePage(Func<UserControl> factory)
+ {
+  if(!LeaveModule()||!CheckSession())return;
+  var page=factory();
+  if(!CheckSession())return;
+  DashboardPanel.Visibility=CrmPanel.Visibility=Visibility.Collapsed;ModuleHost.Content=page;ModuleHost.Visibility=Visibility.Visible;
+ }
+ void Reports_Click(object sender,RoutedEventArgs e)=>Run(()=>{var access=S.ReadProjectReportAccess();if(!access.Operations&&!access.Financial)throw new UnauthorizedAccessException();ShowModulePage(()=>new ProjectReportsPage(S,this));});
+ void Invoice_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Billing.Invoices.View")&&!S.Can("Billing.Rates"))throw new UnauthorizedAccessException();ShowModulePage(()=>new InvoicePreparationPage(S,this));});
+ void Review_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Work.Review")&&!S.Can("Billing.Classify"))throw new UnauthorizedAccessException();ShowModulePage(()=>new WorkReviewPage(S,this));});
  void ShowSchedule(bool own)
  {
   if(own){if(!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active")throw new UnauthorizedAccessException();}
@@ -354,7 +361,7 @@ public partial class MainWindow : Window
   }catch(UnauthorizedAccessException){}catch(Exception){if(authenticated){LicenseReminderText.Text="License reminder unavailable. Review the license register.";LicenseReminderPanel.Visibility=Visibility.Visible;}}
  }
  void LicenseReminder_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Employees.View"))throw new UnauthorizedAccessException();new LicenseExpiryWindow(S){Owner=this}.ShowDialog();RefreshLicenseReminders();});
- void Staff_Click(object sender,RoutedEventArgs e)=>Run(()=>{new StaffWindow(S){Owner=this}.ShowDialog();if(authenticated){RefreshWorkProfile();RefreshIdentity();RefreshLicenseReminders();}});
+ void Staff_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Administration.Manage")&&!S.Can("Employees.View"))throw new UnauthorizedAccessException();ShowModulePage(()=>new StaffPage(S,this));});
  void RequiredPassword_Click(object sender,RoutedEventArgs e)
  {
   if(setup||authenticated||locking||lockFault||operationDepth!=0)return;var w=new Window{Owner=this,Title="Change temporary password",Width=440,Height=290,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(18)};p.Children.Add(new TextBlock{Text="Enter current temporary password on the sign-in screen first. Choose a different permanent password." ,TextWrapping=TextWrapping.Wrap});var next=new PasswordBox{MaxLength=256};var confirm=new PasswordBox{MaxLength=256};p.Children.Add(new TextBlock{Text="New password (14–256 characters)"});p.Children.Add(next);p.Children.Add(new TextBlock{Text="Confirm"});p.Children.Add(confirm);var b=new Button{Content="Change password"};p.Children.Add(b);w.Content=p;
@@ -364,6 +371,7 @@ public partial class MainWindow : Window
  void Engagement_Click(object sender,RoutedEventArgs e)=>Run(()=>{
   if(!S.Can("Clients.View")||(!S.Can("Engagements.View")&&!S.Can("Projects.View")))throw new UnauthorizedAccessException();
   if(ModuleHost.Visibility==Visibility.Visible&&ReferenceEquals(ModuleHost.Content,engagementPage))return;
+  if(!LeaveModule()||!CheckSession())return;
   engagementPage??=new EngagementPage(S,this);engagementPage.RefreshPage();
   DashboardPanel.Visibility=CrmPanel.Visibility=Visibility.Collapsed;ModuleHost.Content=engagementPage;ModuleHost.Visibility=Visibility.Visible;
  });
