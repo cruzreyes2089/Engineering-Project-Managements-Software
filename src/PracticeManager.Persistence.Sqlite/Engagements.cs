@@ -16,6 +16,15 @@ public sealed partial class LocalPractice
  {
   if(Convert.ToString(Scalar(c,t,"SELECT status FROM clients WHERE id=$i",("$i",id)))!="Active")throw new ArgumentException("Select an active client.");
  }
+ // Employee and invoice draft identifiers retain their established continuous
+ // sequences. Annual numbering applies only to proposals and projects.
+ private static string NextNumber(SqliteConnection c,SqliteTransaction t,string sequence,string prefix)
+ {
+  var n=Convert.ToInt64(Scalar(c,t,"SELECT next_value FROM sequences WHERE name=$n",("$n",sequence)));
+  if(n<=0||n==long.MaxValue)throw new InvalidOperationException("Number sequence unavailable.");
+  if(Exec(c,t,"UPDATE sequences SET next_value=next_value+1 WHERE name=$n",("$n",sequence))!=1)throw new InvalidOperationException("Number sequence unavailable.");
+  return prefix+"-"+n.ToString("D6",CultureInfo.InvariantCulture);
+ }
  // Annual numbering uses the local creation year. Full year keys keep
  // proposal and project counters independent; old identifiers stay immutable.
  // The caller holds the same immediate transaction as the record creation.
