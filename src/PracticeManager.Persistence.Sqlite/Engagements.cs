@@ -76,6 +76,7 @@ public sealed partial class LocalPractice
   using(var q=Command(c,t,@"SELECT p.proposal_no,p.client_id,p.title,p.site,p.scope,p.fee_cents,p.revision,c.company_name,c.first_name,c.last_name FROM proposals p JOIN clients c ON c.id=p.client_id WHERE p.id=$i AND p.state='Draft' AND p.revision=$r",("$i",id),("$r",expectedRevision)))
   using(var r=q.ExecuteReader()){
    if(!r.Read())throw new ArgumentException("Current draft required. Refresh.");
+   if(string.IsNullOrWhiteSpace(r.GetString(3))||r.IsDBNull(5))throw new ArgumentException("Confirm project address and proposed fee before screening or issuing this proposal.");
    client=r.GetInt64(1);
    snapshot=JsonSerializer.Serialize(new{Format="CRC-Proposal-Snapshot-v1",Number=r.GetString(0),ClientId=client,Title=r.GetString(2),Site=r.GetString(3),Scope=r.GetString(4),FeeCents=r.GetInt64(5),Currency="USD",Revision=r.GetInt32(6),Company=r.GetString(7),First=r.GetString(8),Last=r.GetString(9)});
   }
