@@ -24,7 +24,7 @@ internal sealed class ProjectBudgetWindow:Window
  static DataGrid Grid()=>new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,CanUserDeleteRows=false};
  static void Columns(DataGrid grid,params (string Header,string Binding)[] columns)
  {
-  foreach(var (header,path) in columns)grid.Columns.Add(new DataGridTextColumn{Header=header,Binding=new Binding(path),Width=DataGridLength.Auto});
+  foreach(var (header,path) in columns)grid.Columns.Add(new DataGridTextColumn{Header=LocalTimestampConverter.Header(header),Binding=LocalTimestampConverter.IsTimestamp(path)?LocalTimestampConverter.Bind(path):new Binding(path),Width=DataGridLength.Auto});
  }
  static TextBlock Label(string text)=>new(){Text=text,TextWrapping=TextWrapping.Wrap};
  static string Hours(long value)=>$"{value/60m:0.00} h";
