@@ -54,7 +54,7 @@ internal sealed class WorkEntriesPage:UserControl
   DockPanel Page(DataGrid data,Action<WrapPanel> controls){var p=new DockPanel();var top=new WrapPanel();controls(top);DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);p.Children.Add(data);return p;}
   tabs.Items.Add(new TabItem{Header="Weekly timesheet",Content=week});
   tabs.Items.Add(new TabItem{Header="Project records & expenses",Content=Page(entries,top=>{
-   WorkWindowFields.Button(top,"Add time",()=>Run(()=>{if(service.SupportsDirectWork)SubmitDirect();else Submit(false);}));if(service.SupportsDirectWork)WorkWindowFields.Button(top,"Scheduled task time",()=>Run(()=>Submit(false)));WorkWindowFields.Button(top,"Add expense",()=>Run(()=>Submit(true)));
+   WorkWindowFields.Button(top,"Add time",()=>Run(()=>{if(service.SupportsDirectWork)SubmitDirect();else Submit(false);}));if(service.SupportsDirectWork)WorkWindowFields.Button(top,"Scheduled task time",()=>Run(()=>Submit(false)));WorkWindowFields.Button(top,"Add expense",()=>Run(()=>{if(service.SupportsDirectExpenses)SubmitDirectExpense();else Submit(true);}));if(service.SupportsDirectExpenses)WorkWindowFields.Button(top,"Scheduled task expense",()=>Run(()=>Submit(true)));
    WorkWindowFields.Button(top,"Correct selected",()=>Run(ReplaceRejected));
    var extra=new WrapPanel();WorkWindowFields.Button(extra,"Late time",()=>Run(()=>Submit(false,null,true)));WorkWindowFields.Button(extra,"Late expense",()=>Run(()=>Submit(true,null,true)));
    top.Children.Add(new Expander{Header="Closed projects",Content=extra,IsExpanded=false});
@@ -112,7 +112,7 @@ internal sealed class WorkEntriesPage:UserControl
  void ReplaceRejected()
  {
   if(entries.SelectedItem is not OwnWorkSubmission x||(x.ReviewState!="Rejected"&&x.ReviewState!="Invalidated")||x.ReplacementId.HasValue)throw new ArgumentException("Select an unreplaced rejected or invalidated project record.");
-  if(x.IsDirectActivity){if(x.CurrentClosureId.HasValue)throw new ArgumentException("Closed-project direct time correction requires a reviewed procedure.");SubmitDirect(x);return;}
+  if(x.IsDirectActivity){if(x.CurrentClosureId.HasValue)throw new ArgumentException("Closed-project direct work correction requires a reviewed procedure.");if(x.Kind=="Expense"){if(!service.SupportsDirectExpenses)throw new ArgumentException("Direct expense correction unavailable on this workspace.");SubmitDirectExpense(x);}else SubmitDirect(x);return;}
   Submit(x.Kind=="Expense",x,x.CurrentClosureId.HasValue);
  }
  void SubmitDirect(OwnWorkSubmission? original=null,DateOnly? entryDay=null)
@@ -133,6 +133,50 @@ internal sealed class WorkEntriesPage:UserControl
   var key=Guid.NewGuid();
   save.Click+=(_,_)=>{try{if(project.SelectedItem is not DirectWorkChoice selected)throw new ArgumentException("Select an authorized project.");var minutes=WorkWindowFields.DecimalMinutes(hours.Text);var input=new DirectTimeInput(key,selected.AccessId,original?.Task??activity.Text,WorkWindowFields.Day(day),minutes,note.Text);if(original==null)service.SubmitDirectTimeCandidate(input);else service.ReplaceDirectTimeCandidate(original.Id,input);w.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}catch(Exception){feedback.Text="Save not confirmed. Check history before retrying.";save.IsEnabled=false;}};
   if(w.ShowDialog()==true)RefreshAfterSave("Project time saved.");
+ }
+ void SubmitDirectExpense(OwnWorkSubmission? original=null)
+ {
+  var w=new Window{Owner=owner,Title=original==null?"Add project expense":"Correct project expense",Width=570,Height=560,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+  var p=new StackPanel{Margin=new Thickness(16)};
+  var date=new DatePicker{SelectedDate=original?.Date.ToDateTime(TimeOnly.MinValue)??DateTime.Today,DisplayDateEnd=DateTime.Today,IsEnabled=original==null};
+  var project=new ComboBox{DisplayMemberPath="Label",IsEnabled=original==null};
+  var category=new ComboBox{ItemsSource=LocalPractice.ExpenseCategories,SelectedItem=original?.Category};
+  var amount=new TextBox{MaxLength=20,Text=original?.Amount?.ToString("0.00",CultureInfo.InvariantCulture)??""};
+  var note=new TextBox{MaxLength=1000,Height=90,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Text=original?.Description??""};
+  var confirm=new CheckBox{Content="Confirm corrected expense and supporting evidence."};
+  var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content=original==null?"Save expense":"Save correction"};
+  void Field(string label,Control c){p.Children.Add(new TextBlock{Text=label});p.Children.Add(c);}
+  Field("Expense date",date);Field("Project",project);Field("Category",category);Field("Amount (USD)",amount);Field("Description and receipt evidence reference",note);
+  if(original!=null)p.Children.Add(confirm);
+  p.Children.Add(feedback);p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
+  void Load()
+  {
+   project.ItemsSource=null;save.IsEnabled=false;
+   try
+   {
+    var choices=service.ReadOwnDirectWorkChoicesCandidate(WorkWindowFields.Day(date));project.ItemsSource=choices;
+    project.SelectedItem=original==null?(choices.Count==1?choices[0]:null):choices.SingleOrDefault(x=>x.AccessId==original.DirectAccessId);
+    save.IsEnabled=choices.Count>0&&(original==null||project.SelectedItem!=null);
+    feedback.Text=save.IsEnabled?"":"No eligible project access for this date. Contact your manager.";
+   }
+   catch(Exception){feedback.Text="Project access unavailable for this date.";}
+  }
+  date.SelectedDateChanged+=(_,_)=>Load();Load();var key=Guid.NewGuid();
+  save.Click+=(_,_)=>{
+   try
+   {
+    if(project.SelectedItem is not DirectWorkChoice selected||category.SelectedItem is not string cat)throw new ArgumentException("Select a project and category.");
+    if(!decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new ArgumentException("Enter a valid USD amount.");
+    if(original!=null&&confirm.IsChecked!=true)throw new ArgumentException("Confirm corrected expense.");
+    // Category is descriptive; use a stable activity for the direct target.
+    service.SubmitDirectExpenseRehearsal(new(key,selected.AccessId,original?.Task??"Project expense",WorkWindowFields.Day(date),value,cat,note.Text),original?.Id);
+    w.DialogResult=true;
+   }
+   catch(ArgumentException ex){feedback.Text=ex.Message;}
+   catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}
+   catch(Exception){feedback.Text="Save not confirmed. Close and check expense history before retrying.";save.IsEnabled=false;}
+  };
+  if(w.ShowDialog()==true)RefreshAfterSave("Project expense saved for review.");
  }
  void Submit(bool expense,OwnWorkSubmission? original=null,bool historical=false,DateOnly? entryDay=null)
  {
