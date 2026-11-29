@@ -106,7 +106,7 @@ public partial class MainWindow : Window
  }
  void ClearWorkspace()
  {
-  ModuleHost.Content=null;ModuleHost.Visibility=Visibility.Collapsed;engagementPage=null;IdentityLabel.Text="";IdentityLabel.Visibility=Visibility.Collapsed;BackupHealth.Text="";BackupHealth.Visibility=Visibility.Collapsed;nextManagedBackupCheck=default;
+  ModuleHost.Content=null;ModuleHost.Visibility=Visibility.Collapsed;engagementPage=null;IdentityLabel.Text="";IdentityLabel.Visibility=ProfileNav.Visibility=Visibility.Collapsed;BackupHealth.Text="";BackupHealth.Visibility=Visibility.Collapsed;nextManagedBackupCheck=default;
   Workspace.Visibility=Visibility.Collapsed;CrmPanel.Visibility=Visibility.Collapsed;AdvancedNav.IsExpanded=false;AdvancedNav.Visibility=Visibility.Collapsed;
   ClientGrid.ItemsSource=null;ContactGrid.ItemsSource=null;Search.Clear();
   LicenseReminderText.Text="";LicenseReminderPanel.Visibility=Visibility.Collapsed;WorkProfileText.Text="";WorkProfilePanel.Visibility=WorkProfileButton.Visibility=Visibility.Collapsed;
@@ -158,12 +158,24 @@ public partial class MainWindow : Window
  void SignOut_Click(object sender,RoutedEventArgs e)=>LockSession("Signed out.");
  void RefreshIdentity()
  {
-  IdentityLabel.Text="";IdentityLabel.Visibility=Visibility.Collapsed;if(!authenticated)return;
+  IdentityLabel.Text="";IdentityLabel.Visibility=ProfileNav.Visibility=Visibility.Collapsed;if(!authenticated)return;
   var identity=S.ReadOwnIdentity();
   IdentityLabel.Text=(identity.EmployeeName??identity.Username)+" · "+identity.Role+
    (identity.EmployeeActive==false?" · Inactive profile":identity.EmployeeName==null?" · No linked employee":"");
-  IdentityLabel.Visibility=Visibility.Visible;
+  IdentityLabel.Visibility=ProfileNav.Visibility=Visibility.Visible;
  }
+ void Profile_Click(object sender,RoutedEventArgs e)=>Run(()=>{
+  if(!LeaveModule())return;
+  var identity=S.ReadOwnIdentity();
+  var p=new StackPanel{Margin=new Thickness(8)};
+  p.Children.Add(new TextBlock{Text="My profile",FontSize=28,FontWeight=FontWeights.SemiBold});
+  void Field(string label,string value){p.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,8,0,2)});p.Children.Add(new TextBox{Text=value,IsReadOnly=true});}
+  Field("Username",identity.Username);Field("Role",identity.Role);Field("Employee",identity.EmployeeName??"Not linked");Field("Employee number",identity.EmployeeNumber??"Not assigned");Field("Profile status",identity.EmployeeActive==true?"Active":identity.EmployeeActive==false?"Inactive":"Not linked");
+  if(identity.EmployeeName==null&&S.Can("Work.Own")&&S.ReadOwnWorkProfileStatus().CanCreate)
+  {var setup=new Button{Content="Set up my work profile",HorizontalAlignment=HorizontalAlignment.Left};setup.Click+=(_,_)=>{WorkProfile_Click(setup,new RoutedEventArgs());if(CheckSession())Profile_Click(setup,new RoutedEventArgs());};p.Children.Add(setup);}
+  else p.Children.Add(new TextBlock{Text="Contact your administrator to correct employee details or account association.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,0)});
+  DashboardPanel.Visibility=CrmPanel.Visibility=Visibility.Collapsed;ModuleHost.Content=new ScrollViewer{Content=p};ModuleHost.Visibility=Visibility.Visible;
+ });
  bool LeaveModule()
  {
   if(ModuleHost.Visibility==Visibility.Visible&&engagementPage!=null&&ReferenceEquals(ModuleHost.Content,engagementPage)&&engagementPage.HasOpenProposalForm)
