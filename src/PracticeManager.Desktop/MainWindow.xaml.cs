@@ -261,6 +261,15 @@ public partial class MainWindow : Window
   var save=new Button{Content="Save folder preferences"};save.Click+=(_,_)=>Run(()=>{try{var template=names.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>new ProjectFolderTemplateItem(x.Trim(),true)).Where(x=>x.Name.Length>0).ToArray();settings=S.SaveConfiguredFolderPreferences(settings.Revision,automatic.IsChecked==true,template);feedback.Text="Folder preferences saved. Applies to future provisioning; existing files remain unchanged.";}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Folder settings not confirmed. Reopen this page before retrying.";}});buttons.Children.Add(save);
   content.Children.Add(buttons);content.Children.Add(feedback);
   panel.Children.Add(new Expander{Header="Project folder settings",Content=content,Margin=new Thickness(0,12,0,4)});
+  var library=new StackPanel{Margin=new Thickness(4)};
+  library.Children.Add(new TextBlock{Text="Suggested phases and activities — one per line. These are optional choices, not automatically created tasks.",TextWrapping=TextWrapping.Wrap});
+  TextBox ListField(string label,IEnumerable<string> values){library.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,8,0,2)});var field=new TextBox{AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Height=120,Text=string.Join("\n",values)};library.Children.Add(field);return field;}
+  var phases=ListField("Phases",settings.Phases??PlanningSuggestions.Phases);var activities=ListField("Activities",settings.Activities??PlanningSuggestions.Activities);
+  var libraryStatus=new TextBlock{TextWrapping=TextWrapping.Wrap};var libraryActions=new WrapPanel();
+  var suggested=new Button{Content="Use suggested names"};suggested.Click+=(_,_)=>{phases.Text=string.Join("\n",PlanningSuggestions.Phases);activities.Text=string.Join("\n",PlanningSuggestions.Activities);};libraryActions.Children.Add(suggested);
+  var librarySave=new Button{Content="Save activity library"};librarySave.Click+=(_,_)=>Run(()=>{try{string[] Names(TextBox field)=>field.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>x.Trim()).Where(x=>x.Length>0).ToArray();settings=S.SaveConfiguredPlanningSuggestions(settings.Revision,Names(phases),Names(activities));libraryStatus.Text="Suggestions saved. Existing project tasks remain unchanged.";}catch(ArgumentException ex){libraryStatus.Text=ex.Message;}catch(Exception){libraryStatus.Text="Settings not confirmed. Reopen before retrying.";}});libraryActions.Children.Add(librarySave);
+  library.Children.Add(libraryActions);library.Children.Add(libraryStatus);
+  panel.Children.Add(new Expander{Header="Phase and activity library",Content=library,Margin=new Thickness(0,4,0,4)});
  }
  void Company_Click(object sender,RoutedEventArgs e)=>Run(()=>{
   var admin=S.Can("Administration.Manage");var recovery=S.Can("Administration.RecoveryCopy");if(!admin&&!recovery)throw new UnauthorizedAccessException();
