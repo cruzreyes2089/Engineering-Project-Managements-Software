@@ -24,7 +24,7 @@ internal sealed class EmployeeRequestsWindow:Window
    WorkWindowFields.Button(bar,"Refresh",()=>Run(Refresh));DockPanel.SetDock(bar,Dock.Top);p.Children.Add(bar);p.Children.Add(grid);return p;
   }
   WorkWindowFields.Columns(schedules,("Requested effective date","Effective"),("First cycle Monday","Anchor"),("Schedule hours","Hours"),("Daily hours (Mon–Sun)","Daily"),("Status","State"),("Decision comments","Note"));
-  WorkWindowFields.Columns(leave,("Requested type","Category"),("Reason","Reason"),("Start","Start"),("End","End"),("Estimated hours","Hours"),("Status","State"),("Pay review","Pay"),("Protection review","Protection"),("Comments","Note"),("Review basis","Basis"));
+  WorkWindowFields.Columns(leave,("Requested type","Category"),("Reason","Reason"),("Start","Start"),("End","End"),("Estimated hours","Hours"),("Status","State"),("Timesheet","Timesheet"),("Pay review","Pay"),("Protection review","Protection"),("Comments","Note"),("Review basis","Basis"));
   if(employee==null)
   {
    tabs.Items.Add(new TabItem{Header="Schedule changes",Content=Page(schedules,("Request schedule change",NewSchedule),("Withdraw",WithdrawSchedule))});
@@ -62,7 +62,7 @@ internal sealed class EmployeeRequestsWindow:Window
  {
   public string Category=>Request.Input.Category;public DateOnly Start=>Request.Input.Start;public DateOnly End=>Request.Input.End;
   public decimal? Hours=>Request.EstimatedHours;public string State=>Request.State;public string Note=>Request.DecisionNote;
-  public string Reason=>Request.Input.Reason??"";public string Pay=>Request.PayReview;public string Protection=>Request.ProtectionReview;public string Basis=>Request.ReviewNote;
+  public string Timesheet=>Request.TimesheetStatus;public string Reason=>Request.Input.Reason??"";public string Pay=>Request.PayReview;public string Protection=>Request.ProtectionReview;public string Basis=>Request.ReviewNote;
  }
  ScheduleChangeRequest SelectedSchedule()=>schedules.SelectedItem is ScheduleDisplay x?x.Request:throw new ArgumentException("Select a schedule request.");
  EmployeeLeaveRequest SelectedLeave()=>leave.SelectedItem is LeaveDisplay x?x.Request:throw new ArgumentException("Select a leave request.");
