@@ -232,6 +232,23 @@ internal static class DirectWorkTargetCandidateTests
   var batchWeek=worker.ReadMyTimesheetWeek(displayMonday);
   check(batchWeek.ActualMinutes==308&&batchWeek.ApprovedMinutes==218&&batchWeek.PendingMinutes==90,"weekly submission combines project and office minutes without changing prior approvals");
   Invalid(()=>worker.SubmitMyWeeklyTime(batch with{Office=new[]{batchOffice with{Minutes=61}}}),"changed weekly operation intent rejected");
+  Denied(()=>worker.ReadWeeklyPendingTime(employee,displayMonday),"employee cannot read management weekly review");
+  Denied(()=>worker.ReadWeeklyReviewEmployees(displayMonday),"employee cannot list manager review subjects");
+  var pendingWeek=admin.ReadWeeklyPendingTime(employee,displayMonday);
+  check(admin.ReadWeeklyReviewEmployees(displayMonday).Any(x=>x.Id==employee)&&pendingWeek.Rows.Count==2&&pendingWeek.TotalMinutes==90,"weekly manager view combines pending project and office time");
+  var addedOffice=worker.SubmitOverheadTime(new(Guid.NewGuid(),day,1,"Administration","Synthetic late entry"));
+  Invalid(()=>admin.ReviewWeeklyPendingTime(pendingWeek,true,"Synthetic stale review"),"late employee entry invalidates displayed weekly review");
+  var refreshedWeek=admin.ReadWeeklyPendingTime(employee,displayMonday);
+  check(refreshedWeek.Rows.Count==3&&refreshedWeek.TotalMinutes==91&&refreshedWeek.Rows.Any(x=>x.Office&&x.Id==addedOffice),"stale review leaves all entries pending");
+  check(admin.ReviewWeeklyPendingTime(refreshedWeek,true,"Synthetic weekly approval")==3,"manager approves entire refreshed pending set atomically");
+  check(admin.ReadWeeklyPendingTime(employee,displayMonday).Rows.Count==0&&worker.ReadMyTimesheetWeek(displayMonday).ApprovedMinutes==309,"grouped approval preserves actual minutes and clears pending list");
+  Invalid(()=>admin.ReviewWeeklyPendingTime(refreshedWeek,true,"Synthetic duplicate review"),"duplicate grouped review refused");
+  var returnProject=batchProject with{OperationKey=Guid.NewGuid(),Minutes=2};
+  var returnOffice=batchOffice with{OperationKey=Guid.NewGuid(),Minutes=3};
+  worker.SubmitMyWeeklyTime(new(displayMonday,new[]{returnProject},new[]{returnOffice}));
+  var returnWeek=admin.ReadWeeklyPendingTime(employee,displayMonday);
+  check(admin.ReviewWeeklyPendingTime(returnWeek,false,"Synthetic return for correction")==2&&worker.ReadMyTimesheetWeek(displayMonday).ActualMinutes==309,"grouped return retains rejected facts without counting them as current time");
+
   worker.Logout();Denied(()=>worker.SubmitMyWeeklyTime(batch),"signed-out employee cannot submit weekly time batch");
   Denied(()=>worker.ReadMyTimesheetWeek(displayMonday),"signed-out employee cannot read weekly snapshot");
   check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"employee session restored for remaining fixture checks");
