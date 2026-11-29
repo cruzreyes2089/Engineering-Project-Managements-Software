@@ -12,11 +12,19 @@ internal sealed class RecoveryStaging:IDisposable
  public RecoveryStaging(string destination)
  {
   target=LocalStoragePath.FilePath(destination,mustExist:false,mustBeNew:true,rejectSidecars:true);
-  directory=Path.Combine(Path.GetDirectoryName(target)!,".crc-recovery-stage-"+Guid.NewGuid().ToString("N"));
+  directory=Path.Combine(Path.GetDirectoryName(target)!,".r-"+Guid.NewGuid().ToString("N"));
   if(Directory.Exists(directory)||File.Exists(directory))throw new InvalidOperationException("Recovery staging collision.");
+  // Reserve space for SQLite journal suffix and terminating null before creating anything.
+  // Short internal names keep the full random GUID and same-volume private staging.
+  FilePath=Path.Combine(directory,"b");
+  ReviewDatabasePathLength(FilePath);
   WorkspaceConfidentiality.EnsureWorkspaceDirectory(directory);
-  FilePath=Path.Combine(directory,"copy.partial");
   VerifyPrivateDirectory();
+ }
+ internal static void ReviewDatabasePathLength(string path)
+ {
+  if(OperatingSystem.IsWindows()&&path.Length+"-journal".Length>=260)
+   throw new ArgumentException("The backup location is too deeply nested for SQLite journal files. Choose a shorter local backup folder; existing files were not changed.");
  }
  internal void VerifyPrivateDirectory()
  {
@@ -50,7 +58,7 @@ internal sealed class RecoveryStaging:IDisposable
  public void Dispose()
  {
   LocalStoragePath.DirectoryPath(directory);
-  foreach(var name in new[]{"copy.partial","copy.partial-journal","copy.partial-wal","copy.partial-shm"})
+  foreach(var name in new[]{"b","b-journal","b-wal","b-shm"})
   {
    var path=Path.Combine(directory,name);
    FileAttributes a;

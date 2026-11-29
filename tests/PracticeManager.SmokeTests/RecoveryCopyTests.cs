@@ -50,10 +50,10 @@ static class RecoveryCopyTests
    try{stage.Publish(publicationBytes.Length,publicationHash);throw new Exception("FAIL: publication overwrote destination");}
    catch(ArgumentException){check(File.ReadAllText(collision)=="Existing destination","publication refuses destination created after staging");}
   }
-  check(!Directory.EnumerateDirectories(Path.GetDirectoryName(path)!,".crc-recovery-stage-*").Any(),"publication collision removes only application staging");
+  check(!Directory.EnumerateDirectories(Path.GetDirectoryName(path)!,".r-*").Any(),"publication collision removes only application staging");
   var result=s.CreateRecoveryCopy(target);
   if(OperatingSystem.IsWindows())check(WorkspaceConfidentiality.HasRestrictedFileAcl(target),"published recovery copy has protected explicit file ACL");
-  check(!Directory.EnumerateDirectories(Path.GetDirectoryName(path)!,".crc-recovery-stage-*").Any(),"successful backup removes private staging directory");
+  check(!Directory.EnumerateDirectories(Path.GetDirectoryName(path)!,".r-*").Any(),"successful backup removes private staging directory");
   check(result.Bytes>0&&result.Sha256==Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))).ToLowerInvariant(),"recovery copy file hash verified");
   using(var db=new SqliteConnection($"Data Source={target};Mode=ReadOnly;Pooling=False")){
    db.Open();using var q=db.CreateCommand();
@@ -76,15 +76,30 @@ static class RecoveryCopyTests
   Directory.CreateDirectory(target+"-wal");
   try{try{s.RestoreRecoveryCopyToNewFile(target,result.Sha256,isolated);throw new Exception("Source sidecar allowed");}catch(ArgumentException){check(!File.Exists(isolated),"restore refuses source sidecar directory");}}
   finally{Directory.Delete(target+"-wal");}
-  check(!Directory.EnumerateDirectories(Path.GetDirectoryName(path)!,".crc-recovery-stage-*").Any(),"rejected restore removes private staging directory");
+  check(!Directory.EnumerateDirectories(Path.GetDirectoryName(path)!,".r-*").Any(),"rejected restore removes private staging directory");
   var restored=s.RestoreRecoveryCopyToNewFile(target,result.Sha256,isolated);
   if(OperatingSystem.IsWindows())check(WorkspaceConfidentiality.HasRestrictedFileAcl(isolated),"published isolated restore has protected explicit file ACL");
-  check(!Directory.EnumerateDirectories(Path.GetDirectoryName(path)!,".crc-recovery-stage-*").Any(),"successful restore removes private staging directory");
+  check(!Directory.EnumerateDirectories(Path.GetDirectoryName(path)!,".r-*").Any(),"successful restore removes private staging directory");
   check(restored.Clients==1&&restored.Projects==0&&restored.Documents==0&&restored.Sha256==result.Sha256,"isolated restore verified counts and exact bytes");
   var reopened=new LocalPractice(isolated);check(reopened.Login("admin",password)&&reopened.SearchClients("").Single().Id==client,"isolated restored copy opens independently");
   try{s.RestoreRecoveryCopyToNewFile(target,result.Sha256,isolated);throw new Exception("Restore overwrite allowed");}catch(ArgumentException){check(true,"restore refuses overwrite");}
   try{s.RestoreRecoveryCopyToNewFile(path,result.Sha256,Path.Combine(Path.GetDirectoryName(path)!,"live-copy.db"));throw new Exception("Live database allowed as recovery copy");}catch(ArgumentException){check(true,"restore rejects active database path");}
   check(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target))).ToLowerInvariant()==result.Sha256,"restore leaves recovery original intact");
+  // Reproduce the deep backup root seen on a longer ordinary Windows profile.
+  // The previous 74-character stage/journal suffix crossed MAX_PATH here.
+  if(OperatingSystem.IsWindows())
+  {
+   var parent=Path.GetDirectoryName(path)!;
+   var deep=Path.Combine(parent,new string('x',Math.Max(1,186-parent.Length-1)));
+   Directory.CreateDirectory(deep);
+   var deepTarget=Path.Combine(deep,"recovery.db");var deepRestored=Path.Combine(deep,"restored.db");
+   var deepBackup=s.CreateRecoveryCopy(deepTarget);
+   var deepCopy=s.RestoreRecoveryCopyToNewFile(deepTarget,deepBackup.Sha256,deepRestored);
+   check(deepCopy.Sha256==deepBackup.Sha256&&deepCopy.Clients==1,"deep Windows backup and restore preserve exact recovery bytes");
+   check(!Directory.EnumerateDirectories(deep,".r-*").Any(),"deep recovery removes private staging directories");
+   var tooLong=Path.Combine(deep,new string('y',260-deep.Length-1)+".db");
+   try{RecoveryStaging.ReviewDatabasePathLength(tooLong);throw new Exception("FAIL: long backup path allowed");}catch(ArgumentException){check(true,"overlong database path rejected before staging");}
+  }
   using(var db=new SqliteConnection($"Data Source={path};Pooling=False")){
    db.Open();using var q=db.CreateCommand();q.CommandText="UPDATE role_permissions SET allowed=0 WHERE permission_code='Administration.RecoveryCopy'";q.ExecuteNonQuery();
   }

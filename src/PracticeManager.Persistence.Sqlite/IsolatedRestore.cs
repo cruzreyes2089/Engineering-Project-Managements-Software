@@ -26,6 +26,8 @@ public sealed partial class LocalPractice
   using(var t=active.BeginTransaction()){actor=RequireAdministration(active,t);Require(active,t,"Administration.RecoveryCopy");schema=Convert.ToInt64(Scalar(active,t,"PRAGMA user_version"));if(schema is not (47 or 48 or 49 or 50))throw new ArgumentException("Unsupported active recovery schema.");if(schema==50)firmPolicy=VerifyFirmComplianceLayout(active,t);}
   if(!Regex.IsMatch(expectedSha256??"",@"\A[0-9A-Fa-f]{64}\z"))throw new ArgumentException("Enter the original recorded SHA-256.");
   var input=LocalStoragePath.FilePath(source,mustExist:true,rejectSidecars:true);var target=LocalStoragePath.FilePath(destination,mustExist:false,mustBeNew:true,rejectSidecars:true);
+  RecoveryStaging.ReviewDatabasePathLength(input);
+  RecoveryStaging.ReviewDatabasePathLength(target);
   VerifyProductionRecoveryDestination(input);
   VerifyProductionRecoveryDestination(target);
   if(productionFixtureLayout!=null&&!WorkspaceConfidentiality.HasRestrictedFileAcl(input))

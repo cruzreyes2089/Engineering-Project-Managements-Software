@@ -27,6 +27,7 @@ public sealed partial class LocalPractice
   var generation=sessionGeneration;
   var target=LocalStoragePath.FilePath(destination,mustExist:false,mustBeNew:true,rejectSidecars:true);
   if(!string.Equals(Path.GetExtension(target),".db",StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Choose a new .db recovery-copy file.");
+  RecoveryStaging.ReviewDatabasePathLength(target);
   VerifyProductionRecoveryDestination(target);
   var folder=Path.GetDirectoryName(target)??throw new ArgumentException("Choose an existing folder.");
   if(!Directory.Exists(folder)||File.Exists(target)||Directory.Exists(target))throw new ArgumentException("Choose a new file in an existing folder; existing files are never overwritten.");
