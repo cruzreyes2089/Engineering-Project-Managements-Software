@@ -74,12 +74,16 @@ public sealed partial class LocalPractice
  public string ReviewOverheadTime(long id,bool approved,string note,bool confirmOwnerException=false)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireWorkReview(c,t,"Work.Review");
+  var result=ReviewOverheadTimeCore(c,t,actor,id,approved,note,confirmOwnerException);t.Commit();return result;
+ }
+ private string ReviewOverheadTimeCore(SqliteConnection c,SqliteTransaction t,long actor,long id,bool approved,string note,bool confirmOwnerException)
+ {
   if(Scalar(c,t,"SELECT submitted_by FROM overhead_time WHERE id=$i",("$i",id)) is not long submitter)return "NotRecorded";
   long? exception=null;if(actor==submitter){if(!approved)throw new UnauthorizedAccessException("Self rejection prohibited.");exception=RequireOwnerException(c,t,actor,confirmOwnerException);}
   if(Scalar(c,t,"SELECT submission_id FROM overhead_invalidations WHERE submission_id=$i",("$i",id))!=null)return "Invalidated";
   if(Scalar(c,t,"SELECT decision FROM overhead_reviews WHERE submission_id=$i",("$i",id)) is string prior)return "Already"+prior;
   var n=Validation.Text(note,1000,"Overhead review evidence",true);var state=approved?"Approved":"Rejected";
   Exec(c,t,"INSERT INTO overhead_reviews(submission_id,decision,note,reviewed_by,reviewed_utc,owner_exception_event_id) VALUES($i,$s,$n,$a,$u,$x)",("$i",id),("$s",state),("$n",n),("$a",actor),("$u",UtcNow()),("$x",exception));
-  Audit(c,t,actor,exception.HasValue?"OwnerSelfReview"+state:"Review"+state,"OverheadTime",id);t.Commit();return state;
+  Audit(c,t,actor,exception.HasValue?"OwnerSelfReview"+state:"Review"+state,"OverheadTime",id);return state;
  }
 }
