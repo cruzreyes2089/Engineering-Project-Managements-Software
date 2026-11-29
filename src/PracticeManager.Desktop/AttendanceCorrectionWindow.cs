@@ -49,7 +49,7 @@ internal sealed class AttendanceCorrectionWindow:Window
  void ViewVoid()
  {
   var e=service.ReadAttendanceVoid(Selected().Id)??throw new ArgumentException("No void recorded.");
-  MessageBox.Show(this,$"Session #{e.SessionId}\nActor: {e.ActorId}\nRecorded UTC: {e.RecordedUtc}\nReason: {e.Reason}","Attendance void evidence");
+  MessageBox.Show(this,$"Session #{e.SessionId}\nActor: {e.ActorId}\nRecorded (local): {LocalTimestampConverter.Display(e.RecordedUtc)}\nReason: {e.Reason}","Attendance void evidence");
  }
  void Correct()
  {
