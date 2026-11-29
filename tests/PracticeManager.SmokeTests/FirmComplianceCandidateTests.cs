@@ -6,7 +6,7 @@ internal static class FirmComplianceCandidateTests
  public static void Run(string standardPath,string enhancedPath,string pw,Action<bool,string> check)
  {
   void Invalid(Action action,string label){try{action();}catch(ArgumentException){check(true,label);return;}throw new Exception("FAIL: "+label);}
-  LocalPractice Create(string path,string mode){var s=new LocalPractice(path);s.Bootstrap("Synthetic policy firm","admin",pw,"CL");check(s.Login("admin",pw),"firm policy login");check(s.ReadFirmComplianceMode()=="Enhanced","existing default remains enhanced");s.QualifyInitialFirmComplianceMode(mode,true);check(s.ReadFirmComplianceMode()==mode,"explicit initial firm policy");return s;}
+  LocalPractice Create(string path,string mode){var s=new LocalPractice(path);s.Bootstrap("Synthetic policy firm","admin",pw,"CL");check(s.Login("admin",pw),"firm policy login");check(s.ReadFirmComplianceMode()=="Enhanced"&&s.ReadFirmComplianceStatus()==("Enhanced",47,"Legacy default — no explicit mode selection stored"),"legacy default is identified, not misrepresented as explicit Enhanced selection");s.QualifyInitialFirmComplianceMode(mode,true);check(s.ReadFirmComplianceMode()==mode&&s.ReadFirmComplianceStatus()==(mode,50,"Explicit initial company policy"),"explicit initial firm policy and provenance");return s;}
   var standard=Create(standardPath,"Standard");var enhanced=Create(enhancedPath,"Enhanced");
   long Client(LocalPractice s)=>s.SaveClient(new Client(0,"","Business / Company","Synthetic Client","","","","","","","","","","","Active"));
   var client=Client(standard);var other=Client(enhanced);var input=new ConflictReviewInput("Test City","No","No","No","No","Manager reviewed actual facts and no known conflict.");
