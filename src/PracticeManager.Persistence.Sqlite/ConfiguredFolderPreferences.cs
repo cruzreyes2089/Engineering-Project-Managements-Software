@@ -27,7 +27,7 @@ public sealed partial class LocalPractice
  const int MaxWorkflowPreferenceRevisions=1000;
  // The exact version bytes, rather than reserialized settings, are the
  // evidence bound to the audit digest. Used by both daily use and recovery.
- static IReadOnlyList<string> WorkflowPreferenceDigests(SqliteConnection c,SqliteTransaction t)
+ internal static IReadOnlyList<string> WorkflowPreferenceDigests(SqliteConnection c,SqliteTransaction t)
  {
   var digests=new List<string>();
   using(var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action LIKE 'SaveConfiguredFolderPreferences:%' ORDER BY id"))
@@ -38,7 +38,7 @@ public sealed partial class LocalPractice
   }
   return digests;
  }
- IReadOnlyList<byte[]> ReadWorkflowPreferenceBytes()
+ internal IReadOnlyList<byte[]> ReadWorkflowPreferenceBytes()
  {
   var dir=FolderPreferencesDirectory(false);
   if(dir==null)return Array.Empty<byte[]>();
@@ -55,7 +55,7 @@ public sealed partial class LocalPractice
   }
   return result;
  }
- static ConfiguredFolderPreferences ValidateWorkflowPreferenceBytes(string workspace,IReadOnlyList<string> digests,IReadOnlyList<byte[]> records)
+ internal static ConfiguredFolderPreferences ValidateWorkflowPreferenceBytes(string workspace,IReadOnlyList<string> digests,IReadOnlyList<byte[]> records)
  {
   var current=new ConfiguredFolderPreferences(0,false,ProjectFolderTemplate.Defaults,workspace);
   if(records.Count!=digests.Count||records.Count>MaxWorkflowPreferenceRevisions)throw new ArgumentException("Folder preferences history and audit require review.");

@@ -89,6 +89,22 @@ internal static class ProductionWorkspaceStartupCandidate
   using var lease=Acquire(control,false);
   return OpenUnderLease(profile,control,reviewLayout);
  }
+ // Closed-workspace upgrade preparation. The installed program lease prevents
+ // concurrent ordinary desktop sessions. No release authorization is granted
+ // by this internal preparation, and the original database is not replaced.
+ internal static InstalledWorkspaceUpgradePreparation.Result PrepareClosedUpgrade(string localAppData,string expectedSourceHash)
+ {
+  var profile=LocalStoragePath.DirectoryPath(localAppData);
+  var program=InstalledProgramBoundary.ReviewInitialized(profile);
+  using var programLease=program.AcquireExistingLease();
+  var control=Control(profile);
+  using var workspaceLease=Acquire(control,false);
+  var opened=OpenUnderLease(profile,control);
+  var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,opened.Identity);
+  var result=InstalledWorkspaceUpgradePreparation.Prepare(layout,opened.Identity,expectedSourceHash,opened.Service.ReadWorkflowPreferenceBytes,()=>ReadBinding(control)==opened.Identity);
+  ReviewControl(control,true);
+  return result;
+ }
  static Opened OpenUnderLease(string profile,string control,Action<ProductionStorageBoundary>? reviewLayout=null)
  {
   ReviewControl(control,true);
