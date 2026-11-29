@@ -19,6 +19,7 @@ public sealed partial class LocalPractice
    foreach(var request in requests.Where(x=>x.State is "Pending" or "Acknowledged"))
    {
     var plan=plans.GetValueOrDefault(request.Id);
+    if(plan?.CancelledFrom!=null)continue; // no reinstatement action for cancelled allocations
     var action=request.State=="Pending"?"Review request":request.PayReview=="Needs review"||request.ProtectionReview=="Needs review"?"Review pay and protection":request.PayReview=="Mixed"?"Mixed pay — individual recording":plan==null||plan.ReviewRevision!=request.ReviewRevision?"Approve timesheet leave":null;
     if(action!=null)alerts.Add(new(employee.Id,employee.Name,"Time off",request.Id,request.Input.Start,request.Input.End,action));
     if(alerts.Count>2000)throw new ArgumentException("Pending request register requires review.");
