@@ -31,10 +31,10 @@ internal static class DirectExpenseMigrationCandidate
  {
   return ChangeOnce(sql,"s.kind='Time' AND NEW.kind='Time'","s.kind=NEW.kind AND NEW.kind IN ('Time','Expense')");
  }
- internal static void Verify(SqliteConnection c,SqliteTransaction t)
+ internal static void Verify(SqliteConnection c,SqliteTransaction t,int expectedApplicationId=0)
  {
-  if(Count(c,t,"PRAGMA user_version")!=Version||Count(c,t,"PRAGMA application_id")!=0||Count(c,t,"PRAGMA foreign_keys")!=1)throw new ArgumentException("Disposable schema-54 fixture required.");
-  DirectWorkLedgerMigrationCandidate.VerifyExpenseRehearsal(c,t);
+  if(Count(c,t,"PRAGMA user_version")!=Version||expectedApplicationId is not (0 or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId)||Count(c,t,"PRAGMA application_id")!=expectedApplicationId||Count(c,t,"PRAGMA foreign_keys")!=1)throw new ArgumentException("Disposable or detached schema-54 fixture required.");
+  DirectWorkLedgerMigrationCandidate.VerifyExpenseRehearsal(c,t,expectedApplicationId);
   WeeklyDraftSchemaCandidate.Verify(c,t);
  }
  internal static void Apply(SqliteConnection c)
