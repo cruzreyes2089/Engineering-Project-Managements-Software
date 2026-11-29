@@ -20,6 +20,14 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction();RequireAuthenticatedSession(c,t);return FirmComplianceMode(c,t);
  }
+ public (string Mode,int Schema,string Source) ReadFirmComplianceStatus()
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);
+  var schema=Convert.ToInt32(Scalar(c,t,"PRAGMA user_version"));
+  if(schema==FirmComplianceCandidateSchema)return(VerifyFirmComplianceLayout(c,t),schema,"Explicit initial company policy");
+  if(schema is 47 or 48 or 49)return("Enhanced",schema,"Legacy default — no explicit mode selection stored");
+  throw new ArgumentException("Company compliance schema requires review.");
+ }
  // Candidate is deliberately limited to newly initialized synthetic firms.
  // Existing firms cannot silently weaken an established policy or revive holds.
  internal void QualifyInitialFirmComplianceMode(string mode,bool confirmed)
