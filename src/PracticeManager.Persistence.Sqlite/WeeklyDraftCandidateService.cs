@@ -4,9 +4,19 @@ using Microsoft.Data.Sqlite;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
-internal sealed record WeeklyDraftSnapshot(int Revision,WeeklyTimeBatch Batch);
+public sealed record WeeklyDraftSnapshot(int Revision,WeeklyTimeBatch Batch);
 public sealed partial class LocalPractice
 {
+ // Capability check is not a release gate. All writes recheck schema and ownership.
+ public bool SupportsPersistentWeeklyDrafts
+ {
+  get
+  {
+   using var c=Open();using var t=c.BeginTransaction(deferred:true);
+   if(productionFixtureLayout!=null||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=54)return false;
+   RequireWeeklyDraftCandidate(c,t);return true;
+  }
+ }
  void RequireWeeklyDraftCandidate(SqliteConnection c,SqliteTransaction t)
  {
   if(productionFixtureLayout!=null||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=54)throw new UnauthorizedAccessException("Isolated schema-54 rehearsal required.");
@@ -30,7 +40,7 @@ public sealed partial class LocalPractice
   if(rows.Any(x=>x.OperationKey==Guid.Empty||!DateValid(x.Date)||x.Minutes is <1 or >1440)||rows.Select(x=>x.OperationKey).Distinct().Count()!=rows.Length||rows.GroupBy(x=>x.Date).Any(g=>g.Sum(x=>x.Minutes)>1440))throw new ArgumentException("Invalid draft date, duration or operation key.");
   return new(batch.Monday,Array.AsReadOnly(project),Array.AsReadOnly(office));
  }
- internal WeeklyDraftSnapshot ReadMyWeeklyDraftCandidate(DateOnly monday)
+ public WeeklyDraftSnapshot ReadMyWeeklyDraftCandidate(DateOnly monday)
  {
   ValidateDraftWeek(monday);
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireWeeklyDraftCandidate(c,t);var employee=OwnEmployee(c,t);
@@ -45,7 +55,7 @@ public sealed partial class LocalPractice
   if(batch.Monday!=monday)throw new ArgumentException("Draft week mismatch.");
   return new(row.GetInt32(0),batch);
  }
- internal int SaveMyWeeklyDraftCandidate(int expectedRevision,WeeklyTimeBatch batch)
+ public int SaveMyWeeklyDraftCandidate(int expectedRevision,WeeklyTimeBatch batch)
  {
   batch=FreezeWeeklyDraft(batch);
   if(expectedRevision<0||expectedRevision==int.MaxValue)throw new ArgumentException("Invalid draft revision.");
@@ -64,7 +74,7 @@ public sealed partial class LocalPractice
  }
  // The selected saved revision, its actual-work rows and clearing the draft
  // commit together. A stale or uncertain caller must reload the saved state.
- internal WeeklyTimeBatchResult SubmitMyWeeklyDraftCandidate(DateOnly monday,int expectedRevision)
+ public WeeklyTimeBatchResult SubmitMyWeeklyDraftCandidate(DateOnly monday,int expectedRevision)
  {
   ValidateDraftWeek(monday);
   if(expectedRevision<1||expectedRevision==int.MaxValue)throw new ArgumentException("Select a saved draft revision.");
