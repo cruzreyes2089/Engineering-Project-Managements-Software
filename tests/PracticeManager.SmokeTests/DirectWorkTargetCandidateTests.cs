@@ -186,5 +186,12 @@ internal static class DirectWorkTargetCandidateTests
   standardTx.Commit();
   DirectWorkLedgerMigrationCandidate.Apply(standardDb);
   using(var verify=standardDb.CreateCommand()){verify.CommandText="SELECT mode FROM firm_compliance_policy WHERE id=1";check((string?)verify.ExecuteScalar()=="Standard","common work ledger preserves Standard policy");}
+  standardDb.Close();
+  check(standard.Login("admin",pw)&&standard.ReadFirmComplianceMode()=="Standard"&&standard.ReadFirmComplianceStatus()==("Standard",52,"Explicit initial company policy"),"migrated explicit Standard policy remains effective through application services");
+  var standardClient=standard.SaveClient(new Client(0,"","Business / Company","Synthetic Standard Client","","","","","","","","","","","Active"));
+  var standardProposal=standard.CreateProposal(new(standardClient,"Synthetic Standard","Site","Scope",100m));
+  var screened=standard.RecordProposalConflictReview(standardProposal,1,null,new ConflictReviewInput("Test City","No","No","No","No","Synthetic reviewed facts"),true);
+  check(screened.Disposition=="Clear"&&!string.IsNullOrEmpty(standard.RecordProposalIssued(standardProposal,1)),"migrated Standard still permits explicitly reviewed no-known-conflict proposal without jurisdiction registry");
+  standard.Logout();
  }
 }
