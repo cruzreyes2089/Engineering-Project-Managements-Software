@@ -105,5 +105,35 @@ internal static class InstalledSchema53Tests
   check(upgraded.RetrieveExternalProposalPdf(proposal,document.Id,document.Sha256).SequenceEqual(pdf)&&upgraded.ReadWorkReview(day,day,false).Any(x=>x.Id==actual),"qualified recovery does not alter active documents or time ledger");
   upgraded.Logout();
   check(Hash(prepared.RollbackPath)==before,"original exact rollback remains unchanged after qualified runtime use");
+  foreach(var mode in new[]{"Standard","Enhanced"})
+  {
+   var freshProfile=Directory.CreateDirectory(Path.Combine(parent,mode=="Standard"?"fs53":"fe53")).FullName;
+   var freshProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(freshProfile,"Projects"));
+   var freshBackups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(freshProfile,"Backups"));
+   var freshAdmin=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(freshProfile,"Administration"));
+   _=InstalledProgramBoundary.InitializeNewInstallation(freshProfile);
+   var fresh=ProductionWorkspaceStartupCandidate.CreateNew(freshProfile,freshProjects,freshBackups,launch);
+   check(!fresh.Service.IsInitialized()&&fresh.Service.SupportsProposalIntake&&fresh.Service.SupportsDirectWork,"fresh schema-53 supports agreed workflows before company setup");
+   Refuse(()=>fresh.Service.Bootstrap("Synthetic","owner",pw,"CL"),"fresh workspace requires explicit compliance selection");
+   Refuse(()=>fresh.Service.BootstrapConfiguredFirm("Synthetic","owner",pw,"CL","Unknown"),"fresh workspace rejects invalid compliance selection");
+   check(!fresh.Service.IsInitialized(),"invalid setup leaves company uninitialized");
+   fresh.Service.BootstrapConfiguredFirm("Synthetic "+mode,"owner",pw,"CL",mode);
+   check(fresh.Service.Login("owner",pw)&&fresh.Service.ReadFirmComplianceStatus()==(mode,53,"Explicit initial company policy"),"fresh setup preserves selected "+mode+" policy and schema 53");
+   var fClient=fresh.Service.SaveClient(new Client(0,"","Business / Company","Synthetic Client","","","","","","","","","","","Active"));
+   var fSettings=fresh.Service.ReadConfiguredFolderPreferences();
+   fresh.Service.SaveAdministrativeFolderSettings(fSettings.Revision,freshAdmin,true);
+   var fProposal=fresh.Service.CreateProposalIntakeCandidate(new(fClient,"Minimal proposal"));
+   var fFolder=fresh.Service.ProvisionAdministrativeFolder("Proposal",fProposal,true)!;
+   check(AdministrativeFolderPolicy.ProjectSubfolders.All(x=>Directory.Exists(Path.Combine(fFolder,x))),"fresh proposal creates approved administrative folder structure");
+   var fReceipt=fresh.Service.CreateManagedBackup();var fRestored=fresh.Service.VerifyManagedBackup(fReceipt.FileName);
+   check(fRestored.Clients==1&&fRestored.Projects==0&&fRestored.WorkflowPreferencesPath!=null,"fresh schema-53 managed recovery verifies "+mode+" policy");
+   fresh.Service.Logout();
+   var reopened=ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(freshProfile,launch);
+   check(reopened.Identity==fresh.Identity&&reopened.Service.Login("owner",pw)&&reopened.Service.ReadFirmComplianceMode()==mode&&reopened.Service.ReadAdministrativeFolder("Proposal",fProposal)==fFolder,"fresh origin reopens exact company and settings");
+   reopened.Service.Logout();
+   Refuse(()=>ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(freshProfile,launch with{Inventory=new string('9',64)}),"fresh origin rejects mismatched release");
+   Refuse(()=>ProductionWorkspaceStartupCandidate.Reopen(freshProfile),"legacy startup cannot open fresh schema-53");
+   Refuse(()=>ProductionWorkspaceStartupCandidate.CreateNew(freshProfile,freshProjects,freshBackups,launch),"fresh setup never overwrites an existing workspace");
+  }
  }
 }
