@@ -127,6 +127,16 @@ internal static class ProductionStorageBoundaryTests
    check(service.ReadConfiguredProjectFolder(projectId)==setup.ProjectDirectory,"authorized folder lookup returns exact marked project path");
    check(setup.Created==9&&Path.GetFileName(setup.ProjectDirectory)==DateTime.Today.ToString("yy",System.Globalization.CultureInfo.InvariantCulture)+"-0001","authenticated project setup derives number from accepted project");
    check(service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults).Existing==9,"authorized retry preserves existing folders");
+   var initialPreferences=service.ReadConfiguredFolderPreferences();
+   check(!initialPreferences.Automatic&&initialPreferences.Revision==0,"folder automation is opt-in for existing workspaces");
+   var preferred=ProjectFolderTemplate.Defaults.Append(new ProjectFolderTemplateItem("Custom Design Files",true)).ToArray();
+   var savedPreferences=service.SaveConfiguredFolderPreferences(initialPreferences.Revision,true,preferred);
+   check(savedPreferences.Revision==1&&savedPreferences.Automatic&&savedPreferences.Template.SequenceEqual(preferred),"administrator saves preferred folder names and automatic option");
+   Refuse(()=>service.SaveConfiguredFolderPreferences(0,true,preferred),"stale folder preferences cannot overwrite current selection");
+   Refuse(()=>service.ProvisionConfiguredFoldersAfterStart(projectId),"pending project cannot trigger automatic provisioning");
+   check(service.ReadConfiguredProjectFolder(projectId)==setup.ProjectDirectory&&!Directory.Exists(Path.Combine(setup.ProjectDirectory,"Custom Design Files")),"preference save never moves or alters existing folders");
+   var reopenedPreferences=LocalPractice.OpenProductionFixture(workflow,workflowId);check(reopenedPreferences.Login("admin",pw)&&reopenedPreferences.ReadConfiguredFolderPreferences().Template.SequenceEqual(preferred),"custom folder preferences persist across workspace reopen");reopenedPreferences.Logout();
+
    Refuse(()=>service.SetupProductionFixtureFolders(long.MaxValue,ProjectFolderTemplate.Defaults),"unknown project cannot create folders");
    using(var sql=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=workflow.DatabasePath,Pooling=false}.ToString()))
    {
