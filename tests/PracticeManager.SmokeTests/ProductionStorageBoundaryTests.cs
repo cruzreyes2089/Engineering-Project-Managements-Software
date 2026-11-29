@@ -290,6 +290,7 @@ internal static class ProductionStorageBoundaryTests
    firstRun.Service.BootstrapConfiguredFirm("Independent synthetic firm","owner",pw,"ENG","Standard");
    check(firstRun.Service.Login("owner",pw)&&firstRun.Service.FirmName()=="Independent synthetic firm","first-run retains operator-supplied company and credentials");
    firstRun.Service.Logout();
+   Refuse(()=>firstRun.Service.ReadManagedBackupDestination(),"signed-out session cannot inspect protected backup destination");
    var startupDatabase=Path.Combine(startupData,"practice.db");
    var startupBytes=File.ReadAllBytes(startupDatabase);
    Refuse(()=>ProductionWorkspaceStartupCandidate.CreateNew(startupProfile,startupProjects,startupBackups),"existing fixed profile cannot be reinitialized");
@@ -300,6 +301,7 @@ internal static class ProductionStorageBoundaryTests
    var standardBackup=firstReopen.Service.CreateConfiguredAcceptanceBackup();var standardRestore=firstReopen.Service.VerifyConfiguredAcceptanceBackup(standardBackup.Path,standardBackup.Sha256);
    check(standardRestore.Sha256==standardBackup.Sha256&&standardRestore.Projects==0,"standard workspace backup and isolated restore verified");
    check(firstReopen.Service.ReadManagedBackupHistory().Count==0,"legacy backups do not gain invented original digests");
+   check(firstReopen.Service.ReadManagedBackupDestination()==startupBackups,"authorized owner sees exact verified backup location");
    var managed=firstReopen.Service.CreateManagedBackupIfDue();
    check(managed!=null&&firstReopen.Service.ReadManagedBackupHistory().Count==1,"due managed backup saves original digest in protected history");
    check(firstReopen.Service.CreateManagedBackupIfDue()==null,"daily backup avoids duplicate copy within interval");
