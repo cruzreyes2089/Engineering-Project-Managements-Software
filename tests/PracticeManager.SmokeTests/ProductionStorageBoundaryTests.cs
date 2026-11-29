@@ -273,6 +273,26 @@ internal static class ProductionStorageBoundaryTests
    Refuse(()=>firstReopen.Service.CreateManagedBackupIfDue(),"missing recent backup is not reported current");
    File.Move(managedSource+".offline",managedSource);
    Refuse(()=>firstReopen.Service.VerifyManagedBackup("../practice.db"),"managed restore rejects caller path");
+   var folderService=firstReopen.Service;
+   var folderClient=folderService.SaveClient(new Client(0,"","Business / Company","Synthetic Folder Client","","","","","","","","","","","Active"));
+   var folderProposal=folderService.CreateProposal(new(folderClient,"Synthetic folder setup","Site","Scope",100m));
+   var folderScreen=new ConflictReviewInput("Test City","No","No","No","No","Synthetic no known conflict.");
+   check(folderService.RecordProposalConflictReview(folderProposal,1,null,folderScreen,true).Disposition=="Clear","standard fixture proposal clear");
+   var folderHash=folderService.RecordProposalIssued(folderProposal,1);
+   var folderProject=folderService.RecordProposalDecision(folderProposal,folderHash,true,"Synthetic").ProjectId!.Value;
+   var folderAgreement=folderService.RecordSignedAgreement(folderProject,folderHash,"test.pdf","%PDF-1.7\nSynthetic fixture\n%%EOF"u8.ToArray(),"Reviewed",true);
+   check(folderService.ConfirmInitialProjectScreening(folderProject,folderService.ReadInitialScreeningConfirmation(folderProject)!,true)=="Clear","automatic folder fixture screening clear");
+   check(folderService.AuthorizeProjectStart(folderProject,folderHash,folderAgreement.Id,folderAgreement.PdfHash,true,"Synthetic start")=="Active","automatic folder fixture authorized");
+   check(folderService.ProvisionConfiguredFoldersAfterStart(folderProject)=="Automatic folder creation is disabled."&&folderService.ReadConfiguredProjectFolder(folderProject)==null,"disabled automation writes no folders");
+   var customFolderTemplate=new[]{new ProjectFolderTemplateItem("Structural DWGs",true),new ProjectFolderTemplateItem("Custom Deliverables",true)};
+   folderService.SaveConfiguredFolderPreferences(0,true,customFolderTemplate);
+   var provisioned=folderService.ProvisionConfiguredFoldersAfterStart(folderProject);
+   var folderPath=folderService.ReadConfiguredProjectFolder(folderProject)!;
+   check(provisioned.StartsWith("Project folders ready:",StringComparison.Ordinal)&&Directory.Exists(Path.Combine(folderPath,"Custom Deliverables")),"authorized project provisions saved customized folder template");
+   var customFile=Path.Combine(folderPath,"Custom Deliverables","existing.txt");File.WriteAllText(customFile,"preserve");
+   folderService.ProvisionConfiguredFoldersAfterStart(folderProject);
+   check(File.ReadAllText(customFile)=="preserve","automatic provisioning retry preserves existing files");
+
 
    firstReopen.Service.Logout();
    Directory.Move(startupBackups,startupBackups+"-offline");
