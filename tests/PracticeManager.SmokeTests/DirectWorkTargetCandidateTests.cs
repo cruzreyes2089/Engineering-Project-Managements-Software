@@ -276,16 +276,16 @@ internal static class DirectWorkTargetCandidateTests
   check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"schema-54 rehearsal employee session");
   var draftProject=batchProject with{OperationKey=Guid.NewGuid()};
   var draftOffice=batchOffice with{OperationKey=Guid.NewGuid()};
-  var draft=new WeeklyTimeBatch(displayMonday,new[]{draftProject},new[]{draftOffice});
-  check(worker.ReadMyWeeklyDraftCandidate(displayMonday).Revision==0,"no saved draft before first save");
-  check(worker.SaveMyWeeklyDraftCandidate(0,draft)==1,"persist weekly draft without submitting time");
-  Invalid(()=>worker.SaveMyWeeklyDraftCandidate(0,draft),"stale draft save rejected");
-  Invalid(()=>worker.SaveMyWeeklyDraftCandidate(1,batch),"previously submitted keys cannot be saved as new draft");
-  worker.Logout();check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"reopen saved draft session");
+  var weeklyDraft=new WeeklyTimeBatch(displayMonday,new[]{draftProject},new[]{draftOffice});
+  check(worker.ReadMyWeeklyDraftCandidate(displayMonday).Revision==0,"no saved weeklyDraft before first save");
+  check(worker.SaveMyWeeklyDraftCandidate(0,weeklyDraft)==1,"persist weekly weeklyDraft without submitting time");
+  Invalid(()=>worker.SaveMyWeeklyDraftCandidate(0,weeklyDraft),"stale weeklyDraft save rejected");
+  Invalid(()=>worker.SaveMyWeeklyDraftCandidate(1,batch),"previously submitted keys cannot be saved as new weeklyDraft");
+  worker.Logout();check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"reopen saved weeklyDraft session");
   var persisted=worker.ReadMyWeeklyDraftCandidate(displayMonday);
-  check(persisted.Revision==1&&persisted.Batch.Project.SequenceEqual(draft.Project)&&persisted.Batch.Office.SequenceEqual(draft.Office),"saved draft restores exact rows and operation keys");
-  check(worker.SaveMyWeeklyDraftCandidate(1,draft with{Office=Array.Empty<OverheadTimeInput>()})==2,"draft rows can be edited without creating actual time");
-  check(worker.SaveMyWeeklyDraftCandidate(2,new(displayMonday,Array.Empty<DirectTimeInput>(),Array.Empty<OverheadTimeInput>()))==3&&worker.ReadMyWeeklyDraftCandidate(displayMonday).Batch.Project.Count==0,"discard persists an empty draft revision");
+  check(persisted.Revision==1&&persisted.Batch.Project.SequenceEqual(weeklyDraft.Project)&&persisted.Batch.Office.SequenceEqual(weeklyDraft.Office),"saved weeklyDraft restores exact rows and operation keys");
+  check(worker.SaveMyWeeklyDraftCandidate(1,weeklyDraft with{Office=Array.Empty<OverheadTimeInput>()})==2,"weeklyDraft rows can be edited without creating actual time");
+  check(worker.SaveMyWeeklyDraftCandidate(2,new(displayMonday,Array.Empty<DirectTimeInput>(),Array.Empty<OverheadTimeInput>()))==3&&worker.ReadMyWeeklyDraftCandidate(displayMonday).Batch.Project.Count==0,"discard persists an empty weeklyDraft revision");
   worker.Logout();
   using(var verifyDraft=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
   {
