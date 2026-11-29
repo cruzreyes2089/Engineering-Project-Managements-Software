@@ -118,7 +118,7 @@ public sealed partial class LocalPractice
  private IReadOnlyList<EmployeeLeaveRequest> ReadLeaveRequestsWithPlanStatus(SqliteConnection c,SqliteTransaction t,long employee)
  {
   var requests=ReadLeaveRequests(c,t,employee);var plans=ReadApprovedLeavePlans(c,t,employee,requests);
-  return Array.AsReadOnly(requests.Select(x=>x with{TimesheetStatus=plans.TryGetValue(x.Id,out var plan)?plan.ReviewRevision==x.ReviewRevision?"Approved":"Review changed":x.State=="Withdrawn"?"Withdrawn":"Not approved"}).ToArray());
+  return Array.AsReadOnly(requests.Select(x=>x with{TimesheetStatus=plans.TryGetValue(x.Id,out var plan)?plan.CancelledFrom.HasValue?$"Cancelled from {plan.CancelledFrom:yyyy-MM-dd}":plan.ReviewRevision==x.ReviewRevision?"Approved":"Review changed":x.State=="Withdrawn"?"Withdrawn":"Not approved"}).ToArray());
  }
 
 }
