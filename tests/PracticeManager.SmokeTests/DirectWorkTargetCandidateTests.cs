@@ -335,6 +335,11 @@ internal static class DirectWorkTargetCandidateTests
   check(admin.RecordEmployeeLeaveUsage(employee,2,3,leaveTaken with{PaidMinutes=0}).Revision==3&&worker.ReadMyLeaveUsage(day,day).Single().TotalMinutes==0,"zero correction retains evidence without counting leave");
 
   check(worker.ReadMyTimesheetLeave(displayMonday).Single().PaidMinutes==0,"zero actual correction overrides approved leave");
+  var notTakenRequest=worker.RequestMyLeave(new(Guid.NewGuid(),"Vacation",day,day,60,"Synthetic not taken"));
+  admin.ReviewAndApproveEmployeeLeave(employee,notTakenRequest,"Pending",0,0,"Paid","Not protected","Synthetic approval after corrected prior allocation");
+  check(admin.RecordEmployeeLeaveUsage(employee,0,1,new(notTakenRequest,day,0,0)).TotalMinutes==0,"direct zero correction of approved leave needs no fabricated actual record");
+  check(worker.ReadMyTimesheetLeave(displayMonday).Where(x=>x.Date==day).All(x=>x.PaidMinutes==0&&x.UnpaidMinutes==0),"corrected approved allocations do not add paid or unpaid hours");
+
   var tomorrow=day.AddDays(1);
   var tomorrowMonday=TimesheetWeekSummary.MondayOf(tomorrow);
   var tomorrowRequest=worker.RequestMyLeave(new(Guid.NewGuid(),"Vacation",tomorrow,tomorrow,120,"Synthetic short notice"));
