@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.IO;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -51,7 +53,7 @@ internal sealed class EngagementPage:UserControl
   var negotiate=new Button{Content="Revise issued proposal",IsEnabled=false};negotiate.Click+=(_,_)=>Run(BeginNegotiation);
   var revisions=new Button{Content="Issued revision history",IsEnabled=false};revisions.Click+=(_,_)=>Run(ShowNegotiationHistory);
   if(service.SupportsProposalIntake)buttons.Children.Add(negotiate);
-  var proposalExtra=new WrapPanel();if(service.SupportsProposalIntake)proposalExtra.Children.Add(revisions);foreach(var b in new[]{reviewDoc,history,snapshot}){b.Margin=new Thickness(2);proposalExtra.Children.Add(b);}
+  var proposalExtra=new WrapPanel();if(service.SupportsProposalIntake){proposalExtra.Children.Add(revisions);WorkWindowFields.Button(proposalExtra,"Register issued PDF",()=>Run(RegisterIssuedPdf));WorkWindowFields.Button(proposalExtra,"Registered proposal PDFs",()=>Run(ShowExternalProposalPdfs));}foreach(var b in new[]{reviewDoc,history,snapshot}){b.Margin=new Thickness(2);proposalExtra.Children.Add(b);}
   var proposalAdmin=new Button{Content="Open / create proposal folder",IsEnabled=false};proposalAdmin.Click+=(_,_)=>Run(()=>OpenAdministrativeFolder("Proposal",Selected().Id));
   if(service.IsProductionAcceptance&&service.Can("Administration.Manage"))proposalExtra.Children.Add(proposalAdmin);
   proposalTools.Children.Add(buttons);proposalTools.Children.Add(nextStep);proposalTools.Children.Add(new Expander{Header="Proposal copies and history",Content=proposalExtra,IsExpanded=false});
@@ -170,6 +172,22 @@ internal sealed class EngagementPage:UserControl
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content="Save draft"};var bar=new WrapPanel();bar.Children.Add(save);WorkWindowFields.Button(bar,"Cancel",ReturnToProposals);panel.Children.Add(bar);panel.Children.Add(feedback);
   save.Click+=(_,_)=>{try{var cid=x?.ClientId??(client.SelectedItem as Client)?.Id??throw new ArgumentException("Select an active client.");decimal? amount=null;if(!string.IsNullOrWhiteSpace(fee.Text)){if(!decimal.TryParse(fee.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var parsed))throw new ArgumentException("Enter fee as 1200.00.");amount=parsed;}if(optionalIntake){var input=new ProposalIntakeInput(cid,title.Text,site.Text,x?.Scope,amount);if(x==null)savedId=service.CreateProposalIntakeCandidate(input);else service.EditProposalIntakeCandidate(x.Id,x.Revision,input);}else{if(!amount.HasValue)throw new ArgumentException("Enter fee as 1200.00.");var input=new ProposalInput(cid,title.Text,site.Text,x?.Scope??externalScope,amount.Value);if(x==null)savedId=service.CreateProposal(input);else service.EditProposal(x.Id,x.Revision,input);}ReturnToProposals();proposals.SelectedItem=(proposals.ItemsSource as IEnumerable<ProposalSummary>)?.FirstOrDefault(row=>row.Id==savedId);if(x==null&&savedId.HasValue)status.Text+=AutomaticAdministrativeFolder("Proposal",savedId.Value);}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed; no success assumed.";}};
   ShowProposalTask(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+ }
+ void RegisterIssuedPdf()
+ {
+  var x=Selected();if(x.SnapshotHash==null||x.State=="Draft")throw new ArgumentException("Record issue before registering the issued PDF.");
+  var picker=new Microsoft.Win32.OpenFileDialog{Filter="PDF documents (*.pdf)|*.pdf",CheckFileExists=true,Multiselect=false};if(picker.ShowDialog(owner)!=true)return;
+  var path=LocalStoragePath.FilePath(picker.FileName,mustExist:true,rejectSidecars:true);using var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+  if(stream.Length is <8 or >10485760)throw new ArgumentException("PDF must be no larger than 10 MiB.");
+  if(MessageBox.Show(owner,$"Register an exact copy of {Path.GetFileName(path)} against issued revision {x.Revision}? Original files are not moved or changed.","Register issued proposal",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+  var bytes=new byte[(int)stream.Length];try{stream.ReadExactly(bytes);var doc=service.RegisterIssuedProposalPdf(x.Id,x.Revision,x.SnapshotHash,Path.GetFileName(path),bytes,true);status.Text="Issued PDF registered: "+doc.FileName;}finally{CryptographicOperations.ZeroMemory(bytes);}
+ }
+ void ShowExternalProposalPdfs()
+ {
+  var x=Selected();var rows=service.ReadExternalProposalDocuments(x.Id);
+  var panel=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Registered proposal PDFs — "+x.Number,FontSize=22,FontWeight=FontWeights.SemiBold});
+  var grid=WorkWindowFields.Grid();WorkWindowFields.Columns(grid,("Revision","Revision"),("File","FileName"),("Registered UTC","RecordedUtc"),("SHA-256","Sha256"));grid.ItemsSource=rows;
+  var bar=new WrapPanel();WorkWindowFields.Button(bar,"Save selected copy",()=>Run(()=>{if(grid.SelectedItem is not ExternalProposalDocument doc)throw new ArgumentException("Select a registered PDF.");var picker=new Microsoft.Win32.SaveFileDialog{FileName=doc.FileName,Filter="PDF documents (*.pdf)|*.pdf",DefaultExt=".pdf",AddExtension=true,OverwritePrompt=true};if(picker.ShowDialog(owner)!=true)return;_=LocalStoragePath.FilePath(picker.FileName,mustExist:false,mustBeNew:true,rejectSidecars:true);var bytes=service.RetrieveExternalProposalPdf(x.Id,doc.Id,doc.Sha256);try{VerifiedDocumentFile.Save(picker.FileName,".pdf",bytes,doc.Sha256);}finally{CryptographicOperations.ZeroMemory(bytes);}}));WorkWindowFields.Button(bar,"Return to proposals",ReturnToProposals);head.Children.Add(bar);DockPanel.SetDock(head,Dock.Top);panel.Children.Add(head);panel.Children.Add(grid);ShowProposalTask(panel);
  }
  void BeginNegotiation()
  {

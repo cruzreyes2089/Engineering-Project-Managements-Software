@@ -20,6 +20,10 @@ internal static class ProposalIntakeMigrationCandidate
  const string TaskReopenApply=@"CREATE TRIGGER task_reopen_apply AFTER INSERT ON task_reopen_events BEGIN UPDATE project_tasks SET state='InProgress',revision=revision+1 WHERE id=NEW.task_id AND revision=NEW.completed_revision AND state='Completed'; SELECT CASE WHEN changes()!=1 THEN RAISE(ABORT,'Task reopen did not apply') END; END";
  const string TaskReopenNoUpdate=@"CREATE TRIGGER task_reopen_no_update BEFORE UPDATE ON task_reopen_events BEGIN SELECT RAISE(ABORT,'Task reopen history retained'); END";
  const string TaskReopenNoDelete=@"CREATE TRIGGER task_reopen_no_delete BEFORE DELETE ON task_reopen_events BEGIN SELECT RAISE(ABORT,'Task reopen history retained'); END";
+ const string ProposalPdfTable=@"CREATE TABLE proposal_external_pdfs(id INTEGER PRIMARY KEY,proposal_id INTEGER NOT NULL REFERENCES proposals(id) ON DELETE RESTRICT,revision INTEGER NOT NULL,issued_hash TEXT NOT NULL CHECK(length(issued_hash)=64),file_name TEXT NOT NULL CHECK(length(file_name) BETWEEN 1 AND 180),pdf_hash TEXT NOT NULL CHECK(length(pdf_hash)=64),pdf_bytes BLOB NOT NULL CHECK(length(pdf_bytes) BETWEEN 8 AND 10485760),actor_id INTEGER NOT NULL REFERENCES users(id),recorded_utc TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),UNIQUE(proposal_id,revision,pdf_hash))";
+ const string ProposalPdfGuard=@"CREATE TRIGGER proposal_external_pdf_guard BEFORE INSERT ON proposal_external_pdfs WHEN NOT EXISTS(SELECT 1 FROM proposals p JOIN users u ON u.id=NEW.actor_id WHERE p.id=NEW.proposal_id AND p.revision=NEW.revision AND p.snapshot_hash=NEW.issued_hash AND p.state IN ('Issued','Accepted','Rejected') AND u.active=1 AND u.force_password_change=0 AND (SELECT count(*) FROM role_permissions rp WHERE rp.role_id=u.role_id AND rp.allowed=1 AND rp.permission_code IN ('Engagements.Edit','Engagements.View','Clients.View'))=3) BEGIN SELECT RAISE(ABORT,'Exact issued proposal and authorized editor required'); END";
+ const string ProposalPdfNoUpdate=@"CREATE TRIGGER proposal_external_pdf_no_update BEFORE UPDATE ON proposal_external_pdfs BEGIN SELECT RAISE(ABORT,'External proposal history retained'); END";
+ const string ProposalPdfNoDelete=@"CREATE TRIGGER proposal_external_pdf_no_delete BEFORE DELETE ON proposal_external_pdfs BEGIN SELECT RAISE(ABORT,'External proposal history retained'); END";
  static string TaskState=>OldTaskState.Replace("(OLD.state='InProgress' AND NEW.state='Completed'))","(OLD.state='InProgress' AND NEW.state='Completed') OR (OLD.state='Completed' AND NEW.state='InProgress' AND NEW.revision=OLD.revision+1 AND EXISTS(SELECT 1 FROM task_reopen_events r WHERE r.task_id=OLD.id AND r.completed_revision=OLD.revision)))",StringComparison.Ordinal);
  static string Frozen=>OldFrozen.Replace("WHEN OLD.state!='Draft'","WHEN OLD.state!='Draft' AND NOT "+Reopen,StringComparison.Ordinal);
  static string State=>OldState.Replace("WHEN NOT ((","WHEN NOT ("+Reopen+" OR (",StringComparison.Ordinal);
@@ -33,7 +37,7 @@ internal static class ProposalIntakeMigrationCandidate
  static HashSet<string> Excluded(bool next)
  {
   var x=new HashSet<string>(StringComparer.Ordinal){"table:proposals","index:sqlite_autoindex_proposals_1","trigger:proposal_frozen","trigger:proposal_state_guard","trigger:task_state_guard"};
-  if(next)x.UnionWith(new[]{"table:proposal_issued_revisions","index:sqlite_autoindex_proposal_issued_revisions_1","trigger:proposal_revision_archive_guard","trigger:proposal_revision_no_update","trigger:proposal_revision_no_delete","table:task_reopen_events","index:sqlite_autoindex_task_reopen_events_1","trigger:task_reopen_insert_guard","trigger:task_reopen_apply","trigger:task_reopen_no_update","trigger:task_reopen_no_delete"});
+  if(next)x.UnionWith(new[]{"table:proposal_issued_revisions","index:sqlite_autoindex_proposal_issued_revisions_1","trigger:proposal_revision_archive_guard","trigger:proposal_revision_no_update","trigger:proposal_revision_no_delete","table:task_reopen_events","index:sqlite_autoindex_task_reopen_events_1","trigger:task_reopen_insert_guard","trigger:task_reopen_apply","trigger:task_reopen_no_update","trigger:task_reopen_no_delete","table:proposal_external_pdfs","index:sqlite_autoindex_proposal_external_pdfs_1","trigger:proposal_external_pdf_guard","trigger:proposal_external_pdf_no_update","trigger:proposal_external_pdf_no_delete"});
   return x;
  }
  internal static void Apply(SqliteConnection c)
@@ -60,7 +64,7 @@ internal static class ProposalIntakeMigrationCandidate
    foreach(var x in objects.Where(x=>x.Type=="index"))Exec(c,t,x.Sql);
    foreach(var x in objects.Where(x=>x.Type=="view"))Exec(c,t,x.Sql);
    foreach(var x in objects.Where(x=>x.Type=="trigger"&&x.Name is not ("proposal_frozen" or "proposal_state_guard" or "task_state_guard")))Exec(c,t,x.Sql);
-   foreach(var sql in new[]{Archive,ArchiveGuard,NoUpdate,NoDelete,Frozen,State,TaskReopenTable,TaskReopenGuard,TaskReopenApply,TaskReopenNoUpdate,TaskReopenNoDelete,TaskState})Exec(c,t,sql);
+   foreach(var sql in new[]{Archive,ArchiveGuard,NoUpdate,NoDelete,Frozen,State,TaskReopenTable,TaskReopenGuard,TaskReopenApply,TaskReopenNoUpdate,TaskReopenNoDelete,TaskState,ProposalPdfTable,ProposalPdfGuard,ProposalPdfNoUpdate,ProposalPdfNoDelete})Exec(c,t,sql);
    Exec(c,t,"PRAGMA user_version=53");
    if(DatabasePreservationWitness.Capture(c,t,Version,false,Excluded(true))!=before)throw new InvalidOperationException("Unrelated evidence changed.");
    Verify(c,t);t.Commit();
@@ -71,7 +75,7 @@ internal static class ProposalIntakeMigrationCandidate
  {
   if(Count(c,t,"PRAGMA user_version")!=Version||Count(c,t,"PRAGMA application_id")!=0)throw new ArgumentException("Isolated proposal intake candidate required.");
   if(Definition(c,t,"proposals")!=NewTable.Replace("CREATE TABLE proposals(","CREATE TABLE \"proposals\"(",StringComparison.Ordinal))throw new ArgumentException("Proposal layout mismatch.");
-  foreach(var (name,sql) in new[]{("proposal_issued_revisions",Archive),("proposal_revision_archive_guard",ArchiveGuard),("proposal_revision_no_update",NoUpdate),("proposal_revision_no_delete",NoDelete),("proposal_frozen",Frozen),("proposal_state_guard",State),("task_reopen_events",TaskReopenTable),("task_reopen_insert_guard",TaskReopenGuard),("task_reopen_apply",TaskReopenApply),("task_reopen_no_update",TaskReopenNoUpdate),("task_reopen_no_delete",TaskReopenNoDelete),("task_state_guard",TaskState)})
+  foreach(var (name,sql) in new[]{("proposal_issued_revisions",Archive),("proposal_revision_archive_guard",ArchiveGuard),("proposal_revision_no_update",NoUpdate),("proposal_revision_no_delete",NoDelete),("proposal_frozen",Frozen),("proposal_state_guard",State),("task_reopen_events",TaskReopenTable),("task_reopen_insert_guard",TaskReopenGuard),("task_reopen_apply",TaskReopenApply),("task_reopen_no_update",TaskReopenNoUpdate),("task_reopen_no_delete",TaskReopenNoDelete),("task_state_guard",TaskState),("proposal_external_pdfs",ProposalPdfTable),("proposal_external_pdf_guard",ProposalPdfGuard),("proposal_external_pdf_no_update",ProposalPdfNoUpdate),("proposal_external_pdf_no_delete",ProposalPdfNoDelete)})
    if(Definition(c,t,name)!=sql)throw new ArgumentException("Proposal history guard mismatch.");
   CheckFk(c,t);
  }

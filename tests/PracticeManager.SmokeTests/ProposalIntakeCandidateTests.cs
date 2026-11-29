@@ -28,8 +28,15 @@ internal static class ProposalIntakeCandidateTests
   s.EditProposalIntakeCandidate(draft,1,new(client,"Minimal intake","Site",null,0m));
   check(s.ReadProposalIntakeCandidate(draft).Fee==0m,"explicit zero fee distinct from unspecified fee");
   Invalid(()=>s.EditProposalIntakeCandidate(draft,1,new(client,"Stale draft")),"stale draft update refused");
+  var pdf="%PDF-1.7\nSynthetic external issue\n%%EOF"u8.ToArray();
+  Invalid(()=>s.RegisterIssuedProposalPdf(old,1,firstHash,"issue.pdf",pdf,false),"external PDF registration requires confirmation");
+  Invalid(()=>s.RegisterIssuedProposalPdf(old,1,"wrong","issue.pdf",pdf,true),"external PDF requires exact issued revision");
+  var external=s.RegisterIssuedProposalPdf(old,1,firstHash,"issue.pdf",pdf,true);
+  check(s.RegisterIssuedProposalPdf(old,1,firstHash,"issue.pdf",pdf,true)==external&&s.RetrieveExternalProposalPdf(old,external.Id,external.Sha256).SequenceEqual(pdf),"external PDF exact retry and verified retrieval");
+  Invalid(()=>s.RetrieveExternalProposalPdf(draft,external.Id,external.Sha256),"other proposal cannot retrieve external PDF");
   Invalid(()=>s.BeginProposalNegotiationCandidate(old,1,"wrong","Synthetic"),"negotiated revision requires exact issued hash");
   check(s.BeginProposalNegotiationCandidate(old,1,firstHash,"Client requested revision")==2,"negotiation opens next draft under original proposal number");
+  check(s.ReadExternalProposalDocuments(old).Single()==external&&s.RetrieveExternalProposalPdf(old,external.Id,external.Sha256).SequenceEqual(pdf),"original issued PDF retained during negotiation");
   var archived=s.ReadProposalRevisionHistoryCandidate(old).Single();
   check(archived.Hash==firstHash&&archived.Snapshot==firstSnapshot&&archived.Revision==1,"issued revision retained exactly");
   check(s.RecordProposalDecision(old,firstHash,true,"Synthetic stale acceptance").Outcome=="IssuedProposalRequired","superseded issue cannot be accepted during negotiations");
