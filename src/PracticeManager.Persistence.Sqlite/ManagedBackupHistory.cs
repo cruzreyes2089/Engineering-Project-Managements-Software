@@ -104,19 +104,26 @@ public sealed partial class LocalPractice
  // administrator, unlock an expired session, or run with a substitute identity.
  public ManagedBackupReceipt? CreateManagedBackupIfDue()
  {
+  var policy=ReadManagedBackupSchedule();
   var history=ReadManagedBackupHistory();var last=history.FirstOrDefault(x=>x.RetirementState=="Active");
-  if(last!=null&&DateTimeOffset.UtcNow-last.CreatedUtc<TimeSpan.FromHours(24))
+  var now=DateTimeOffset.UtcNow;
+  if(policy.Revision!=0&&!policy.Schedule.Enabled)return null;
+  var slot=policy.Revision==0?null:policy.Schedule.LatestDue(now,policy.EffectiveUtc,TimeZoneInfo.Local);
+  var due=policy.Revision==0?(last==null||now-last.CreatedUtc>=TimeSpan.FromHours(24)):(slot.HasValue&&(last==null||last.CreatedUtc<slot.Value));
+  if(!due&&last==null)return null;
+  if(!due&&last!=null)
   {
    var root=productionFixtureLayout!.VerifyBackupDestination();
    var path=LocalStoragePath.FilePath(Path.Combine(root,last.FileName),mustExist:true,rejectSidecars:true);
    if(!WorkspaceConfidentiality.HasRestrictedFileAcl(path)||new FileInfo(path).Length!=last.Bytes)
     throw new ArgumentException("Most recent managed backup requires review.");
    if(last.WorkflowSha256!=null){var companion=LocalStoragePath.FilePath(path+".workflow.json",mustExist:true,rejectSidecars:true);if(!WorkspaceConfidentiality.HasRestrictedFileAcl(companion))throw new ArgumentException("Most recent workflow recovery bundle requires review.");}
-   if(Can("Administration.Manage")&&(history.Any(x=>x.RetirementState=="Retirement pending")||ManagedBackupRetention.Candidates(history).Count>0))throw new ArgumentException("Backup retention requires attention; no new cleanup performed.");
+   if(Can("Administration.Manage")&&(history.Any(x=>x.RetirementState=="Retirement pending")||ManagedBackupRetention.Candidates(history,policy.Revision==0?null:policy.Schedule.KeepCount).Count>0))throw new ArgumentException("Backup retention requires attention; no new cleanup performed.");
    return null;
   }
+  if(ReadManagedBackupSchedule().Revision!=policy.Revision)throw new ArgumentException("Backup schedule changed; retry at next check.");
   var replacement=CreateManagedBackupCore(true);
-  RetainManagedAutomaticBackups(replacement);
+  RetainManagedAutomaticBackups(replacement,policy.Revision);
   return replacement;
  }
  public IsolatedRestoreResult VerifyManagedBackup(string fileName)
