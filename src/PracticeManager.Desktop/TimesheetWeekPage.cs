@@ -65,7 +65,23 @@ internal sealed class TimesheetWeekPage:UserControl
    entryDay.SelectedItem=days.FirstOrDefault(x=>x.Day==prior)??days.FirstOrDefault(x=>x.Day==today)??days.FirstOrDefault();
    projectEntry.IsEnabled=officeEntry.IsEnabled=weeklyEntry.IsEnabled=entryDay.SelectedItem is EntryDate;
    var items=week.Rows.Select(x=>new DisplayRow(x.Project,x.Activity,x.ReviewState,x.DailyMinutes,x.TotalMinutes)).ToList();
-   items.Add(new DisplayRow("Total","Actual worked","",week.Days.Select(x=>x.ActualMinutes).ToArray(),week.ActualMinutes));
+   items.Add(new DisplayRow("Total","Current recorded work","",week.Days.Select(x=>x.ActualMinutes).ToArray(),week.ActualMinutes));
+   string leaveStatus;
+   try
+   {
+    var usage=service.ReadMyLeaveUsage(monday,sunday).Where(x=>x.TotalMinutes>0).ToArray();
+    foreach(var group in usage.GroupBy(x=>x.Category))
+    {
+     var paid=week.Days.Select(d=>group.Where(x=>x.Input.Date==d.Date).Sum(x=>x.Input.PaidMinutes)).ToArray();
+     var unpaid=week.Days.Select(d=>group.Where(x=>x.Input.Date==d.Date).Sum(x=>x.Input.UnpaidMinutes)).ToArray();
+     var state=group.Any(x=>x.ReviewChanged)?"Review changed":"Recorded";
+     if(paid.Sum()>0)items.Add(new DisplayRow("Leave",group.Key+" (paid)",state,paid,paid.Sum()));
+     if(unpaid.Sum()>0)items.Add(new DisplayRow("Leave",group.Key+" (unpaid)",state,unpaid,unpaid.Sum()));
+    }
+    leaveStatus=$" | Leave recorded {usage.Sum(x=>x.TotalMinutes)/60m:0.00} h (not work)";
+    if(usage.Any(x=>x.ReviewChanged))leaveStatus+=" — pay review changed";
+   }
+   catch(Exception){leaveStatus=" | Leave records unavailable";}
    // Missing historical schedules remain unknown; never display them as zero.
    try
    {
@@ -76,7 +92,7 @@ internal sealed class TimesheetWeekPage:UserControl
    catch(Exception){items.Insert(0,new DisplayRow("Schedule","Unavailable","",new int?[7],null));}
    grid.ItemsSource=items;
    string Hours(int n)=>(n/60m).ToString("0.00",CultureInfo.CurrentCulture);
-   totals.Text=$"Project {Hours(week.Days.Sum(x=>x.ProjectMinutes))} h | Office {Hours(week.Days.Sum(x=>x.OfficeMinutes))} h | Actual {Hours(week.ActualMinutes)} h | Pending {Hours(week.PendingMinutes)} h | Approved {Hours(week.ApprovedMinutes)} h";
+   totals.Text=$"Project {Hours(week.Days.Sum(x=>x.ProjectMinutes))} h | Office {Hours(week.Days.Sum(x=>x.OfficeMinutes))} h | Recorded work {Hours(week.ActualMinutes)} h | Pending {Hours(week.PendingMinutes)} h | Approved {Hours(week.ApprovedMinutes)} h"+leaveStatus;
   }
   catch(UnauthorizedAccessException){Clear("Access denied or employee profile unavailable.");}
   catch(ArgumentException ex){Clear(ex.Message);}
