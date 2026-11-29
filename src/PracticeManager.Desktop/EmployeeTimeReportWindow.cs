@@ -25,7 +25,7 @@ internal sealed class EmployeeTimeReportWindow:Window
   Field("Employee",employee);Field("Project",project);Field("From (inclusive)",start);Field("To (inclusive)",end);Field("Review status",state);
   WorkWindowFields.Button(filters,"Generate",Refresh);WorkWindowFields.Button(filters,"Export CSV",Export);WorkWindowFields.Button(filters,"Clear filters",Reset);
   head.Children.Add(filters);head.Children.Add(summary);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
-  WorkWindowFields.Columns(grid,("Employee no.","EmployeeNumber"),("Employee","Employee"),("Work date","WorkDate"),("Source","Source"),("Project","ProjectNumber"),("Task / category","TaskOrCategory"),("Hours","Hours"),("Minutes","Minutes"),("Status","Status"),("Record ID","SubmissionId"));
+  WorkWindowFields.Columns(grid,("Employee no.","EmployeeNumber"),("Employee","Employee"),("Work date","WorkDate"),("Source","Source"),("Project","ProjectNumber"),("Task / category","TaskOrCategory"),("Hours","Hours"),("Status","Status"),("Record ID","SubmissionId"));
   root.Children.Add(grid);Content=root;
   employee.SelectionChanged+=(_,_)=>Clear();project.SelectionChanged+=(_,_)=>Clear();state.SelectionChanged+=(_,_)=>Clear();start.SelectedDateChanged+=(_,_)=>Clear();end.SelectedDateChanged+=(_,_)=>Clear();
   Closed+=(_,_)=>{grid.ItemsSource=null;employee.ItemsSource=null;project.ItemsSource=null;summary.Text="";};

@@ -8,7 +8,22 @@ namespace PracticeManager.Desktop;
 internal static class WorkWindowFields
 {
  public static DataGrid Grid()=>new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
- public static void Columns(DataGrid g,params (string Label,string Property)[] cols){foreach(var (label,prop) in cols)g.Columns.Add(new DataGridTextColumn{Header=label,Binding=new Binding(prop),Width=DataGridLength.Auto});}
+ sealed class DecimalHoursConverter:IValueConverter
+ {
+  public object Convert(object value,Type targetType,object parameter,CultureInfo culture)=>value is int i?(i/60m).ToString("0.00",culture):value is long l?(l/60m).ToString("0.00",culture):"";
+  public object ConvertBack(object value,Type targetType,object parameter,CultureInfo culture)=>throw new NotSupportedException();
+ }
+ static readonly DecimalHoursConverter hoursConverter=new();
+ public static void Columns(DataGrid g,params (string Label,string Property)[] cols)
+ {
+  foreach(var (label,prop) in cols)
+  {
+   var binding=new Binding(prop);
+   var header=label;
+   if(label=="Minutes"&&prop=="Minutes"){header="Hours";binding.Converter=hoursConverter;}
+   g.Columns.Add(new DataGridTextColumn{Header=header,Binding=binding,Width=DataGridLength.Auto});
+  }
+ }
  public static DateOnly Day(DatePicker d)=>d.SelectedDate is DateTime day?DateOnly.FromDateTime(day):throw new ArgumentException("Select a date.");
  public static void Button(WrapPanel p,string label,Action action){var b=new Button{Content=label,Margin=new Thickness(2)};b.Click+=(_,_)=>action();p.Children.Add(b);}
  public static string? Note(Window owner,string title)
@@ -135,7 +150,7 @@ internal sealed class WorkReviewPage:UserControl
  readonly Window owner;
  readonly LocalPractice service;readonly DataGrid reviews=WorkWindowFields.Grid(),billing=WorkWindowFields.Grid(),overheadReviews=WorkWindowFields.Grid();
  readonly DatePicker start=new(){SelectedDate=DateTime.Today.AddDays(-30)},end=new(){SelectedDate=DateTime.Today};
- readonly CheckBox pending=new(){Content="Unreviewed / unclassified only",IsChecked=true};
+ readonly CheckBox pending=new(){Content="Pending decisions only (uncheck for history)",IsChecked=true};
  readonly TabControl reviewTabs=new();TabItem? billingTab;
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
  public WorkReviewPage(LocalPractice service,Window owner)
