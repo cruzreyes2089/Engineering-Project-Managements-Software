@@ -481,6 +481,31 @@ internal static class DirectWorkTargetCandidateTests
    q.CommandText=$"SELECT count(*) FROM direct_work_common_ledger WHERE submission_id={submittedExpenseId} AND project_id={active} AND kind='Expense' AND minutes IS NULL AND amount_cents=15000 AND review_state='Submitted' AND classification='Unclassified'";
    check(Convert.ToInt64(q.ExecuteScalar())==1,"service direct expense remains separate from time and awaits review and classification");
   }
+  check(worker.Login("direct-worker","Synthetic-direct-password-0001")&&admin.Login("admin",pw),"schema-54 expense review sessions");
+  var ownExpense=worker.ReadMySubmissions(day,day).Single(x=>x.Id==submittedExpenseId);
+  check(ownExpense.Kind=="Expense"&&ownExpense.Amount==150m&&ownExpense.Minutes==null&&ownExpense.DirectAccessId==newAccess,"own expense register resolves direct project without task");
+  check(worker.ReadOwnDirectTimeCandidate(day,day).All(x=>x.SubmissionId!=submittedExpenseId),"time-only register excludes direct expense");
+  Denied(()=>worker.ReadWorkReview(day,day),"ordinary employee cannot view management expense register");
+  Denied(()=>worker.ClassifyWork(submittedExpenseId,true,"Unauthorized"),"employee cannot classify direct expense");
+  check(admin.ReadWorkReview(day,day).Any(x=>x.Id==submittedExpenseId&&x.Kind=="Expense"&&x.Amount==150m),"pending expense appears in shared review");
+  check(admin.ClassifyWork(submittedExpenseId,true,"Synthetic premature classification")=="ApprovalRequired","expense must be reviewed before billing");
+  check(admin.ReviewWork(submittedExpenseId,false,"Synthetic receipt correction required")=="Rejected","manager returns direct expense");
+  var revisedExpense=directExpenseInput with{OperationKey=Guid.NewGuid(),Amount=125m,Description="Synthetic corrected receipt"};
+  var replacementExpense=worker.SubmitDirectExpenseRehearsal(revisedExpense,submittedExpenseId);
+  check(worker.ReadMySubmissions(day,day).Single(x=>x.Id==submittedExpenseId).ReplacementId==replacementExpense,"rejected expense linked to replacement");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(revisedExpense with{OperationKey=Guid.NewGuid()},submittedExpenseId),"second expense replacement refused");
+  check(admin.ReviewWork(replacementExpense,true,"Synthetic verified receipt")=="Approved","manager approves direct replacement expense");
+  check(admin.ReadBillingWork(day,day).Any(x=>x.Id==replacementExpense&&x.Kind=="Expense"&&x.Amount==125m),"approved direct expense appears for independent billing classification");
+  check(admin.ClassifyWork(replacementExpense,true,"Synthetic contract pass-through")=="Billable","authorized reviewer classifies direct expense");
+  var expenseCandidate=admin.ReadInvoiceCandidates(active,day).Single(x=>x.SourceId==replacementExpense);
+  check(expenseCandidate.Kind=="Expense"&&expenseCandidate.Amount==125m&&expenseCandidate.Minutes==null&&expenseCandidate.Status=="Eligible","direct expense is eligible at actual amount with no labor rate");
+  check(admin.ReadInvoiceCandidates(active,day).All(x=>x.SourceId!=submittedExpenseId),"rejected original expense excluded from invoice candidates");
+  var expenseInvoiceInput=draftInput with{OperationKey=Guid.NewGuid(),Sources=new[]{replacementExpense}};
+  var expenseInvoice=admin.CreateInvoiceDraft(expenseInvoiceInput);
+  var expenseDetail=admin.ReadInvoiceDraft(active,expenseInvoice);
+  check(expenseDetail.Summary.Total==125m&&expenseDetail.Lines.Single().SourceId==replacementExpense&&admin.CreateInvoiceDraft(expenseInvoiceInput)==expenseInvoice,"draft invoice contains one expense at exact amount and retries safely");
+  Invalid(()=>admin.CreateInvoiceDraft(expenseInvoiceInput with{OperationKey=Guid.NewGuid()}),"direct expense cannot be allocated twice");
+  worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject schema-54 rehearsal");}catch(InvalidOperationException){check(true,"ordinary startup rejects unqualified direct expense schema");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
   standard.QualifyInitialFirmComplianceMode("Standard",true);standard.Logout();
