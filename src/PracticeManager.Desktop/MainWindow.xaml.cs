@@ -251,7 +251,8 @@ public partial class MainWindow : Window
    BackupHealth.Visibility=Visibility.Visible;BackupHealth.Text="Checking backup";
    var receipt=S.CreateManagedBackupIfDue();
    if(!CheckSession())return;
-   BackupHealth.Text=receipt==null?"Managed backup is current":"Backup verified "+LocalTimestampConverter.Display(receipt.CreatedUtc);
+   var policy=S.ReadManagedBackupSchedule();
+   BackupHealth.Text=receipt!=null?"Backup verified "+LocalTimestampConverter.Display(receipt.CreatedUtc):policy.Revision==0?"Managed backup is current":!policy.Schedule.Enabled?"Automatic backups off":"No automatic backup due; see backup history.";
   }
   catch(Exception){if(CheckSession()){BackupHealth.Visibility=Visibility.Visible;BackupHealth.Text="Backup needs attention";}}
  }
