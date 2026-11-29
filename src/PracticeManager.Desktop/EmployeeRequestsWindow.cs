@@ -8,7 +8,7 @@ internal sealed class EmployeeRequestsWindow:Window
  readonly LocalPractice service;readonly EmployeeRecord? employee;
  readonly DataGrid schedules=WorkWindowFields.Grid(),leave=WorkWindowFields.Grid();
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
- public EmployeeRequestsWindow(LocalPractice service,EmployeeRecord? employee=null)
+ public EmployeeRequestsWindow(LocalPractice service,EmployeeRecord? employee=null,EmployeeRequestAlert? selectedRequest=null)
  {
   this.service=service;this.employee=employee;
   Title=employee==null?"My requests":"Employee requests — "+employee.First+" "+employee.Last;
@@ -36,6 +36,11 @@ internal sealed class EmployeeRequestsWindow:Window
    tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Review and approve",ApproveLeaveTimesheet),("Acknowledge only",AcknowledgeLeave),("Review pay and protection",ReviewLeave),("Correct leave taken",RecordLeaveUsage))});
   }
   root.Children.Add(tabs);Content=root;Run(Refresh);
+  if(selectedRequest!=null&&employee?.Id==selectedRequest.EmployeeId)
+  {
+   if(selectedRequest.Type=="Time off"){tabs.SelectedIndex=1;leave.SelectedItem=leave.Items.OfType<LeaveDisplay>().SingleOrDefault(x=>x.Request.Id==selectedRequest.RequestId);}
+   else{tabs.SelectedIndex=0;schedules.SelectedItem=schedules.Items.OfType<ScheduleDisplay>().SingleOrDefault(x=>x.Request.Id==selectedRequest.RequestId);}
+  }
  }
  void Run(Action action)
  {
