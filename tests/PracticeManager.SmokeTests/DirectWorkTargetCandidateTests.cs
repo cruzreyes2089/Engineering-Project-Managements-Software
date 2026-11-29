@@ -148,6 +148,15 @@ internal static class DirectWorkTargetCandidateTests
   check(worker.ReadMyWorkReplacement(rejected)?.ReplacementId==corrected,"rejected direct time can be replaced once");
   var correctedReport=admin.ReadProjectOperations(active,day,day);
   check(correctedReport.ApprovedMinutes==195&&correctedReport.InvalidatedMinutes==20&&correctedReport.RejectedMinutes==12&&correctedReport.PendingMinutes==18,"correction reports preserve history without counting replaced time as approved");
+  var effort=admin.ReadProjectEffort(active);
+  check(effort.Tasks.Count==1&&effort.DirectActivities.Count==5&&effort.DirectApprovedMinutes==135&&effort.CurrentApprovedMinutes==195&&effort.CurrentPendingMinutes==18&&effort.RejectedMinutes==12&&effort.InvalidatedMinutes==20,"effort separates actual direct activity without artificial task estimates");
+  var estimates=new[]{new TaskRemainingInput(task,30)};
+  check(ProjectEffort.Forecast(effort,estimates).MissingDirectEstimate&&ProjectEffort.Forecast(effort,estimates).TotalProjectForecastMinutes==null,"mixed forecast cannot silently assume zero direct work remaining");
+  var forecast=ProjectEffort.Forecast(effort,estimates,60);
+  check(forecast.TotalProjectForecastMinutes==303&&forecast.CurrentForecastVarianceMinutes==null,"mixed forecast totals include explicit remaining direct hours without misleading task-only variance");
+  var changed=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),newAccess,"Correction test",day,1,"Synthetic changed effort"));
+  check(admin.ReadProjectEffort(active).SourceEvidenceHash!=effort.SourceEvidenceHash,"direct work changes exact effort snapshot evidence");
+  check(admin.ReviewWork(changed,false,"Synthetic rejected forecast evidence")=="Rejected","extra evidence reviewed before close");
   worker.AdvanceMyTask(task,2,"Completed");
   admin.DecideScopeChange(active,scope,false,"Synthetic declined",false);
   foreach(var item in admin.ReadProjectSetup(active).Items.Where(x=>!x.Complete))
