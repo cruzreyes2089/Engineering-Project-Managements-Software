@@ -17,7 +17,7 @@ public sealed partial class LocalPractice
  public static IReadOnlyList<string> LeaveRequestCategories{get;}=Array.AsReadOnly(new[]{"Vacation","Sick leave","Unpaid leave"});
  // Retain historical request categories without permitting new requests in them.
  static readonly string[] LegacyLeaveCategories={"Personal time","Bereavement","Jury duty","Other leave"};
- public static IReadOnlyList<string> LeaveRequestReasons{get;}=Array.AsReadOnly(new[]{"Personal time","Jury duty","Voting","Bereavement","Other / private"});
+ public const int LeaveReasonMaxLength=300;
  public static IReadOnlyList<string> LeavePayReviewChoices{get;}=Array.AsReadOnly(new[]{"Needs review","Paid","Unpaid","Mixed"});
  public static IReadOnlyList<string> LeaveProtectionReviewChoices{get;}=Array.AsReadOnly(new[]{"Needs review","Protected","Not protected"});
  const string LeaveRequestPrefix="LeaveRequest:",LeaveDecisionPrefix="LeaveDecision:",LeaveReviewPrefix="LeaveReview:";
@@ -27,7 +27,8 @@ public sealed partial class LocalPractice
  static void ValidateLeaveRequest(LeaveRequestInput input,bool historical=false)
  {
   ArgumentNullException.ThrowIfNull(input);
-  if(input.Key==Guid.Empty||(!LeaveRequestCategories.Contains(input.Category)&&!(historical&&LegacyLeaveCategories.Contains(input.Category)))||(input.Reason!=null&&!LeaveRequestReasons.Contains(input.Reason))||input.Start.Year<1900||input.End<input.Start||input.End.DayNumber-input.Start.DayNumber>=366||input.PartialMinutes is <1 or >1440||(input.PartialMinutes.HasValue&&input.Start!=input.End))throw new ArgumentException("Choose valid leave dates and category. Partial-day requests use one date and 1–1440 minutes.");
+  if(input.Reason!=null&&(input.Reason.Length>LeaveReasonMaxLength||input.Reason.Any(char.IsControl)))throw new ArgumentException("Enter a brief reason (up to 300 characters) without control characters, or leave it blank.");
+  if(input.Key==Guid.Empty||(!LeaveRequestCategories.Contains(input.Category)&&!(historical&&LegacyLeaveCategories.Contains(input.Category)))||input.Start.Year<1900||input.End<input.Start||input.End.DayNumber-input.Start.DayNumber>=366||input.PartialMinutes is <1 or >1440||(input.PartialMinutes.HasValue&&input.Start!=input.End))throw new ArgumentException("Choose valid leave dates and category. Partial-day requests use one date and 1–1440 minutes.");
  }
  private IReadOnlyList<EmployeeLeaveRequest> ReadLeaveRequests(SqliteConnection c,SqliteTransaction t,long employee)
  {
@@ -69,6 +70,8 @@ public sealed partial class LocalPractice
  }
  public long RequestMyLeave(LeaveRequestInput input)
  {
+  ArgumentNullException.ThrowIfNull(input);
+  input=input with{Reason=string.IsNullOrWhiteSpace(input.Reason)?null:input.Reason.Trim()};
   ValidateLeaveRequest(input,true);
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var employee=OwnEmployee(c,t);var actor=Require(c,t,"Work.Own");
   var prior=ReadLeaveRequests(c,t,employee);var existing=prior.SingleOrDefault(x=>x.Input.Key==input.Key);
