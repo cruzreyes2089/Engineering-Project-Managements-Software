@@ -148,6 +148,24 @@ internal static class DirectWorkTargetCandidateTests
   check(worker.ReadMyWorkReplacement(rejected)?.ReplacementId==corrected,"rejected direct time can be replaced once");
   var correctedReport=admin.ReadProjectOperations(active,day,day);
   check(correctedReport.ApprovedMinutes==195&&correctedReport.InvalidatedMinutes==20&&correctedReport.RejectedMinutes==12&&correctedReport.PendingMinutes==18,"correction reports preserve history without counting replaced time as approved");
+  worker.AdvanceMyTask(task,2,"Completed");
+  admin.DecideScopeChange(active,scope,false,"Synthetic declined",false);
+  foreach(var item in admin.ReadProjectSetup(active).Items.Where(x=>!x.Complete))
+   admin.RecordProjectSetupItem(active,item.Item,true,"Synthetic reviewed setup",item.Complete,item.Note);
+  check(admin.ReadProjectCloseoutReview(active).PendingTimeSubmissions==2&&!admin.ReadProjectCloseoutReview(active).CanRequestClose,"pending direct replacements block otherwise completed closeout");
+  Invalid(()=>admin.RecordProjectLifecycle(active,null,true,"Synthetic premature close",true),"pending direct work prevents project close");
+  using(var db=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+  {
+   db.Open();using var q=db.CreateCommand();q.CommandText=$"INSERT INTO project_lifecycle_events(project_id,state,note,actor_id,recorded_utc) VALUES({active},'OperationalClosed','Synthetic guard',(SELECT id FROM users WHERE username='admin'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
+   try{q.ExecuteNonQuery();throw new Exception("FAIL: SQL direct pending closure guard");}catch(SqliteException ex) when(ex.SqliteErrorCode==19){check(true,"database independently refuses close with pending direct work");}
+  }
+  foreach(var id in new[]{replacement,corrected})check(admin.ReviewWork(id,true,"Synthetic correction reviewed")=="Approved","direct correction reviewed before close");
+  check(admin.ReadProjectCloseoutReview(active).CanRequestClose,"reviewed direct time no longer blocks otherwise complete project");
+  var closed=admin.RecordProjectLifecycle(active,null,true,"Synthetic completed project",true);
+  check(closed.State=="OperationalClosed"&&worker.ReadOwnDirectWorkChoicesCandidate(day).Count==0,"completed project closes and disappears from direct work choices");
+  Invalid(()=>worker.SubmitDirectTimeCandidate(correct with{OperationKey=Guid.NewGuid()}),"closed project refuses new ordinary direct work");
+  var reopened=admin.RecordProjectLifecycle(active,closed.Id,false,"Synthetic authorized reopen",true);
+  check(reopened.State=="Active"&&worker.ReadOwnDirectWorkChoicesCandidate(day).Any(x=>x.AccessId==newAccess),"authorized reopen restores current direct work eligibility");
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
