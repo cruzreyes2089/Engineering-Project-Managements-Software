@@ -65,6 +65,14 @@ internal sealed class TimesheetWeekPage:UserControl
    projectEntry.IsEnabled=officeEntry.IsEnabled=weeklyEntry.IsEnabled=entryDay.SelectedItem is EntryDate;
    var items=week.Rows.Select(x=>new DisplayRow(x.Project,x.Activity,x.ReviewState,x.DailyMinutes,x.TotalMinutes)).ToList();
    items.Add(new DisplayRow("Total","Actual worked","",week.Days.Select(x=>x.ActualMinutes).ToArray(),week.ActualMinutes));
+   // Missing historical schedules remain unknown; never display them as zero.
+   try
+   {
+    var history=new EmployeeScheduleHistory(service.ReadMyScheduleAssignments().Select(x=>new EffectiveWorkSchedule(x.EffectiveOn,x.ToSchedule())));
+    var scheduled=week.Days.Select(x=>history.ScheduledMinutes(x.Date)).ToArray();
+    items.Insert(0,new DisplayRow("Schedule","Expected availability","",scheduled,scheduled.All(x=>x.HasValue)?scheduled.Sum(x=>x!.Value):null));
+   }
+   catch(Exception){items.Insert(0,new DisplayRow("Schedule","Unavailable","",new int?[7],null));}
    grid.ItemsSource=items;
    string Hours(int n)=>(n/60m).ToString("0.00",CultureInfo.CurrentCulture);
    totals.Text=$"Project {Hours(week.Days.Sum(x=>x.ProjectMinutes))} h | Office {Hours(week.Days.Sum(x=>x.OfficeMinutes))} h | Actual {Hours(week.ActualMinutes)} h | Pending {Hours(week.PendingMinutes)} h | Approved {Hours(week.ApprovedMinutes)} h";
@@ -77,11 +85,13 @@ internal sealed class TimesheetWeekPage:UserControl
  sealed class DisplayRow
  {
   public string Project{get;} public string Activity{get;} public string Review{get;}
-  readonly IReadOnlyList<int> minutes;
-  public decimal Mon=>minutes[0]/60m;public decimal Tue=>minutes[1]/60m;public decimal Wed=>minutes[2]/60m;
-  public decimal Thu=>minutes[3]/60m;public decimal Fri=>minutes[4]/60m;public decimal Sat=>minutes[5]/60m;public decimal Sun=>minutes[6]/60m;
-  public decimal Total{get;}
+  readonly IReadOnlyList<int?> minutes;
+  public decimal? Mon=>minutes[0]/60m;public decimal? Tue=>minutes[1]/60m;public decimal? Wed=>minutes[2]/60m;
+  public decimal? Thu=>minutes[3]/60m;public decimal? Fri=>minutes[4]/60m;public decimal? Sat=>minutes[5]/60m;public decimal? Sun=>minutes[6]/60m;
+  public decimal? Total{get;}
   public DisplayRow(string project,string activity,string review,IReadOnlyList<int> values,int total)
+  :this(project,activity,review,values.Select(x=>(int?)x).ToArray(),total){}
+  public DisplayRow(string project,string activity,string review,IReadOnlyList<int?> values,int? total)
   {Project=project;Activity=activity;Review=review;minutes=values;Total=total/60m;}
  }
 }
