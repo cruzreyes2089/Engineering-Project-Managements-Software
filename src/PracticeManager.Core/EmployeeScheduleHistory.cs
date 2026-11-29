@@ -17,7 +17,10 @@ public sealed class EmployeeScheduleHistory
  public int? ScheduledMinutes(DateOnly date)
   =>revisions.LastOrDefault(x=>x.EffectiveOn<=date)?.Schedule.ScheduledMinutes(date);
 }
-public sealed record LeavePlanningDay(DateOnly Date,int? ScheduledMinutes,int? RequestedMinutes);
+public sealed record LeavePlanningDay(DateOnly Date,int? ScheduledMinutes,int? RequestedMinutes)
+{
+ public bool ExceedsScheduled=>ScheduledMinutes.HasValue&&RequestedMinutes.HasValue&&RequestedMinutes.Value>ScheduledMinutes.Value;
+}
 public sealed record LeavePlanningPreview(IReadOnlyList<LeavePlanningDay> Days)
 {
  public bool HasUnknownSchedule=>Days.Any(x=>!x.ScheduledMinutes.HasValue);
