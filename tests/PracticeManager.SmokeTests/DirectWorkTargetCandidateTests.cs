@@ -179,6 +179,10 @@ internal static class DirectWorkTargetCandidateTests
   check(ownMixed.Any(x=>x.Id==submission&&!x.IsDirectActivity&&x.TaskId==task)&&ownMixed.Any(x=>x.Id==billable&&x.IsDirectActivity&&x.DirectAccessId==newAccess&&x.TaskId==0),"employee time register includes distinct direct and planned targets");
   check(admin.ReadWorkReview(day,day,false).Any(x=>x.Id==billable&&x.Task=="Design")&&admin.ReadBillingWork(day,day,false).Any(x=>x.Id==billable&&x.Classification=="Billable"),"existing review and billing registers include direct facts");
   Denied(()=>worker.ReadBillingWork(day,day,false),"employee cannot access unified billing register");
+  check(admin.ReadProjectTimeAccess(active).Any(x=>x.Id==newAccess&&x.Status=="Active")&&admin.ReadProjectTimeAccess(active).Any(x=>x.Status=="Revoked"),"planner access register retains active and revoked grants");
+  check(admin.ReadEligibleDirectWorkEmployees(active).Any(x=>x.Id==employee)&&!admin.ReadEligibleDirectWorkEmployees(active).Any(x=>x.Id==other),"eligible employee list excludes unlinked employees");
+  Denied(()=>worker.ReadProjectTimeAccess(active),"employee cannot read planner access register");
+  Denied(()=>worker.ReadEligibleDirectWorkEmployees(active),"employee cannot enumerate access grant candidates");
   var beforeCombined=admin.ReadProjectOperations(active,day,day);
   worker.Logout();admin.Logout();
   using(var db=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))

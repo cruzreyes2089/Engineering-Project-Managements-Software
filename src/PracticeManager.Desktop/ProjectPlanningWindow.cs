@@ -26,16 +26,41 @@ internal sealed class ProjectPlanningPage:UserControl
   this.service=service;this.project=project;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Project planning",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Planning is allowed while Pending; employees may start work only after explicit project authorization. Estimate is original total task hours, not allocated daily capacity. Cancelled and discontinued assignments remain visible for history and are excluded from operational estimate totals.",TextWrapping=TextWrapping.Wrap});head.Children.Add(status);
   var buttons=new WrapPanel();void Add(string label,Action a){var b=new Button{Content=label,Margin=new Thickness(2)};b.Click+=(_,_)=>Run(a);buttons.Children.Add(b);actions.Add(label,b);}
-  Add("New phase",()=>EditPhase(null));Add("Edit phase",()=>EditPhase(phases.SelectedItem as ProjectPhase??throw new ArgumentException("Select phase.")));Add("New task",()=>EditTask(null));Add("Edit planned task",()=>EditTask(tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.")));Add("Cancel planned task",CancelTask);Add("Cancellation evidence",ViewCancellation);Add("Discontinue started task",DiscontinueTask);Add("Discontinuation evidence",ViewDiscontinuation);Add("Refresh",Refresh);head.Children.Add(buttons);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+  if(service.SupportsDirectWork)Add("Project time access",OpenTimeAccess);Add("New phase",()=>EditPhase(null));Add("Edit phase",()=>EditPhase(phases.SelectedItem as ProjectPhase??throw new ArgumentException("Select phase.")));Add("New task",()=>EditTask(null));Add("Edit planned task",()=>EditTask(tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.")));Add("Cancel planned task",CancelTask);Add("Cancellation evidence",ViewCancellation);Add("Discontinue started task",DiscontinueTask);Add("Discontinuation evidence",ViewDiscontinuation);Add("Refresh",Refresh);head.Children.Add(buttons);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   void Col(DataGrid g,string title,string prop)=>g.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(prop),Width=DataGridLength.Auto});
   foreach(var (label,prop) in new[]{("Phase","Name"),("Start","Start"),("End","End")})Col(phases,label,prop);
   foreach(var (label,prop) in new[]{("Task","Title"),("Phase","Phase"),("Employee","Employee"),("Start","Start"),("End","End"),("Estimated hours","EstimatedHours"),("Scope status","ScopeState"),("Conflict screening","ConflictStatus"),("State","State"),("Stopped on","StoppedOn")})Col(tasks,label,prop);
   var split=new Grid();split.RowDefinitions.Add(new RowDefinition());split.RowDefinitions.Add(new RowDefinition{Height=new GridLength(2,GridUnitType.Star)});Grid.SetRow(phases,0);Grid.SetRow(tasks,1);split.Children.Add(phases);split.Children.Add(tasks);root.Children.Add(split);Content=root;phases.SelectionChanged+=(_,_)=>UpdateActions();tasks.SelectionChanged+=(_,_)=>UpdateActions();Run(Refresh);
  }
+ void OpenTimeAccess()
+ {
+  var w=new Window{Owner=owner,Title="Project time access",Width=850,Height=530,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();
+  head.Children.Add(new TextBlock{Text="Employees authorized to record time",FontSize=22,FontWeight=FontWeights.SemiBold});
+  head.Children.Add(new TextBlock{Text="Grant project access without assigning tasks. Revoking access retains all previously recorded time.",TextWrapping=TextWrapping.Wrap});
+  var message=new TextBlock{TextWrapping=TextWrapping.Wrap};head.Children.Add(message);var actions=new WrapPanel();head.Children.Add(actions);
+  var grid=WorkWindowFields.Grid();WorkWindowFields.Columns(grid,("Employee","Employee"),("Scope","Scope"),("From","From"),("Through","Through"),("Status","Status"),("Reason","Reason"),("Revocation reason","RevocationReason"));
+  void Reload(){grid.ItemsSource=null;grid.ItemsSource=service.ReadProjectTimeAccess(project);}
+  void Safe(Action action){try{action();}catch(ArgumentException ex){message.Text=ex.Message;}catch(UnauthorizedAccessException){grid.ItemsSource=null;message.Text="Access denied.";}catch(Exception){message.Text="Operation not confirmed. Refresh before retrying.";}}
+  WorkWindowFields.Button(actions,"Grant access",()=>Safe(()=>{
+   var dialog=new Window{Owner=w,Title="Grant project time access",Width=480,Height=460,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+   var p=new StackPanel{Margin=new Thickness(16)};var staff=new ComboBox{ItemsSource=service.ReadEligibleDirectWorkEmployees(project),DisplayMemberPath="Name"};if(staff.Items.Count==1)staff.SelectedIndex=0;
+   var scope=new ComboBox{ItemsSource=service.ReadTaskScopeOptions(project).Where(x=>x.State is "Base scope" or "Authorized").ToArray(),DisplayMemberPath="Label",SelectedIndex=0};
+   var from=new DatePicker{SelectedDate=DateTime.Today};var through=new DatePicker();var note=new TextBox{MaxLength=1000,Text="Project work access"};
+   void Field(string label,Control control){p.Children.Add(new TextBlock{Text=label});p.Children.Add(control);}
+   Field("Employee",staff);Field("Scope",scope);Field("Access begins",from);Field("Access ends (optional)",through);Field("Reason",note);
+   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var save=new Button{Content="Grant access"};p.Children.Add(save);
+   save.Click+=(_,_)=>{try{if(staff.SelectedItem is not EmployeeRecord employee||scope.SelectedItem is not TaskScopeOption option)throw new ArgumentException("Select an eligible employee and authorized scope.");service.GrantDirectWorkCandidate(project,employee.Id,option.Id,Day(from),through.SelectedDate.HasValue?Day(through):null,note.Text);dialog.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Grant not confirmed. Close and refresh.";save.IsEnabled=false;}};
+   dialog.Content=new ScrollViewer{Content=p};if(dialog.ShowDialog()==true)Reload();
+  }));
+  WorkWindowFields.Button(actions,"Revoke selected",()=>Safe(()=>{if(grid.SelectedItem is not ProjectTimeAccess row||row.Status=="Revoked")throw new ArgumentException("Select an unrecalled access grant.");var reason=WorkWindowFields.Note(w,"Revoke project time access");if(reason==null)return;service.RevokeDirectWorkCandidate(row.Id,reason);Reload();}));
+  WorkWindowFields.Button(actions,"Refresh",()=>Safe(Reload));DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);root.Children.Add(grid);w.Content=root;Reload();w.ShowDialog();
+ }
  void ClearPlanning(){planningState=null;phases.ItemsSource=null;tasks.ItemsSource=null;UpdateActions();}
  void UpdateActions()
  {
   var editable=planningState is "Pending" or "Active";var selected=tasks.SelectedItem as ProjectTask;
+  if(actions.TryGetValue("Project time access",out var access))access.IsEnabled=planningState!=null;
   actions["New phase"].IsEnabled=editable;
   actions["Edit phase"].IsEnabled=editable&&phases.SelectedItem is ProjectPhase;
   actions["New task"].IsEnabled=editable&&phases.Items.Count>0;

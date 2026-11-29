@@ -9,6 +9,7 @@ public sealed record DirectWorkChoice(long AccessId,long ProjectId,string Projec
  public string Label=>ProjectNumber+" — "+ProjectTitle+(ScopeChangeId.HasValue?" (additional scope #"+ScopeChangeId.Value+")":"");
 }
 public sealed record DirectTimeInput(Guid OperationKey,long AccessId,string Activity,DateOnly Date,int Minutes,string Description);
+public sealed record ProjectTimeAccess(long Id,long EmployeeId,string Employee,long? ScopeId,string Scope,DateOnly From,DateOnly? Through,string Status,string Reason,string? RevocationReason);
 internal sealed record DirectTimeRow(long SubmissionId,long ProjectId,string Activity,DateOnly Date,int Minutes,string ReviewState);
 internal sealed record DirectReviewRow(long SubmissionId,string ProjectNumber,string Employee,string Activity,DateOnly Date,int Minutes,string Description,string ReviewState,string? Classification);
 public sealed partial class LocalPractice
@@ -28,7 +29,7 @@ public sealed partial class LocalPractice
   if(productionFixtureLayout!=null)throw new UnauthorizedAccessException("Disposable direct work candidate required.");
   DirectWorkLedgerMigrationCandidate.Verify(c,t);
  }
- internal long GrantDirectWorkCandidate(long project,long employee,long? scope,DateOnly from,DateOnly? through,string reason)
+ public long GrantDirectWorkCandidate(long project,long employee,long? scope,DateOnly from,DateOnly? through,string reason)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireDirectLedgerCandidate(c,t);var actor=RequirePlan(c,t);
   if(from<DateOnly.FromDateTime(DateTime.Today)||(through.HasValue&&through.Value<from))throw new ArgumentException("Current or future access dates required.");
@@ -37,13 +38,33 @@ public sealed partial class LocalPractice
   catch(SqliteException ex) when(ex.SqliteErrorCode==19){throw new ArgumentException("Project, employee, scope or access dates unavailable.",ex);}
   var id=Last(c,t);Audit(c,t,actor,"GrantDirectWork","DirectWorkAccess",id);t.Commit();return id;
  }
- internal void RevokeDirectWorkCandidate(long access,string reason)
+ public void RevokeDirectWorkCandidate(long access,string reason)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireDirectLedgerCandidate(c,t);var actor=RequirePlan(c,t);
   var note=Validation.Text(reason,1000,"Revocation reason",true);
   try{Exec(c,t,"INSERT INTO direct_work_revocations(access_id,reason,actor_id) VALUES($i,$n,$a)",("$i",access),("$n",note),("$a",actor));}
   catch(SqliteException ex) when(ex.SqliteErrorCode==19){throw new ArgumentException("Access grant missing or already revoked.",ex);}
   Audit(c,t,actor,"RevokeDirectWork","DirectWorkAccess",access);t.Commit();
+ }
+ public IReadOnlyList<ProjectTimeAccess> ReadProjectTimeAccess(long project)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireDirectLedgerCandidate(c,t);RequirePlan(c,t);ProjectRow(c,t,project);
+  using var q=Command(c,t,@"SELECT g.id,g.employee_id,trim(e.first_name||' '||e.last_name),g.scope_change_id,coalesce(s.title,'Base scope'),g.valid_from,g.valid_until,CASE WHEN r.access_id IS NOT NULL THEN 'Revoked' WHEN g.valid_until<date('now','localtime') THEN 'Expired' WHEN a.id IS NULL THEN 'On hold' WHEN g.valid_from>date('now','localtime') THEN 'Scheduled' ELSE 'Active' END,g.reason,r.reason FROM direct_work_access g JOIN employees e ON e.id=g.employee_id LEFT JOIN project_scope_changes s ON s.id=g.scope_change_id LEFT JOIN direct_work_revocations r ON r.access_id=g.id LEFT JOIN direct_work_access_current a ON a.id=g.id WHERE g.project_id=$p ORDER BY g.id DESC LIMIT 501",("$p",project));
+  using var rows=q.ExecuteReader();var result=new List<ProjectTimeAccess>();while(rows.Read()){if(result.Count==500)throw new ArgumentException("Project access history exceeds review limit.");result.Add(new(rows.GetInt64(0),rows.GetInt64(1),rows.GetString(2),ReadOptionalId(rows,3),rows.GetString(4),ReadPlanDate(rows.GetString(5)),rows.IsDBNull(6)?null:ReadPlanDate(rows.GetString(6)),rows.GetString(7),rows.GetString(8),ReadCategory(rows,9)));}return result.AsReadOnly();
+ }
+ public IReadOnlyList<EmployeeRecord> ReadEligibleDirectWorkEmployees(long project)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireDirectLedgerCandidate(c,t);RequirePlan(c,t);ProjectRow(c,t,project);
+  var ids=new HashSet<long>();
+  using(var q=Command(c,t,@"SELECT e.id FROM employees e JOIN users u ON u.id=e.user_id JOIN role_permissions rp ON rp.role_id=u.role_id WHERE e.active=1 AND u.active=1 AND u.force_password_change=0 AND rp.permission_code='Work.Own' AND rp.allowed=1"))
+  using(var rows=q.ExecuteReader())while(rows.Read())ids.Add(rows.GetInt64(0));
+  t.Commit();return ReadEmployees().Where(e=>ids.Contains(e.Id)).ToArray();
+ }
+ public IReadOnlyList<string> ReadOwnActivitySuggestions()
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);_=OwnEmployee(c,t);
+  if(productionFixtureLayout==null)return PlanningSuggestions.Activities;
+  return LoadFolderPreferences(c,t).Activities??PlanningSuggestions.Activities;
  }
  public IReadOnlyList<DirectWorkChoice> ReadOwnDirectWorkChoicesCandidate(DateOnly date)
  {
