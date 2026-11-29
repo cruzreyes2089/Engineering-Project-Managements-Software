@@ -60,7 +60,7 @@ internal sealed class WorkEntriesPage:UserControl
    top.Children.Add(new Expander{Header="Closed projects",Content=extra,IsExpanded=false});
   })});
   tabs.Items.Add(new TabItem{Header="Office time",Content=Page(overhead,top=>{WorkWindowFields.Button(top,"Add office time",()=>Run(()=>SubmitOverhead()));WorkWindowFields.Button(top,"Correct selected",()=>Run(ReplaceOverhead));})});
-  tabs.Items.Add(new TabItem{Header="Attendance",Content=Page(attendance,top=>{top.Children.Add(clocks);})});
+  tabs.Items.Add(new TabItem{Header="Attendance",Content=Page(attendance,top=>{top.Children.Add(clocks);WorkWindowFields.Button(top,"View my correction history",()=>Run(ViewOwnAttendanceHistory));})});
   var details=new CheckBox{Content="Show record details",Margin=new Thickness(4)};bar.Children.Add(details);
   var technical=entries.Columns.Take(6).Concat(overhead.Columns.Take(3)).Concat(new[]{attendance.Columns[0],attendance.Columns[5]}).ToArray();
   void ShowDetails(bool show){foreach(var column in technical)column.Visibility=show?Visibility.Visible:Visibility.Collapsed;}
@@ -69,8 +69,23 @@ internal sealed class WorkEntriesPage:UserControl
  }
  void Run(Action a){try{a();}catch(UnauthorizedAccessException){entries.ItemsSource=attendance.ItemsSource=overhead.ItemsSource=null;week.Clear("Access denied or no active employee link.");status.Text="Access denied or no active employee link.";}catch(ArgumentException e){status.Text=e.Message;}catch(Exception){status.Text="Operation failed. Refresh before retrying.";}}
  void ClearForFilters(){clockIn.IsEnabled=clockOut.IsEnabled=false;entries.ItemsSource=attendance.ItemsSource=overhead.ItemsSource=null;status.Text="Refresh to view the selected dates.";}
- void Refresh(){ClearForFilters();var a=WorkWindowFields.Day(start);var b=WorkWindowFields.Day(end);var work=service.ReadMySubmissions(a,b);var clocks=service.ReadMyLocalAttendance(a,b);var office=service.ReadMyOverheadTime(a,b);var open=service.ReadMyOpenAttendance();entries.ItemsSource=work;attendance.ItemsSource=clocks.Select(x=>new{x.Id,x.EntrySource,x.State,ClockIn=x.ClockIn.ToLocalTime().ToString("g"),ClockOut=x.ClockOut?.ToLocalTime().ToString("g")??"Open",x.CorrectionId}).ToArray();overhead.ItemsSource=office;clockIn.IsEnabled=open==null;clockOut.IsEnabled=open!=null;status.Text=(open is null?"Clocked out.":"Clocked in since "+open.ClockIn.ToLocalTime().ToString("g")+".")+" Attendance dates and times are local.";week.Refresh();}
+ void Refresh(){ClearForFilters();var a=WorkWindowFields.Day(start);var b=WorkWindowFields.Day(end);var work=service.ReadMySubmissions(a,b);var clocks=service.ReadMyLocalAttendance(a,b);var office=service.ReadMyOverheadTime(a,b);var open=service.ReadMyOpenAttendance();entries.ItemsSource=work;attendance.ItemsSource=clocks.Select(x=>new AttendanceDisplay(x.Id,x.EntrySource,x.State,AttendanceLocalTime.Format(x.ClockIn,TimeZoneInfo.Local),x.ClockOut.HasValue?AttendanceLocalTime.Format(x.ClockOut.Value,TimeZoneInfo.Local):"Open",x.CorrectionId)).ToArray();overhead.ItemsSource=office;clockIn.IsEnabled=open==null;clockOut.IsEnabled=open!=null;status.Text=(open is null?"Clocked out.":"Clocked in since "+open.ClockIn.ToLocalTime().ToString("g")+".")+" Attendance dates and times are local.";week.Refresh();}
  void RefreshAfterSave(string message){try{Refresh();status.Text=message+" "+status.Text;}catch(UnauthorizedAccessException){ClearForFilters();status.Text=message+" Access changed; history unavailable.";}catch(Exception){ClearForFilters();status.Text=message+" Refresh failed; reload before retrying.";} }
+ sealed record AttendanceDisplay(long Id,string EntrySource,string State,string ClockIn,string ClockOut,long? CorrectionId);
+ void ViewOwnAttendanceHistory()
+ {
+  if(attendance.SelectedItem is not AttendanceDisplay selected)throw new ArgumentException("Select your attendance record.");
+  var records=service.ReadMyAttendanceCorrections(selected.Id);
+  var dialog=new Window{Owner=owner,Title="My attendance correction history",Width=840,Height=480,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+  var panel=new DockPanel{Margin=new Thickness(16)};
+  var heading=new TextBlock{Text=$"Session #{selected.Id}. Recorded manager corrections; project and office time are unchanged.",TextWrapping=TextWrapping.Wrap};
+  DockPanel.SetDock(heading,Dock.Top);panel.Children.Add(heading);
+  var table=WorkWindowFields.Grid();
+  WorkWindowFields.Columns(table,("Revision","Id"),("Corrected in (local)","ClockInLocal"),("Corrected out (local)","ClockOutLocal"),("Reason","Reason"),("Recorded UTC","RecordedUtc"));
+  table.ItemsSource=records;panel.Children.Add(table);dialog.Content=panel;
+  if(records.Count==0){MessageBox.Show(owner,"No corrections recorded for this session.","My attendance");return;}
+  dialog.ShowDialog();
+ }
  void ReplaceOverhead()
  {
   if(overhead.SelectedItem is not OwnOverheadTime x||(x.ReviewState!="Rejected"&&x.ReviewState!="Invalidated")||x.ReplacementId.HasValue)throw new ArgumentException("Select an unreplaced rejected or invalidated overhead record.");
@@ -152,7 +167,7 @@ internal sealed class WorkReviewPage:UserControl
  public WorkReviewPage(LocalPractice service,Window owner)
  {
   this.service=service;this.owner=owner;
-  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Review time and expenses",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Approve actual time and expenses first, then decide which approved work is billable. Approval does not issue an invoice or payment.",TextWrapping=TextWrapping.Wrap});var filters=new WrapPanel();filters.Children.Add(start);filters.Children.Add(end);filters.Children.Add(pending);WorkWindowFields.Button(filters,"Refresh",()=>Run(Refresh));if(service.Can("Work.Review")&&service.Can("Work.Correct"))WorkWindowFields.Button(filters,"Attendance corrections (UTC)",()=>Run(()=>new AttendanceCorrectionWindow(service){Owner=owner}.ShowDialog()));head.Children.Add(filters);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Review time and expenses",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Approve actual time and expenses first, then decide which approved work is billable. Approval does not issue an invoice or payment.",TextWrapping=TextWrapping.Wrap});var filters=new WrapPanel();filters.Children.Add(start);filters.Children.Add(end);filters.Children.Add(pending);WorkWindowFields.Button(filters,"Refresh",()=>Run(Refresh));if(service.Can("Work.Review")&&service.Can("Work.Correct"))WorkWindowFields.Button(filters,"Attendance corrections",()=>Run(()=>new AttendanceCorrectionWindow(service){Owner=owner}.ShowDialog()));head.Children.Add(filters);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   var tabs=reviewTabs;DockPanel Page(DataGrid g,params (string Label,Action Action)[] buttons){var p=new DockPanel();var top=new StackPanel();var bar=new WrapPanel();var advanced=new WrapPanel();foreach(var (label,action) in buttons)WorkWindowFields.Button(label is "Approve" or "Reject" or "Billable" or "Nonbillable" or "Classify approved work"?bar:advanced,label,()=>Run(action));top.Children.Add(bar);if(advanced.Children.Count>0)top.Children.Add(new Expander{Header="Corrections and history",Content=advanced,IsExpanded=false});DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);p.Children.Add(g);return p;}
   foreach(var g in new[]{reviews,billing})WorkWindowFields.Columns(g,("Employee","Employee"),("Project","ProjectNumber"),("Activity / task","Task"),("Kind","Kind"),("Date","Date"),("Hours","Hours"),("Expense USD","Amount"),("Category","Category"),("Description","Description"));
   WorkWindowFields.Columns(reviews,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Current closure","CurrentClosureId"),("Entry closure","ClosureId"),("Historical evidence","HistoricalReason"),("Review","ReviewState"));WorkWindowFields.Columns(billing,("Classification","Classification"));
