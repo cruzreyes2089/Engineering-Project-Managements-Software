@@ -9,6 +9,7 @@ public sealed partial class LocalPractice
  const string AdminPlacementPrefix="AdministrativeFolderPlacement:";
  const string AdminCompleted="AdministrativeFolderCompleted";
  const string AdminFlatPlacement="AdministrativeFolderFlatLayoutV2";
+ const string AdminProposalOwned="AdministrativeFolderProposalOwnedV3";
  static IReadOnlyList<string> AdministrativeRootHistory(SqliteConnection c,SqliteTransaction t)
  {
   using var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action LIKE 'AdministrativeStorageRoot:%' ORDER BY id");
@@ -46,6 +47,22 @@ public sealed partial class LocalPractice
   using var q=Command(c,t,"SELECT action FROM audit_events WHERE entity=$e AND entity_id=$i AND action LIKE 'AdministrativeFolderPlacement:%' ORDER BY id",("$e",kind),("$i",id));
   using var rows=q.ExecuteReader();if(!rows.Read())return null;var root=rows.GetString(0)[AdminPlacementPrefix.Length..];if(rows.Read())throw new ArgumentException("Administrative folder placement history requires review.");return root;
  }
+ (string Kind,long Id,string Number) AdministrativeOwner(SqliteConnection c,SqliteTransaction t,string kind,long id)
+ {
+  var number=AdministrativeRecordNumber(c,t,kind,id);
+  if(kind=="Proposal")return(kind,id,number);
+  // Retain any already recorded historical project-specific placement.
+  // A new award never acquires its own administrative binding.
+  if(ReadAdminPlacement(c,t,kind,id)!=null)return(kind,id,number);
+  var proposal=Scalar(c,t,"SELECT e.proposal_id FROM projects p JOIN engagements e ON e.id=p.engagement_id WHERE p.id=$p",("$p",id)) as long? ?? throw new ArgumentException("Original proposal relationship unavailable.");
+  return("Proposal",proposal,AdministrativeRecordNumber(c,t,"Proposal",proposal));
+ }
+ static bool IsProposalOwnedAdminLayout(SqliteConnection c,SqliteTransaction t,string kind,long id)
+ {
+  var count=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity=$e AND entity_id=$i AND action=$a",("$e",kind),("$i",id),("$a",AdminProposalOwned)));
+  if(count>1||count==1&&kind!="Proposal")throw new ArgumentException("Administrative layout history requires review.");
+  return count==1;
+ }
  static bool UsesLegacyAdminLayout(SqliteConnection c,SqliteTransaction t,string kind,long id)
  {
   var count=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity=$e AND entity_id=$i AND action=$a",("$e",kind),("$i",id),("$a",AdminFlatPlacement)));
@@ -79,7 +96,8 @@ public sealed partial class LocalPractice
   if(!history.Contains(root,StringComparer.Ordinal))throw new ArgumentException("Unapproved administrative storage root.");
   if(AdministrativeFolderPolicy.ReviewRoot(layout,root)!=root)throw new ArgumentException("Administrative storage root changed.");
   var legacyLayout=UsesLegacyAdminLayout(c,t,kind,id);
-  var relative=AdministrativeFolderPolicy.RelativeDirectory(kind,number,legacyLayout);
+  var proposalOwned=IsProposalOwnedAdminLayout(c,t,kind,id);
+  var relative=AdministrativeFolderPolicy.RelativeDirectory(kind,number,legacyLayout,proposalOwned);
   var target=ProjectFolderPolicy.ResolveReference(root,relative);
   var marker=Encoding.UTF8.GetBytes("CRC-ADMIN-V1:"+productionFixtureIdentity+":"+kind+":"+id.ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+number);
   var completed=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity=$e AND entity_id=$i AND action=$a",("$e",kind),("$i",id),("$a",AdminCompleted)))>0;
@@ -98,9 +116,9 @@ public sealed partial class LocalPractice
    using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){stream.Write(marker);stream.Flush(true);}
    VerifyAdminMarker(target,marker);
   }
-  if(create&&kind=="Project")
+  if(create&&(kind=="Project"||proposalOwned))
   {
-   var children=(legacyLayout?AdministrativeFolderPolicy.LegacyProjectSubfolders:AdministrativeFolderPolicy.ProjectSubfolders).Select(x=>ProjectFolderPolicy.ResolveReference(target,x)).ToArray();
+   var children=(legacyLayout&&!proposalOwned?AdministrativeFolderPolicy.LegacyProjectSubfolders:AdministrativeFolderPolicy.ProjectSubfolders).Select(x=>ProjectFolderPolicy.ResolveReference(target,x)).ToArray();
    foreach(var child in children)if(AdminExists(child))VerifyAdminDirectory(child);
    foreach(var child in children){VerifyAdminMarker(target,marker);if(!AdminExists(child))WorkspaceConfidentiality.EnsureWorkspaceDirectory(child);VerifyAdminDirectory(child);}
   }
@@ -109,17 +127,17 @@ public sealed partial class LocalPractice
  public string? ReadAdministrativeFolder(string kind,long id)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);
-  var number=AdministrativeRecordNumber(c,t,kind,id);
-  return ResolveAdministrativeFolder(c,t,kind,id,number,ReadAdminPlacement(c,t,kind,id),false);
+  var owner=AdministrativeOwner(c,t,kind,id);
+  return ResolveAdministrativeFolder(c,t,owner.Kind,owner.Id,owner.Number,ReadAdminPlacement(c,t,owner.Kind,owner.Id),false);
  }
  // Called after the proposal/project transaction commits. No documents are
  // exported, moved or overwritten. Failure never rolls back the engagement.
  public string? ProvisionAdministrativeFolder(string kind,long id,bool automatic=false)
  {
-  var generation=sessionGeneration;string number;string root;long actor;
+  var generation=sessionGeneration;string number;string root;long actor;var requestedKind=kind;var requestedId=id;
   using(var c=Open())using(var t=c.BeginTransaction(deferred:false))
   {
-   actor=RequireAdministration(c,t);number=AdministrativeRecordNumber(c,t,kind,id);
+   actor=RequireAdministration(c,t);var owner=AdministrativeOwner(c,t,kind,id);kind=owner.Kind;id=owner.Id;number=owner.Number;
    var settings=LoadFolderPreferences(c,t);
    if(automatic&&!settings.AutomaticAdministrativeFolders)return null;
    var bound=ReadAdminPlacement(c,t,kind,id);
@@ -130,16 +148,18 @@ public sealed partial class LocalPractice
    if(!AdministrativeRootHistory(c,t).Contains(root,StringComparer.Ordinal)||AdministrativeFolderPolicy.ReviewRoot(layout,root)!=root)throw new ArgumentException("Administrative root requires review.");
    if(bound==null)
    {
-    var destination=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory(kind,number));
+    if(kind!="Proposal")throw new ArgumentException("New administrative placement must belong to the original proposal.");
+    var destination=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory(kind,number,proposalOwned:true));
     var previous=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory(kind,number,true));
-    if(AdminExists(destination)||AdminExists(previous))throw new ArgumentException("Unregistered administrative folder already exists. Review before adopting any contents.");
+    var previousProject=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory("Project",number,true));
+    if(AdminExists(destination)||AdminExists(previous)||AdminExists(previousProject))throw new ArgumentException("Unregistered administrative folder already exists. Review before adopting any contents.");
     Audit(c,t,actor,AdminPlacementPrefix+root,kind,id);
-    Audit(c,t,actor,AdminFlatPlacement,kind,id);
+    Audit(c,t,actor,AdminProposalOwned,kind,id);
    }
    t.Commit();
   }
   using var db=Open();using var tx=db.BeginTransaction(deferred:false);
-  if(sessionGeneration!=generation||RequireAdministration(db,tx)!=actor||AdministrativeRecordNumber(db,tx,kind,id)!=number||ReadAdminPlacement(db,tx,kind,id)!=root)
+  if(sessionGeneration!=generation||RequireAdministration(db,tx)!=actor||AdministrativeOwner(db,tx,requestedKind,requestedId)!=(kind,id,number)||ReadAdminPlacement(db,tx,kind,id)!=root)
    throw new UnauthorizedAccessException("Administrative authorization or placement changed.");
   var path=ResolveAdministrativeFolder(db,tx,kind,id,number,root,true);
   if(sessionGeneration!=generation||RequireAdministration(db,tx)!=actor)throw new UnauthorizedAccessException("Administrative folder outcome requires review.");
