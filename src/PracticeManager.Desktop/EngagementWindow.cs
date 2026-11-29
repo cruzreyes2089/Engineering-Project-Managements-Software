@@ -201,7 +201,7 @@ internal sealed class EngagementPage:UserControl
  {
   var x=Selected();var history=service.ReadProposalRevisionHistoryCandidate(x.Id);
   var panel=new StackPanel{Margin=new Thickness(16)};panel.Children.Add(new TextBlock{Text="Superseded issued revisions — "+x.Number,FontSize=20,FontWeight=FontWeights.SemiBold});
-  foreach(var h in history){panel.Children.Add(new TextBlock{Text=$"Revision {h.Revision} | Issued {h.IssuedUtc} | {h.Reason}",TextWrapping=TextWrapping.Wrap});panel.Children.Add(new TextBox{Text=h.Snapshot,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});}
+  foreach(var h in history){panel.Children.Add(new TextBlock{Text=$"Revision {h.Revision} | Issued {LocalTimestampConverter.Display(h.IssuedUtc)} | {h.Reason}",TextWrapping=TextWrapping.Wrap});panel.Children.Add(new TextBox{Text=h.Snapshot,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});}
   if(history.Count==0)panel.Children.Add(new TextBlock{Text="No superseded issued revisions."});
   var close=new Button{Content="Return to proposals"};close.Click+=(_,_)=>ReturnToProposals();panel.Children.Add(close);
   ShowProposalTask(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
