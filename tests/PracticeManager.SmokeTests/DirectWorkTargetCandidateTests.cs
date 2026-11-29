@@ -296,6 +296,8 @@ internal static class DirectWorkTargetCandidateTests
   worker.WithdrawMyLeaveRequest(blankReasonId);
   var votingRequest=new LeaveRequestInput(Guid.NewGuid(),"Unpaid leave",day,day,120,"Voting");
   var votingId=worker.RequestMyLeave(votingRequest);
+  Denied(()=>worker.ReadPendingEmployeeRequests(),"employee cannot access management request inbox");
+  check(admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==votingId&&x.ActionNeeded=="Review request")&&worker.ReadMyTimesheetLeave(displayMonday).Count==0,"pending leave alerts management but does not populate timesheet");
   check(worker.RequestMyLeave(votingRequest)==votingId&&worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId).PayReview=="Needs review","requested unpaid leave does not automatically determine pay");
   Invalid(()=>worker.RequestMyLeave(votingRequest with{Reason="Jury duty"}),"changed reason on retry refused");
   Invalid(()=>admin.RecordEmployeeLeaveReview(employee,votingId,0,"Paid","Protected","Synthetic voting review"),"acknowledge before recording review");
@@ -305,6 +307,12 @@ internal static class DirectWorkTargetCandidateTests
   var reviewedVoting=worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId);
   check(reviewedVoting.Input.Category=="Unpaid leave"&&reviewedVoting.Input.Reason=="Voting"&&reviewedVoting.PayReview=="Paid"&&reviewedVoting.ProtectionReview=="Protected"&&reviewedVoting.ReviewRevision==1,"reviewed paid protected leave preserves original requested type and reason");
   Invalid(()=>admin.RecordEmployeeLeaveReview(employee,votingId,0,"Unpaid","Not protected","Stale"),"stale leave review refused");
+  check(admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==votingId&&x.ActionNeeded=="Approve timesheet leave"),"reviewed request remains in inbox until timesheet approval");
+  Denied(()=>worker.ApproveEmployeeLeaveForTimesheet(employee,votingId,1,0),"employee cannot approve own leave");
+  var approvedVoting=admin.ApproveEmployeeLeaveForTimesheet(employee,votingId,1,0);
+  check(approvedVoting.Days.Single().PaidMinutes==120&&worker.ReadMyTimesheetLeave(displayMonday).Single().PaidMinutes==120&&worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId).TimesheetStatus=="Approved","approved leave automatically appears without employee time entry");
+  check(!admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==votingId),"completed request removed from pending inbox");
+  Invalid(()=>admin.ApproveEmployeeLeaveForTimesheet(employee,votingId,1,0),"stale plan approval refused");
   var leaveTaken=new LeaveUsageInput(votingId,day,120,0);
   var priorWorkedMinutes=worker.ReadMyTimesheetWeek(displayMonday).ActualMinutes;
   Denied(()=>worker.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken),"employee cannot record own compensated leave");
@@ -314,6 +322,7 @@ internal static class DirectWorkTargetCandidateTests
   check(worker.ReadMyLeaveUsage(day,day).Single().PaidHours==2m&&worker.ReadMyTimesheetWeek(displayMonday).ActualMinutes==priorWorkedMinutes,"leave recorded separately without changing actual work");
   Invalid(()=>admin.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken),"stale actual leave revision refused");
   check(admin.RecordEmployeeLeaveUsage(employee,1,1,leaveTaken with{PaidMinutes=90}).Revision==2&&worker.ReadMyLeaveUsage(day,day).Single().Input.PaidMinutes==90,"correct actual leave without duplicating hours");
+  check(worker.ReadMyTimesheetLeave(displayMonday).Single().PaidMinutes==90&&worker.ReadMyTimesheetLeave(displayMonday).Single().Status=="Recorded","actual correction replaces automatic allocation");
   Denied(()=>worker.ReadEmployeeLeaveUsage(employee,day,day),"employee cannot access administrative leave register");
   admin.RecordEmployeeLeaveReview(employee,votingId,1,"Needs review","Needs review","Synthetic clarification required");
   check(worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId).ReviewRevision==2,"revised leave review preserves append-only decision history");
@@ -322,6 +331,24 @@ internal static class DirectWorkTargetCandidateTests
   admin.RecordEmployeeLeaveReview(employee,votingId,2,"Paid","Protected","Synthetic confirmed review");
   check(admin.RecordEmployeeLeaveUsage(employee,2,3,leaveTaken with{PaidMinutes=0}).Revision==3&&worker.ReadMyLeaveUsage(day,day).Single().TotalMinutes==0,"zero correction retains evidence without counting leave");
 
+  check(worker.ReadMyTimesheetLeave(displayMonday).Single().PaidMinutes==0,"zero actual correction overrides approved leave");
+  var tomorrow=day.AddDays(1);
+  var tomorrowMonday=TimesheetWeekSummary.MondayOf(tomorrow);
+  var tomorrowRequest=worker.RequestMyLeave(new(Guid.NewGuid(),"Vacation",tomorrow,tomorrow,120,"Synthetic short notice"));
+  check(admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==tomorrowRequest),"tomorrow request visible immediately");
+  Denied(()=>worker.ReviewAndApproveEmployeeLeave(employee,tomorrowRequest,"Pending",0,0,"Paid","Not protected","Unauthorized"),"employee cannot approve own short notice request");
+  admin.ReviewAndApproveEmployeeLeave(employee,tomorrowRequest,"Pending",0,0,"Paid","Not protected","Synthetic immediate approval");
+  check(worker.ReadMyTimesheetLeave(tomorrowMonday).Any(x=>x.RequestId==tomorrowRequest&&x.Status=="Scheduled"&&x.PaidMinutes==120),"tomorrow vacation appears before weekly approval");
+  check(!admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==tomorrowRequest),"immediately approved request cleared from inbox");
+  Invalid(()=>admin.ReviewAndApproveEmployeeLeave(employee,tomorrowRequest,"Pending",0,0,"Paid","Not protected","Stale"),"stale immediate approval refused");
+  var conflictingRequest=worker.RequestMyLeave(new(Guid.NewGuid(),"Sick leave",tomorrow,tomorrow,60,"Synthetic conflict"));
+  Invalid(()=>admin.ReviewAndApproveEmployeeLeave(employee,conflictingRequest,"Pending",0,0,"Paid","Protected","Synthetic overlap"),"conflicting approval rolls back receipt and review together");
+  check(worker.ReadMyLeaveRequests().Single(x=>x.Id==conflictingRequest).State=="Pending"&&worker.ReadMyLeaveRequests().Single(x=>x.Id==conflictingRequest).ReviewRevision==0,"failed approval leaves request pending");
+  worker.WithdrawMyLeaveRequest(conflictingRequest);
+  var unpaidDate=day.AddDays(2);
+  var unpaidRequest=worker.RequestMyLeave(new(Guid.NewGuid(),"Unpaid leave",unpaidDate,unpaidDate,60,"Synthetic absence"));
+  admin.ReviewAndApproveEmployeeLeave(employee,unpaidRequest,"Pending",0,0,"Unpaid","Not protected","Synthetic immediate approval");
+  check(worker.ReadMyTimesheetLeave(TimesheetWeekSummary.MondayOf(unpaidDate)).Any(x=>x.RequestId==unpaidRequest&&x.PaidMinutes==0&&x.UnpaidMinutes==60),"unpaid leave remains record only");
   // Simulate an earlier release's request evidence without rewriting it.
   var legacyKey=Guid.NewGuid();
   using(var legacyDb=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
