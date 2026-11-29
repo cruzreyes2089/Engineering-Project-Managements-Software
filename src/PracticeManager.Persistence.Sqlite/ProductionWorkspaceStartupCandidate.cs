@@ -106,6 +106,19 @@ internal static class ProductionWorkspaceStartupCandidate
   ReviewControl(control,true);
   return result;
  }
+ // Internal closed-copy rehearsal, not a live upgrade or release gate.
+ internal static InstalledWorkspaceUpgradePreparation.Result PrepareClosedSchema54Rehearsal(string localAppData,string expectedSourceHash)
+ {
+  var profile=LocalStoragePath.DirectoryPath(localAppData);
+  var program=InstalledProgramBoundary.ReviewInitialized(profile);
+  using var programLease=program.AcquireExistingLease();
+  var control=Control(profile);using var workspaceLease=Acquire(control,false);
+  ReviewControl(control,true);var id=ReadBinding(control);
+  var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,id,true);
+  var service=LocalPractice.OpenQualifiedUpgradeFixture(layout,id);
+  var result=InstalledWorkspaceUpgradePreparation.PrepareSchema54Rehearsal(layout,id,expectedSourceHash,service.ReadWorkflowPreferenceBytes,()=>ReadBinding(control)==id);
+  ReviewControl(control,true);return result;
+ }
  // Called by the authorized installer while the core registration routine
  // already holds the program lease. Retain the workspace lease until commit.
  internal static IDisposable AcquireSchema53Upgrade(string localAppData,InstallerReleaseEvidence.Evidence release,int sourceSchema,string pin)
