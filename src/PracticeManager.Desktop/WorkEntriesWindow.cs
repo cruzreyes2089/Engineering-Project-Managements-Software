@@ -105,14 +105,23 @@ internal sealed class WorkEntriesPage:UserControl
 }
 internal sealed class WorkReviewWindow:Window
 {
+ public WorkReviewWindow(LocalPractice service)
+ {
+  Title="Review time and expenses";Width=1080;Height=650;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Content=new WorkReviewPage(service,this);
+ }
+}
+internal sealed class WorkReviewPage:UserControl
+{
+ readonly Window owner;
  readonly LocalPractice service;readonly DataGrid reviews=WorkWindowFields.Grid(),billing=WorkWindowFields.Grid(),overheadReviews=WorkWindowFields.Grid();
  readonly DatePicker start=new(){SelectedDate=DateTime.Today.AddDays(-30)},end=new(){SelectedDate=DateTime.Today};
  readonly CheckBox pending=new(){Content="Unreviewed / unclassified only",IsChecked=true};
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
- public WorkReviewWindow(LocalPractice service)
+ public WorkReviewPage(LocalPractice service,Window owner)
  {
-  this.service=service;Title="Review time and expenses";Width=1080;Height=650;WindowStartupLocation=WindowStartupLocation.CenterOwner;
-  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Approve actual time and expenses first, then decide which approved work is billable. Approval does not issue an invoice or payment.",TextWrapping=TextWrapping.Wrap});var filters=new WrapPanel();filters.Children.Add(start);filters.Children.Add(end);filters.Children.Add(pending);WorkWindowFields.Button(filters,"Refresh",()=>Run(Refresh));if(service.Can("Work.Review")&&service.Can("Work.Correct"))WorkWindowFields.Button(filters,"Attendance corrections (UTC)",()=>Run(()=>new AttendanceCorrectionWindow(service){Owner=this}.ShowDialog()));head.Children.Add(filters);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+  this.service=service;this.owner=owner;
+  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Review time and expenses",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Approve actual time and expenses first, then decide which approved work is billable. Approval does not issue an invoice or payment.",TextWrapping=TextWrapping.Wrap});var filters=new WrapPanel();filters.Children.Add(start);filters.Children.Add(end);filters.Children.Add(pending);WorkWindowFields.Button(filters,"Refresh",()=>Run(Refresh));if(service.Can("Work.Review")&&service.Can("Work.Correct"))WorkWindowFields.Button(filters,"Attendance corrections (UTC)",()=>Run(()=>new AttendanceCorrectionWindow(service){Owner=owner}.ShowDialog()));head.Children.Add(filters);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   var tabs=new TabControl();DockPanel Page(DataGrid g,params (string Label,Action Action)[] buttons){var p=new DockPanel();var top=new StackPanel();var bar=new WrapPanel();var advanced=new WrapPanel();foreach(var (label,action) in buttons)WorkWindowFields.Button(label is "Approve" or "Reject" or "Billable" or "Nonbillable"?bar:advanced,label,()=>Run(action));top.Children.Add(bar);if(advanced.Children.Count>0)top.Children.Add(new Expander{Header="Corrections and history",Content=advanced,IsExpanded=false});DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);p.Children.Add(g);return p;}
   foreach(var g in new[]{reviews,billing})WorkWindowFields.Columns(g,("Employee","Employee"),("Project","ProjectNumber"),("Task","Task"),("Kind","Kind"),("Date","Date"),("Minutes","Minutes"),("Expense USD","Amount"),("Category","Category"),("Description","Description"));
   WorkWindowFields.Columns(reviews,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Current closure","CurrentClosureId"),("Entry closure","ClosureId"),("Historical evidence","HistoricalReason"),("Review","ReviewState"));WorkWindowFields.Columns(billing,("Classification","Classification"));
@@ -125,14 +134,14 @@ internal sealed class WorkReviewWindow:Window
  void Run(Action a){try{a();}catch(UnauthorizedAccessException){reviews.ItemsSource=billing.ItemsSource=overheadReviews.ItemsSource=null;status.Text="Access denied.";}catch(ArgumentException e){status.Text=e.Message;}catch(Exception){reviews.ItemsSource=billing.ItemsSource=overheadReviews.ItemsSource=null;status.Text="Operation failed. Refresh before retrying.";}}
  void ClearFilters(){reviews.ItemsSource=billing.ItemsSource=overheadReviews.ItemsSource=null;status.Text="Refresh for selected dates.";}
  void Refresh(){ClearFilters();var a=WorkWindowFields.Day(start);var b=WorkWindowFields.Day(end);if(service.Can("Work.Review")){reviews.ItemsSource=service.ReadWorkReview(a,b,pending.IsChecked==true);overheadReviews.ItemsSource=service.ReadOverheadReview(a,b,pending.IsChecked==true);}if(service.Can("Billing.Classify"))billing.ItemsSource=service.ReadBillingWork(a,b,pending.IsChecked==true);status.Text="";}
- bool ConfirmOwner(bool own)=>!own||MessageBox.Show(this,"You submitted this record. Explicitly proceed under the enabled single-owner exception using your recorded justification?","Owner exception",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes;
+ bool ConfirmOwner(bool own)=>!own||MessageBox.Show(owner,"You submitted this record. Explicitly proceed under the enabled single-owner exception using your recorded justification?","Owner exception",MessageBoxButton.YesNo,MessageBoxImage.Warning)==MessageBoxResult.Yes;
  void RefreshDecision(string outcome){try{Refresh();status.Text=outcome;}catch(Exception){ClearFilters();status.Text=outcome+". Refresh failed; reload before another decision.";}}
- void Review(bool approved){if(reviews.SelectedItem is not WorkReviewRow r)throw new ArgumentException("Select a submission.");var own=service.WorkReviewRequiresOwnerConfirmation(r.Id,approved);var n=WorkWindowFields.Note(this,own?"Owner self-review justification":approved?"Approve facts":"Reject facts");if(n==null||!ConfirmOwner(own))return;var outcome=service.ReviewWork(r.Id,approved,n,own);RefreshDecision(outcome);}
+ void Review(bool approved){if(reviews.SelectedItem is not WorkReviewRow r)throw new ArgumentException("Select a submission.");var own=service.WorkReviewRequiresOwnerConfirmation(r.Id,approved);var n=WorkWindowFields.Note(owner,own?"Owner self-review justification":approved?"Approve facts":"Reject facts");if(n==null||!ConfirmOwner(own))return;var outcome=service.ReviewWork(r.Id,approved,n,own);RefreshDecision(outcome);}
  void InvalidateApproved()
  {
   if(reviews.SelectedItem is not WorkReviewRow r||r.ReviewState!="Approved")throw new ArgumentException("Select an approved fact (disable pending-only filter).");
-  if(MessageBox.Show(this,"Only demonstrably erroneous or duplicate entries never allocated to an invoice may be invalidated. Do not invalidate actual earned wages or valid reimbursement. Original approval stays in history. Continue?","Confirm correction",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
-  var reason=WorkWindowFields.Note(this,"Document factual error");if(reason==null)return;
+  if(MessageBox.Show(owner,"Only demonstrably erroneous or duplicate entries never allocated to an invoice may be invalidated. Do not invalidate actual earned wages or valid reimbursement. Original approval stays in history. Continue?","Confirm correction",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+  var reason=WorkWindowFields.Note(owner,"Document factual error");if(reason==null)return;
   if(r.CurrentClosureId.HasValue)service.InvalidateClosedProjectWork(r.Id,r.CurrentClosureId.Value,reason,true);else service.InvalidateApprovedWork(r.Id,reason,true);Refresh();status.Text="Invalidation recorded. No payroll or accounting transaction created.";
  }
  void ReconcileAllocations()
@@ -140,30 +149,30 @@ internal sealed class WorkReviewWindow:Window
   if(reviews.SelectedItem is not WorkReviewRow r||r.ReviewState!="Approved")throw new ArgumentException("Select approved erroneous work.");
   var review=service.ReadWorkAllocationReview(r.ProjectId,r.Id);
   var details=string.Join("\n",review.Allocations.Select(x=>$"{x.DraftNumber} | {x.State} | USD {x.Amount:0.00}\nSHA256: {x.PayloadHash}"));
-  if(!review.Eligible){MessageBox.Show(this,"Not eligible for cancelled-only correction. Approved, live, exported or otherwise unresolved allocations remain protected.\n"+details,"Allocation review");return;}
-  if(MessageBox.Show(this,$"Source #{r.Id}; exact allocation evidence:\n{details}\n\nConfirm only if the work fact is demonstrably erroneous AND independent review confirms no external invoice was issued, including manual issuance outside this software. This does not reverse wages, payments or invoices. Continue?","Cancelled allocation reconciliation",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
-  var note=WorkWindowFields.Note(this,"Document factual error and evidence of no external issuance");if(note==null)return;
+  if(!review.Eligible){MessageBox.Show(owner,"Not eligible for cancelled-only correction. Approved, live, exported or otherwise unresolved allocations remain protected.\n"+details,"Allocation review");return;}
+  if(MessageBox.Show(owner,$"Source #{r.Id}; exact allocation evidence:\n{details}\n\nConfirm only if the work fact is demonstrably erroneous AND independent review confirms no external invoice was issued, including manual issuance outside this software. This does not reverse wages, payments or invoices. Continue?","Cancelled allocation reconciliation",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+  var note=WorkWindowFields.Note(owner,"Document factual error and evidence of no external issuance");if(note==null)return;
   service.ReconcileCancelledWorkAllocations(r.ProjectId,r.Id,review.EvidenceHash,r.CurrentClosureId,note,true);Refresh();status.Text="Cancelled allocation reconciliation recorded; no accounting transaction created.";
  }
  void ViewInvalidation()
  {
   if(reviews.SelectedItem is not WorkReviewRow r)throw new ArgumentException("Select a submission.");
   var e=service.ReadWorkInvalidation(r.Id)??throw new ArgumentException("No invalidation recorded.");
-  MessageBox.Show(this,$"Record #{e.SubmissionId}\nActor ID: {e.ActorId}\nUTC: {e.RecordedUtc}\nReason: {e.Reason}\nClosure ID: {e.ClosureId?.ToString()??"Active project"}\nAllocation review SHA256: {e.AllocationReviewHash??"Not applicable"}","Invalidation evidence");
+  MessageBox.Show(owner,$"Record #{e.SubmissionId}\nActor ID: {e.ActorId}\nUTC: {e.RecordedUtc}\nReason: {e.Reason}\nClosure ID: {e.ClosureId?.ToString()??"Active project"}\nAllocation review SHA256: {e.AllocationReviewHash??"Not applicable"}","Invalidation evidence");
  }
  void InvalidateOverhead()
  {
   if(overheadReviews.SelectedItem is not OverheadReviewRow r||r.ReviewState!="Approved")throw new ArgumentException("Select an approved overhead fact (disable pending-only filter).");
-  if(MessageBox.Show(this,"Invalidate only a demonstrably erroneous or duplicate entry, never actual earned wages or valid time worked. Original approval remains in history. Continue?","Confirm overhead correction",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
-  var reason=WorkWindowFields.Note(this,"Document factual error");if(reason==null)return;
+  if(MessageBox.Show(owner,"Invalidate only a demonstrably erroneous or duplicate entry, never actual earned wages or valid time worked. Original approval remains in history. Continue?","Confirm overhead correction",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+  var reason=WorkWindowFields.Note(owner,"Document factual error");if(reason==null)return;
   service.InvalidateApprovedOverhead(r.Id,reason,true);Refresh();status.Text="Overhead invalidation recorded. No payroll or accounting transaction created.";
  }
  void ViewOverheadInvalidation()
  {
   if(overheadReviews.SelectedItem is not OverheadReviewRow r)throw new ArgumentException("Select overhead submission.");
   var e=service.ReadOverheadInvalidation(r.Id)??throw new ArgumentException("No invalidation recorded.");
-  MessageBox.Show(this,$"Record #{e.SubmissionId}\nActor ID: {e.ActorId}\nUTC: {e.RecordedUtc}\nReason: {e.Reason}","Overhead invalidation evidence");
+  MessageBox.Show(owner,$"Record #{e.SubmissionId}\nActor ID: {e.ActorId}\nUTC: {e.RecordedUtc}\nReason: {e.Reason}","Overhead invalidation evidence");
  }
- void ReviewOverhead(bool approved){if(overheadReviews.SelectedItem is not OverheadReviewRow r)throw new ArgumentException("Select overhead submission.");var own=service.WorkReviewRequiresOwnerConfirmation(r.Id,approved,true);var n=WorkWindowFields.Note(this,own?"Owner office-time review justification":approved?"Approve overhead facts":"Reject overhead facts");if(n==null||!ConfirmOwner(own))return;var outcome=service.ReviewOverheadTime(r.Id,approved,n,own);RefreshDecision(outcome);}
- void Classify(bool billable){if(billing.SelectedItem is not WorkBillingRow r)throw new ArgumentException("Select approved work.");var own=service.WorkClassificationRequiresOwnerConfirmation(r.Id);var n=WorkWindowFields.Note(this,own?"Owner billing classification justification":"Classify billing");if(n==null||!ConfirmOwner(own))return;var outcome=service.ClassifyWork(r.Id,billable,n,own);RefreshDecision(outcome);}
+ void ReviewOverhead(bool approved){if(overheadReviews.SelectedItem is not OverheadReviewRow r)throw new ArgumentException("Select overhead submission.");var own=service.WorkReviewRequiresOwnerConfirmation(r.Id,approved,true);var n=WorkWindowFields.Note(owner,own?"Owner office-time review justification":approved?"Approve overhead facts":"Reject overhead facts");if(n==null||!ConfirmOwner(own))return;var outcome=service.ReviewOverheadTime(r.Id,approved,n,own);RefreshDecision(outcome);}
+ void Classify(bool billable){if(billing.SelectedItem is not WorkBillingRow r)throw new ArgumentException("Select approved work.");var own=service.WorkClassificationRequiresOwnerConfirmation(r.Id);var n=WorkWindowFields.Note(owner,own?"Owner billing classification justification":"Classify billing");if(n==null||!ConfirmOwner(own))return;var outcome=service.ClassifyWork(r.Id,billable,n,own);RefreshDecision(outcome);}
 }
