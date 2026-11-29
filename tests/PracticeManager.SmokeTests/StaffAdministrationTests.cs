@@ -12,6 +12,8 @@ internal static class StaffAdministrationTests
   Invalid(()=>s.SetStaffGrant(role.Id,"Administration.Manage",true,false),"administration grant protected");
   Invalid(()=>s.SetStaffGrant(admin.Id,"Clients.View",false,true),"administrator grants protected");
   Denied(()=>new LocalPractice(path).FirmName(),"unauthenticated firm identity denied");
+  Denied(()=>new LocalPractice(path).ReadOwnIdentity(),"unauthenticated own identity denied");
+  check(s.ReadOwnIdentity().Username=="admin"&&s.ReadOwnIdentity().EmployeeName==null,"own identity identifies missing employee link without inventing one");
   Denied(()=>new LocalPractice(path).ReadCompanySettings(),"unauthenticated company settings denied");
   check(s.ReadCompanySettings()==("Synthetic Staff Firm","CL"),"company settings reflect actual bootstrap identity and numbering");
   var user=s.CreateStaffAccount("synthetic-engineer",role.Id,"Synthetic-temporary-0001");
@@ -64,6 +66,7 @@ internal static class StaffAdministrationTests
   Denied(()=>replacement.ReadOwnWorkProfileStatus(),"profile status requires own work grant");
   s.SetStaffGrant(role.Id,"Work.Own",true,false);
   check(replacement.ReadOwnWorkProfileStatus()==("Active",false),"linked staff sees own profile status without employee directory grant");
+  var identity=replacement.ReadOwnIdentity();check(identity.Username=="synthetic-engineer"&&identity.Role=="Engineer"&&identity.EmployeeName=="Synthetic Engineer"&&identity.EmployeeNumber==e.Number&&identity.EmployeeActive==true,"linked user sees own identity without employee directory grant");
   Denied(()=>replacement.CreateOwnEmployeeProfile(new("Synthetic","Duplicate","","",true)),"ordinary staff cannot create own account binding");
   Denied(()=>replacement.ReadEmployeeLicenseExpiry(day),"missing employee grant denies expiry review");
   Denied(()=>replacement.ReadLicenseReminderCounts(day),"dashboard reminder counts require employee view grant");
@@ -85,6 +88,7 @@ internal static class StaffAdministrationTests
   s.EditEmployee(employee,e.Revision,new(e.First,e.Last,e.Email,e.Title,false));check(!s.ReadEmployees().Single(x=>x.Id==employee).Active,"employee status persisted");
   Invalid(()=>s.CreateEmployeeLicense(employee,"CA","Other","SYNTHETIC2",day),"inactive employee cannot receive license");
   check(replacement.ReadOwnWorkProfileStatus()==("Inactive",false),"inactive profile cannot enable own work");
+  check(replacement.ReadOwnIdentity().EmployeeActive==false,"own identity reflects inactive employee");
   check(!s.ReadEmployees().Single(x=>x.Id==employee).ToString().Contains("password",StringComparison.OrdinalIgnoreCase),"employee view has no credentials or rates");
  }
 }
