@@ -99,10 +99,10 @@ internal sealed class EmployeeRequestsWindow:Window
   var category=new ComboBox{ItemsSource=LocalPractice.LeaveRequestCategories,SelectedIndex=0};
   var start=new DatePicker{SelectedDate=DateTime.Today};var end=new DatePicker{SelectedDate=DateTime.Today};
   var partial=new TextBox{MaxLength=12};
-  var reason=new ComboBox{ItemsSource=new[]{"Not specified"}.Concat(LocalPractice.LeaveRequestReasons).ToArray(),SelectedIndex=0};
+  var reason=new TextBox{MaxLength=LocalPractice.LeaveReasonMaxLength,TextWrapping=TextWrapping.Wrap,MinHeight=55};
   Field(p,"Requested leave type",category);Field(p,"Reason (optional)",reason);Field(p,"Start date",start);Field(p,"End date",end);Field(p,"Partial-day hours (optional, one date only)",partial);
-  p.Children.Add(new TextBlock{Text="Full-day estimates use assigned availability. Past notices and unknown schedules can be recorded. Requested type does not determine pay or legal protection. Private reasons may be discussed separately; do not enter medical details.",TextWrapping=TextWrapping.Wrap});
-  var key=Guid.NewGuid();SaveAction(w,p,"Submit request",()=>service.RequestMyLeave(new(key,(string)category.SelectedItem,WorkWindowFields.Day(start),WorkWindowFields.Day(end),string.IsNullOrWhiteSpace(partial.Text)?null:WorkWindowFields.DecimalMinutes(partial.Text),reason.SelectedIndex>0?(string)reason.SelectedItem:null)));
+  p.Children.Add(new TextBlock{Text="Full-day estimates use assigned availability. Past notices and unknown schedules can be recorded. Requested type does not determine pay or legal protection. Enter a short optional reason, such as jury duty or a personal appointment. Private reasons may be discussed separately; do not enter diagnoses, medical details or other sensitive information.",TextWrapping=TextWrapping.Wrap});
+  var key=Guid.NewGuid();SaveAction(w,p,"Submit request",()=>service.RequestMyLeave(new(key,(string)category.SelectedItem,WorkWindowFields.Day(start),WorkWindowFields.Day(end),string.IsNullOrWhiteSpace(partial.Text)?null:WorkWindowFields.DecimalMinutes(partial.Text),reason.Text)));
   if(w.ShowDialog()==true)Refresh();
  }
  void DecideSchedule(bool approve)
