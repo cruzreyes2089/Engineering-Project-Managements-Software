@@ -48,11 +48,14 @@ internal sealed class EngagementPage:UserControl
   var reviewDoc=new Button{Content="Save review copy",IsEnabled=service.Can("Engagements.Export")};reviewDoc.Click+=(_,_)=>Run(()=>{var x=Selected();ReviewDocumentSave.Save(owner,"proposal-review.docx",()=>service.PrepareProposalReviewDocx(x.Id,x.Revision,x.SnapshotHash));});
   var history=new Button{Content="Review document history",IsEnabled=service.Can("Engagements.Export")};history.Click+=(_,_)=>Run(()=>{var x=Selected();new ReviewDocumentHistoryWindow(()=>service.ReadProposalReviewDocuments(x.Id),d=>service.RetrieveProposalReviewDocument(x.Id,d.Id,d.Sha256)){Owner=owner}.ShowDialog();});
   foreach(var b in new[]{create,edit,compliance,issue,accept,reject,refresh}){b.Margin=new Thickness(2);buttons.Children.Add(b);}
-  var proposalExtra=new WrapPanel();foreach(var b in new[]{reviewDoc,history,snapshot}){b.Margin=new Thickness(2);proposalExtra.Children.Add(b);}
+  var negotiate=new Button{Content="Revise issued proposal",IsEnabled=false};negotiate.Click+=(_,_)=>Run(BeginNegotiation);
+  var revisions=new Button{Content="Issued revision history",IsEnabled=false};revisions.Click+=(_,_)=>Run(ShowNegotiationHistory);
+  if(service.SupportsProposalIntake)buttons.Children.Add(negotiate);
+  var proposalExtra=new WrapPanel();if(service.SupportsProposalIntake)proposalExtra.Children.Add(revisions);foreach(var b in new[]{reviewDoc,history,snapshot}){b.Margin=new Thickness(2);proposalExtra.Children.Add(b);}
   var proposalAdmin=new Button{Content="Open / create proposal folder",IsEnabled=false};proposalAdmin.Click+=(_,_)=>Run(()=>OpenAdministrativeFolder("Proposal",Selected().Id));
   if(service.IsProductionAcceptance&&service.Can("Administration.Manage"))proposalExtra.Children.Add(proposalAdmin);
   proposalTools.Children.Add(buttons);proposalTools.Children.Add(nextStep);proposalTools.Children.Add(new Expander{Header="Proposal copies and history",Content=proposalExtra,IsExpanded=false});
-  void UpdateProposalTools(){compliance.IsEnabled=proposals.SelectedItem is ProposalSummary {State:"Draft"}&&service.Can("Compliance.View");reviewDoc.IsEnabled=history.IsEnabled=proposals.SelectedItem is ProposalSummary&&service.Can("Engagements.Export");proposalAdmin.IsEnabled=proposals.SelectedItem is ProposalSummary&&service.Can("Administration.Manage");}
+  void UpdateProposalTools(){negotiate.IsEnabled=service.SupportsProposalIntake&&proposals.SelectedItem is ProposalSummary {State:"Issued"}&&service.Can("Engagements.Edit");revisions.IsEnabled=service.SupportsProposalIntake&&proposals.SelectedItem is ProposalSummary&&service.Can("Engagements.View");compliance.IsEnabled=proposals.SelectedItem is ProposalSummary {State:"Draft"}&&service.Can("Compliance.View");reviewDoc.IsEnabled=history.IsEnabled=proposals.SelectedItem is ProposalSummary&&service.Can("Engagements.Export");proposalAdmin.IsEnabled=proposals.SelectedItem is ProposalSummary&&service.Can("Administration.Manage");}
   proposals.SelectionChanged+=(_,_)=>Run(UpdateProposalTools);UpdateProposalTools();
   DockPanel.SetDock(proposalTools,Dock.Top);pp.Children.Add(proposalTools);proposalBody.Content=proposals;pp.Children.Add(proposalBody);
   if(service.Can("Engagements.View")&&service.Can("Clients.View"))tabs.Items.Add(new TabItem{Header="Proposals",Content=pp});
@@ -157,14 +160,32 @@ internal sealed class EngagementPage:UserControl
   panel.Children.Add(new TextBlock{Text=x==null?"New proposal":"Edit proposal",FontSize=22,FontWeight=FontWeights.SemiBold});
   panel.Children.Add(new TextBlock{Text="Client"});var client=new ComboBox{ItemsSource=service.SearchClients("").Where(c=>c.Status=="Active").ToArray(),DisplayMemberPath="DisplayName",SelectedValuePath="Id",IsEnabled=x==null};if(x!=null)client.SelectedValue=x.ClientId;panel.Children.Add(client);
   TextBox Field(string label,string value,int max,bool multiline=false){panel.Children.Add(new TextBlock{Text=label});var b=new TextBox{Text=value,MaxLength=max,AcceptsReturn=multiline,TextWrapping=TextWrapping.Wrap,Height=multiline?140:30,VerticalScrollBarVisibility=multiline?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled};panel.Children.Add(b);return b;}
-  var title=Field("Project title",x?.Title??"",200);var site=Field("Project address",x?.Site??"",300);var fee=Field("Proposed fee (USD)",x?.Fee.ToString("0.00",CultureInfo.InvariantCulture)??"",30);
+  bool optionalIntake=service.SupportsProposalIntake;
+  var title=Field("Project title",x?.Title??"",200);var site=Field(optionalIntake?"Project address (optional for draft)":"Project address",x?.Site??"",300);var fee=Field(optionalIntake?"Proposed fee (USD, optional for draft)":"Proposed fee (USD)",x?.Fee?.ToString("0.00",CultureInfo.InvariantCulture)??"",30);
   panel.Children.Add(new TextBlock{Text="Prepare the detailed proposal and scope separately. This form records its basic project and fee information.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)});
   // Preserve historical scopes verbatim. Schema 47 requires a nonempty scope;
   // new tracking records use an honest fixed statement, not fabricated scope.
   const string externalScope="Detailed scope is not captured in this tracking record; refer to the separately prepared proposal and agreement.";
   long? savedId=x?.Id;
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content="Save draft"};var bar=new WrapPanel();bar.Children.Add(save);WorkWindowFields.Button(bar,"Cancel",ReturnToProposals);panel.Children.Add(bar);panel.Children.Add(feedback);
-  save.Click+=(_,_)=>{try{var cid=x?.ClientId??(client.SelectedItem as Client)?.Id??throw new ArgumentException("Select an active client.");if(!decimal.TryParse(fee.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var amount))throw new ArgumentException("Enter fee as 1200.00.");var input=new ProposalInput(cid,title.Text,site.Text,x?.Scope??externalScope,amount);if(x==null)savedId=service.CreateProposal(input);else service.EditProposal(x.Id,x.Revision,input);ReturnToProposals();proposals.SelectedItem=(proposals.ItemsSource as IEnumerable<ProposalSummary>)?.FirstOrDefault(row=>row.Id==savedId);if(x==null&&savedId.HasValue)status.Text+=AutomaticAdministrativeFolder("Proposal",savedId.Value);}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed; no success assumed.";}};
+  save.Click+=(_,_)=>{try{var cid=x?.ClientId??(client.SelectedItem as Client)?.Id??throw new ArgumentException("Select an active client.");decimal? amount=null;if(!string.IsNullOrWhiteSpace(fee.Text)){if(!decimal.TryParse(fee.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var parsed))throw new ArgumentException("Enter fee as 1200.00.");amount=parsed;}if(optionalIntake){var input=new ProposalIntakeInput(cid,title.Text,site.Text,x?.Scope,amount);if(x==null)savedId=service.CreateProposalIntakeCandidate(input);else service.EditProposalIntakeCandidate(x.Id,x.Revision,input);}else{if(!amount.HasValue)throw new ArgumentException("Enter fee as 1200.00.");var input=new ProposalInput(cid,title.Text,site.Text,x?.Scope??externalScope,amount.Value);if(x==null)savedId=service.CreateProposal(input);else service.EditProposal(x.Id,x.Revision,input);}ReturnToProposals();proposals.SelectedItem=(proposals.ItemsSource as IEnumerable<ProposalSummary>)?.FirstOrDefault(row=>row.Id==savedId);if(x==null&&savedId.HasValue)status.Text+=AutomaticAdministrativeFolder("Proposal",savedId.Value);}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed; no success assumed.";}};
+  ShowProposalTask(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+ }
+ void BeginNegotiation()
+ {
+  var x=Selected();if(x.State!="Issued"||x.SnapshotHash==null)throw new ArgumentException("Select the current issued proposal.");
+  var note=WorkWindowFields.Note(owner,"Reason for proposal revision");if(note==null)return;
+  if(MessageBox.Show(owner,"Retain the issued revision and reopen this proposal as a draft? The previous revision can no longer be accepted.","Revise proposal",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+  service.BeginProposalNegotiationCandidate(x.Id,x.Revision,x.SnapshotHash,note);Refresh();
+  var draft=service.SearchProposals(x.Number).Single(row=>row.Id==x.Id);Edit(draft);
+ }
+ void ShowNegotiationHistory()
+ {
+  var x=Selected();var history=service.ReadProposalRevisionHistoryCandidate(x.Id);
+  var panel=new StackPanel{Margin=new Thickness(16)};panel.Children.Add(new TextBlock{Text="Superseded issued revisions — "+x.Number,FontSize=20,FontWeight=FontWeights.SemiBold});
+  foreach(var h in history){panel.Children.Add(new TextBlock{Text=$"Revision {h.Revision} | Issued {h.IssuedUtc} | {h.Reason}",TextWrapping=TextWrapping.Wrap});panel.Children.Add(new TextBox{Text=h.Snapshot,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});}
+  if(history.Count==0)panel.Children.Add(new TextBlock{Text="No superseded issued revisions."});
+  var close=new Button{Content="Return to proposals"};close.Click+=(_,_)=>ReturnToProposals();panel.Children.Add(close);
   ShowProposalTask(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
  }
  void Issue(){var x=Selected();if(MessageBox.Show(owner,"Freeze this draft as issued? This only records the event; it does not send a proposal.","Record issue",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;service.RecordProposalIssued(x.Id,x.Revision);Refresh();}

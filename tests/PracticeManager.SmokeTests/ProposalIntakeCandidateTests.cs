@@ -20,6 +20,7 @@ internal static class ProposalIntakeCandidateTests
   void Invalid(Action action,string label){try{action();throw new Exception("FAIL: "+label);}catch(ArgumentException){check(true,label);}}
   var draft=s.CreateProposalIntakeCandidate(new(client,"Minimal intake"));
   var initial=s.ReadProposalIntakeCandidate(draft);
+  check(s.SearchProposals().Single(x=>x.Id==draft).Fee==null,"proposal register displays unspecified fee without substituting zero");
   check(initial.Fee==null&&initial.Site==""&&initial.Description==""&&initial.State=="Draft","draft has no invented address, fee or scope");
   Invalid(()=>s.RecordProposalIssued(draft,1),"incomplete proposal cannot issue");
   Invalid(()=>s.CreateProposalIntakeCandidate(new(client,"",Fee:null)),"project name still required");
@@ -48,6 +49,6 @@ internal static class ProposalIntakeCandidateTests
    try{q.ExecuteNonQuery();throw new Exception("FAIL: archived revision deleted");}catch(SqliteException){check(true,"issued revision archive cannot be deleted");}
   }
   s.Logout();
-  Invalid(()=>{_=new LocalPractice(path);},"ordinary startup refuses unqualified proposal intake schema");
+  try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup accepted unqualified proposal intake schema");}catch(InvalidOperationException ex) when(ex.Message=="Unsupported schema version."){check(true,"ordinary startup refuses unqualified proposal intake schema");}
  }
 }

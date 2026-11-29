@@ -52,7 +52,7 @@ public sealed partial class LocalPractice
   using var r=q.ExecuteReader();var rows=new List<ProposalSummary>();
   while(r.Read()){
    if(rows.Count==500)throw new ArgumentException("More than 500 proposals match. Narrow the search.");
-   rows.Add(new(r.GetInt64(0),r.GetString(1),r.GetInt64(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6),r.GetInt64(7)/100m,r.GetInt32(8),r.GetString(9),r.IsDBNull(10)?null:r.GetString(10)));
+   rows.Add(new(r.GetInt64(0),r.GetString(1),r.GetInt64(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6),r.IsDBNull(7)?null:r.GetInt64(7)/100m,r.GetInt32(8),r.GetString(9),r.IsDBNull(10)?null:r.GetString(10)));
   }return rows.AsReadOnly();
  }
  public long CreateProposal(ProposalInput input)

@@ -2,11 +2,20 @@ using Microsoft.Data.Sqlite;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
-internal sealed record ProposalIntakeInput(long ClientId,string Title,string? Site=null,string? Description=null,decimal? Fee=null);
+public sealed record ProposalIntakeInput(long ClientId,string Title,string? Site=null,string? Description=null,decimal? Fee=null);
 internal sealed record ProposalIntakeRow(long Id,string Number,long ClientId,string Title,string Site,string Description,decimal? Fee,int Revision,string State,string? SnapshotHash);
-internal sealed record IssuedProposalRevision(int Revision,string Snapshot,string Hash,string IssuedUtc,string Reason);
+public sealed record IssuedProposalRevision(int Revision,string Snapshot,string Hash,string IssuedUtc,string Reason);
 public sealed partial class LocalPractice
 {
+ public bool SupportsProposalIntake
+ {
+  get
+  {
+   using var c=Open();using var t=c.BeginTransaction(deferred:true);
+   if(productionFixtureLayout!=null||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=ProposalIntakeMigrationCandidate.Version)return false;
+   RequireProposalIntakeCandidate(c,t);return true;
+  }
+ }
  void RequireProposalIntakeCandidate(SqliteConnection c,SqliteTransaction t)
  {
   if(productionFixtureLayout!=null)throw new UnauthorizedAccessException("Disposable proposal intake candidate required.");
@@ -17,7 +26,7 @@ public sealed partial class LocalPractice
   if(input.Fee.HasValue&&(input.Fee.Value<0||input.Fee.Value>9999999999.99m||decimal.Round(input.Fee.Value,2)!=input.Fee.Value))throw new ArgumentException("Fee must be a nonnegative USD amount in cents, or unspecified.");
   return(Validation.Text(input.Title,200,"Project name",true),Validation.Text(input.Site??"",300,"Project address"),Validation.Text(input.Description??"",20000,"Description"),input.Fee.HasValue?decimal.ToInt64(input.Fee.Value*100m):null);
  }
- internal long CreateProposalIntakeCandidate(ProposalIntakeInput input)
+ public long CreateProposalIntakeCandidate(ProposalIntakeInput input)
  {
   var p=ValidateIntake(input);
   using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireProposalIntakeCandidate(c,t);var actor=Require(c,t,"Engagements.Edit");Require(c,t,"Engagements.View");Require(c,t,"Clients.View");ActiveClient(c,t,input.ClientId);
@@ -25,7 +34,7 @@ public sealed partial class LocalPractice
   Exec(c,t,"INSERT INTO proposals(proposal_no,client_id,title,site,scope,fee_cents,revision,state,created_by,created_utc) VALUES($n,$c,$title,$site,$scope,$fee,1,'Draft',$a,$u)",("$n",number),("$c",input.ClientId),("$title",p.Title),("$site",p.Site),("$scope",p.Description),("$fee",p.Cents),("$a",actor),("$u",UtcNow()));
   var id=Last(c,t);Audit(c,t,actor,"Create","Proposal",id);t.Commit();return id;
  }
- internal void EditProposalIntakeCandidate(long id,int revision,ProposalIntakeInput input)
+ public void EditProposalIntakeCandidate(long id,int revision,ProposalIntakeInput input)
  {
   var p=ValidateIntake(input);
   using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireProposalIntakeCandidate(c,t);var actor=Require(c,t,"Engagements.Edit");Require(c,t,"Engagements.View");Require(c,t,"Clients.View");ActiveClient(c,t,input.ClientId);
@@ -39,7 +48,7 @@ public sealed partial class LocalPractice
   if(!r.Read())throw new ArgumentException("Proposal unavailable.");
   return new(r.GetInt64(0),r.GetString(1),r.GetInt64(2),r.GetString(3),r.GetString(4),r.GetString(5),r.IsDBNull(6)?null:r.GetInt64(6)/100m,r.GetInt32(7),r.GetString(8),r.IsDBNull(9)?null:r.GetString(9));
  }
- internal int BeginProposalNegotiationCandidate(long id,int revision,string expectedHash,string reason)
+ public int BeginProposalNegotiationCandidate(long id,int revision,string expectedHash,string reason)
  {
   var note=Validation.Text(reason,1000,"Revision reason",true);
   using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireProposalIntakeCandidate(c,t);var actor=Require(c,t,"Engagements.Edit");Require(c,t,"Engagements.View");Require(c,t,"Clients.View");
@@ -50,7 +59,7 @@ public sealed partial class LocalPractice
   if(Exec(c,t,"UPDATE proposals SET state='Draft',revision=revision+1,snapshot=NULL,snapshot_hash=NULL,issued_by=NULL,issued_utc=NULL WHERE id=$i AND revision=$r AND state='Issued'",("$i",id),("$r",revision))!=1)throw new InvalidOperationException("Proposal changed.");
   Audit(c,t,actor,"BeginNegotiatedProposalRevision","Proposal",id);t.Commit();return checked(revision+1);
  }
- internal IReadOnlyList<IssuedProposalRevision> ReadProposalRevisionHistoryCandidate(long id)
+ public IReadOnlyList<IssuedProposalRevision> ReadProposalRevisionHistoryCandidate(long id)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireProposalIntakeCandidate(c,t);Require(c,t,"Engagements.View");Require(c,t,"Clients.View");
   using var q=Command(c,t,"SELECT revision,snapshot,snapshot_hash,issued_utc,reason FROM proposal_issued_revisions WHERE proposal_id=$i ORDER BY revision LIMIT 501",("$i",id));using var r=q.ExecuteReader();var rows=new List<IssuedProposalRevision>();
