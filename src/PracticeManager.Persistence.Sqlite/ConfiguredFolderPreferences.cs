@@ -6,7 +6,7 @@ namespace PracticeManager.Persistence;
 
 public sealed record ProjectFolderOverride(long ProjectId,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template);
 public sealed record EffectiveProjectFolderPreferences(int Revision,bool InheritsCompany,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template);
-public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace,IReadOnlyList<string>? Phases=null,IReadOnlyList<string>? Activities=null,IReadOnlyList<ProjectFolderOverride>? ProjectOverrides=null,bool OrganizeByYear=true,string? AdministrativeRoot=null,bool AutomaticAdministrativeFolders=true);
+public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace,IReadOnlyList<string>? Phases=null,IReadOnlyList<string>? Activities=null,IReadOnlyList<ProjectFolderOverride>? ProjectOverrides=null,bool OrganizeByYear=true,string? AdministrativeRoot=null,bool AutomaticAdministrativeFolders=true,string? EngineeringRoot=null);
 public sealed partial class LocalPractice
 {
  // Preferences do not change the reviewed root or relocate any existing folder.
@@ -135,21 +135,69 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException();
-  return layout.ProjectRoot;
+  return CurrentEngineeringRoot(c,t,LoadFolderPreferences(c,t));
  }
  // Preflight only. A future root is not an active location and is never
  // substituted into workspace identity verification or existing project lookup.
  public (string CurrentRoot,string ProposedRoot,long ProjectRecords) ReviewNewProjectStorageRoot(string proposed)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);
+  var settings=LoadFolderPreferences(c,t);
+  return(CurrentEngineeringRoot(c,t,settings),ReviewEngineeringRootChange(c,t,proposed),Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM projects")));
+ }
+ const string EngineeringRootPrefix="EngineeringStorageRoot:";
+ const string EngineeringBindingPrefix="EngineeringFolderRoot:";
+ IReadOnlyList<string> EngineeringRootHistory(SqliteConnection c,SqliteTransaction t)
+ {
+  var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
+  var roots=new List<string>{layout.ProjectRoot};
+  using var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action LIKE 'EngineeringStorageRoot:%' ORDER BY id");
+  using var rows=q.ExecuteReader();while(rows.Read()){if(roots.Count>=1000)throw new ArgumentException("Engineering root history requires review.");var root=rows.GetString(0)[EngineeringRootPrefix.Length..];if(string.IsNullOrWhiteSpace(root)||roots.Any(x=>ProjectFolderPolicy.Overlaps(x,root)))throw new ArgumentException("Engineering root history requires review.");roots.Add(root);}return roots.AsReadOnly();
+ }
+ string CurrentEngineeringRoot(SqliteConnection c,SqliteTransaction t,ConfiguredFolderPreferences settings)
+ {
+  var roots=EngineeringRootHistory(c,t);
+  var selected=settings.EngineeringRoot??roots[0];
+  if(roots[^1]!=selected)throw new ArgumentException("Engineering root history does not match current settings.");
+  return selected;
+ }
+ string ReviewEngineeringRootChange(SqliteConnection c,SqliteTransaction t,string proposed)
+ {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
   var candidate=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,proposed,layout.BackupRoot);
-  foreach(var root in AdministrativeRootHistory(c,t))
-   if(ProjectFolderPolicy.Overlaps(root,candidate.ProjectRoot))throw new ArgumentException("Proposed project root overlaps administrative storage.");
-  if(ProjectFolderPolicy.Overlaps(layout.ProjectRoot,candidate.ProjectRoot))throw new ArgumentException("Choose a separate new project directory, not the current root or its parent or child.");
+  foreach(var root in AdministrativeRootHistory(c,t).Concat(EngineeringRootHistory(c,t)))
+   if(ProjectFolderPolicy.Overlaps(root,candidate.ProjectRoot))throw new ArgumentException("Choose a separate new engineering directory, not an existing administrative or engineering root or its parent or child.");
   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(candidate.ProjectRoot))throw new ArgumentException("New project root requires permissions review.");
   if(Directory.EnumerateFileSystemEntries(candidate.ProjectRoot).Any())throw new ArgumentException("Select an empty new project directory; existing content requires separate migration review.");
-  return(layout.ProjectRoot,candidate.ProjectRoot,Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM projects")));
+  return candidate.ProjectRoot;
+ }
+ string? ReadEngineeringBinding(SqliteConnection c,SqliteTransaction t,long project)
+ {
+  using var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Project' AND entity_id=$p AND action LIKE 'EngineeringFolderRoot:%' ORDER BY id",("$p",project));
+  using var rows=q.ExecuteReader();if(!rows.Read())return null;var root=rows.GetString(0)[EngineeringBindingPrefix.Length..];if(rows.Read())throw new ArgumentException("Engineering folder root binding requires review.");return root;
+ }
+ string EngineeringRootForProject(SqliteConnection c,SqliteTransaction t,long project,ConfiguredFolderPreferences settings)
+ {
+  var current=CurrentEngineeringRoot(c,t,settings);
+  var root=ReadEngineeringBinding(c,t,project)??current;
+  if(!EngineeringRootHistory(c,t).Contains(root,StringComparer.Ordinal))throw new ArgumentException("Engineering folder root was not approved.");
+  return root;
+ }
+ public ConfiguredFolderPreferences ChangeConfiguredEngineeringRoot(int expectedRevision,string proposed,bool confirmed)
+ {
+  if(!confirmed)throw new ArgumentException("Confirm the new default explicitly.");
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
+  var prior=LoadFolderPreferences(c,t);
+  if(prior.Revision!=expectedRevision||prior.Revision>=MaxWorkflowPreferenceRevisions)throw new ArgumentException("Company settings changed. Reload.");
+  var current=CurrentEngineeringRoot(c,t,prior);var root=ReviewEngineeringRootChange(c,t,proposed);
+  // Freeze all existing records at the previous root, including pending projects
+  // not yet authorized. New records created after this transaction use the new root.
+  var ids=new List<long>();
+  using(var q=Command(c,t,"SELECT id FROM projects p WHERE NOT EXISTS(SELECT 1 FROM audit_events a WHERE a.entity='Project' AND a.entity_id=p.id AND a.action LIKE 'EngineeringFolderRoot:%') ORDER BY id LIMIT 100001"))
+  using(var rows=q.ExecuteReader())while(rows.Read()){if(ids.Count>=100000)throw new ArgumentException("Project location history exceeds review limit.");ids.Add(rows.GetInt64(0));}
+  foreach(var id in ids)Audit(c,t,actor,EngineeringBindingPrefix+current,"Project",id);
+  Audit(c,t,actor,EngineeringRootPrefix+root,"Firm",1);
+  return PublishWorkflowPreferences(c,t,actor,prior with{Revision=prior.Revision+1,EngineeringRoot=root});
  }
  public ConfiguredFolderPreferences SaveConfiguredFolderPreferences(int expectedRevision,bool automatic,IReadOnlyList<ProjectFolderTemplateItem> template,bool? organizeByYear=null)
  {
@@ -179,7 +227,7 @@ public sealed partial class LocalPractice
   {stream.Write(bytes);stream.Flush(true);}
   Audit(c,t,actor,"SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)),"Firm",1);
   var read=LoadFolderPreferences(c,t);
-  if(read.Revision!=next.Revision||read.Automatic!=next.Automatic||read.OrganizeByYear!=next.OrganizeByYear||read.AdministrativeRoot!=next.AdministrativeRoot||read.AutomaticAdministrativeFolders!=next.AutomaticAdministrativeFolders||!read.Template.SequenceEqual(next.Template)||!read.Phases!.SequenceEqual(next.Phases??PlanningSuggestions.Phases)||!read.Activities!.SequenceEqual(next.Activities??PlanningSuggestions.Activities))throw new InvalidOperationException("Company preference readback failed.");
+  if(read.Revision!=next.Revision||read.Automatic!=next.Automatic||read.OrganizeByYear!=next.OrganizeByYear||read.AdministrativeRoot!=next.AdministrativeRoot||read.EngineeringRoot!=next.EngineeringRoot||read.AutomaticAdministrativeFolders!=next.AutomaticAdministrativeFolders||!read.Template.SequenceEqual(next.Template)||!read.Phases!.SequenceEqual(next.Phases??PlanningSuggestions.Phases)||!read.Activities!.SequenceEqual(next.Activities??PlanningSuggestions.Activities))throw new InvalidOperationException("Company preference readback failed.");
   if(!JsonSerializer.SerializeToUtf8Bytes(read.ProjectOverrides??Array.Empty<ProjectFolderOverride>()).SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(next.ProjectOverrides??Array.Empty<ProjectFolderOverride>())))throw new InvalidOperationException("Project folder preference readback failed.");
   t.Commit();return read;
  }

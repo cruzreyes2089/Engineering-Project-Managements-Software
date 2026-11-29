@@ -251,15 +251,17 @@ public partial class MainWindow : Window
   var settings=S.ReadConfiguredFolderPreferences();
   var content=new StackPanel{Margin=new Thickness(4)};
   content.Children.Add(new TextBlock{Text="Project storage location"});
-  content.Children.Add(new TextBox{Text=S.ReadConfiguredProjectRoot(),IsReadOnly=true,TextWrapping=TextWrapping.Wrap});
+  var currentRoot=new TextBox{Text=S.ReadConfiguredProjectRoot(),IsReadOnly=true,TextWrapping=TextWrapping.Wrap};content.Children.Add(currentRoot);
   var locationReview=new StackPanel();
   locationReview.Children.Add(new TextBlock{Text="Review a proposed new project root. This check does not change the active root or move any files.",TextWrapping=TextWrapping.Wrap});
   var proposedRoot=new TextBox{ToolTip="Existing empty protected local folder"};
   var locationStatus=new TextBlock{TextWrapping=TextWrapping.Wrap};
   var reviewRoot=new Button{Content="Check proposed location",HorizontalAlignment=HorizontalAlignment.Left};
   reviewRoot.Click+=(_,_)=>Run(()=>{try{var result=S.ReviewNewProjectStorageRoot(proposedRoot.Text);locationStatus.Text=$"Location preflight passed: {result.ProposedRoot}. {result.ProjectRecords} existing project records require retained location bindings. No location changed."; }catch(ArgumentException ex){locationStatus.Text=ex.Message;}catch(Exception){locationStatus.Text="Location review unavailable. No location changed.";}});
-  locationReview.Children.Add(proposedRoot);locationReview.Children.Add(reviewRoot);locationReview.Children.Add(locationStatus);
-  content.Children.Add(new Expander{Header="Review a new storage location (preflight only)",Content=locationReview,Margin=new Thickness(0,4,0,8)});
+  var browseRoot=new Button{Content="Browse...",HorizontalAlignment=HorizontalAlignment.Left};browseRoot.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFolderDialog{Title="Select new engineering storage directory"};if(picker.ShowDialog(this)==true)proposedRoot.Text=picker.FolderName;};
+  var changeRoot=new Button{Content="Use for new projects",HorizontalAlignment=HorizontalAlignment.Left};changeRoot.Click+=(_,_)=>Run(()=>{try{var result=S.ReviewNewProjectStorageRoot(proposedRoot.Text);if(MessageBox.Show(this,"Use this location for future project records? Existing projects keep their original locations. No files will be moved.","Change project storage",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;settings=S.ChangeConfiguredEngineeringRoot(settings.Revision,result.ProposedRoot,true);currentRoot.Text=S.ReadConfiguredProjectRoot();locationStatus.Text="New project default saved. Existing projects unchanged.";}catch(ArgumentException ex){locationStatus.Text=ex.Message;}catch(Exception){locationStatus.Text="Storage change not confirmed. Reopen settings before retrying.";}});
+  locationReview.Children.Add(proposedRoot);locationReview.Children.Add(browseRoot);locationReview.Children.Add(reviewRoot);locationReview.Children.Add(changeRoot);locationReview.Children.Add(locationStatus);
+  content.Children.Add(new Expander{Header="Change default project storage location",Content=locationReview,Margin=new Thickness(0,4,0,8)});
 
   var automatic=new CheckBox{Content="Automatically create folders when projects are authorized to start",IsChecked=settings.Automatic};
   content.Children.Add(automatic);

@@ -32,19 +32,21 @@ internal static class ProductionProjectFolderCreationCandidate
   if(!actual.SequenceEqual(expected))throw new ArgumentException("Project directory identity requires review.");
  }
  // Read-only lookup: never create or adopt an unmarked directory.
- internal static string? ReadVerifiedFolder(ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,bool byYear=false)
+ internal static string? ReadVerifiedFolder(ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,bool byYear=false,string? approvedRoot=null)
  {
   var current=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,layout.ProjectRoot,layout.BackupRoot);
   if(current.DatabasePath!=layout.DatabasePath||ProductionWorkspaceIdentityCandidate.VerifyExisting(current)!=expectedWorkspaceId)
    throw new ArgumentException("Workspace identity changed; folder lookup stopped.");
-  var target=ProductionProjectFolderPolicy.ResolveProjectDirectory(layout,projectNumber,byYear);
+  var storage=approvedRoot==null?layout:ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,approvedRoot,layout.BackupRoot);
+  VerifyDirectory(storage.ProjectRoot);
+  var target=ProductionProjectFolderPolicy.ResolveProjectDirectory(storage,projectNumber,byYear);
   if(!Exists(target))return null;
   VerifyMarker(target,Encoding.ASCII.GetBytes("CRC-PROJECT-V1:"+expectedWorkspaceId+":"+projectNumber));
   return target;
  }
  internal static (string ProjectDirectory,int Created,int Existing) CreateFixtureFolders(
   ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,
-  IReadOnlyList<ProjectFolderTemplateItem> selection,IReadOnlyList<ProjectFolderTemplateItem>? approvedTemplate=null,bool byYear=false)
+  IReadOnlyList<ProjectFolderTemplateItem> selection,IReadOnlyList<ProjectFolderTemplateItem>? approvedTemplate=null,bool byYear=false,string? approvedRoot=null)
  {
   var frozen=selection.ToArray();
   var allowed=(approvedTemplate??ProjectFolderTemplate.Defaults).Select(x=>x.Name).ToHashSet(StringComparer.Ordinal);
@@ -58,14 +60,14 @@ internal static class ProductionProjectFolderCreationCandidate
   }
   VerifyWorkspace();
   var target=ProductionProjectFolderPolicy.ResolveProjectDirectory(layout,projectNumber,byYear);
-  var children=ProductionProjectFolderPolicy.ResolveTemplateDirectories(layout,projectNumber,frozen,byYear);
+  var children=ProductionProjectFolderPolicy.ResolveTemplateDirectories(storage,projectNumber,frozen,byYear);
   var expected=Encoding.ASCII.GetBytes("CRC-PROJECT-V1:"+expectedWorkspaceId+":"+projectNumber);
   if(Exists(target))VerifyMarker(target,expected);
   else
   {
-   VerifyWorkspace();VerifyDirectory(layout.ProjectRoot);
+   VerifyWorkspace();VerifyDirectory(storage.ProjectRoot);
    var parent=Path.GetDirectoryName(target)!;
-   if(parent!=layout.ProjectRoot){if(!Exists(parent))WorkspaceConfidentiality.EnsureWorkspaceDirectory(parent);VerifyDirectory(parent);}
+   if(parent!=storage.ProjectRoot){if(!Exists(parent))WorkspaceConfidentiality.EnsureWorkspaceDirectory(parent);VerifyDirectory(parent);}
    if(Exists(target))throw new ArgumentException("Project directory appeared; review before retrying.");
    WorkspaceConfidentiality.EnsureWorkspaceDirectory(target);
    VerifyDirectory(target);
@@ -78,7 +80,7 @@ internal static class ProductionProjectFolderCreationCandidate
   int created=0,existing=0;
   foreach(var child in children)
   {
-   VerifyWorkspace();VerifyDirectory(layout.ProjectRoot);VerifyMarker(target,expected);
+   VerifyWorkspace();VerifyDirectory(storage.ProjectRoot);VerifyMarker(target,expected);
    if(Exists(child)){VerifyDirectory(child);existing++;continue;}
    WorkspaceConfidentiality.EnsureWorkspaceDirectory(child);
    VerifyDirectory(child);created++;
