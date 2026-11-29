@@ -281,6 +281,38 @@ internal static class DirectWorkTargetCandidateTests
   worker.WithdrawMyLeaveRequest(partialLeaveId);
   check(worker.ReadMyLeaveRequests().Any(x=>x.Id==partialLeaveId&&x.State=="Withdrawn"),"employee leave withdrawal retains history");
   Invalid(()=>worker.RequestMyLeave(partialLeave with{Key=Guid.NewGuid(),End=partialLeave.End.AddDays(1)}),"multi-date partial leave requires explicit per-day request");
+  check(LocalPractice.LeaveRequestCategories.SequenceEqual(new[]{"Vacation","Sick leave","Unpaid leave"}),"employee request choices are simplified to three types");
+  Invalid(()=>worker.RequestMyLeave(partialLeave with{Key=Guid.NewGuid(),Category="Jury duty"}),"legacy leave type is not a new request category");
+  Invalid(()=>worker.RequestMyLeave(partialLeave with{Key=Guid.NewGuid(),Reason="Unrestricted sensitive text"}),"leave reason limited to optional non-medical choices");
+  var votingRequest=new LeaveRequestInput(Guid.NewGuid(),"Unpaid leave",day,day,120,"Voting");
+  var votingId=worker.RequestMyLeave(votingRequest);
+  check(worker.RequestMyLeave(votingRequest)==votingId&&worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId).PayReview=="Needs review","requested unpaid leave does not automatically determine pay");
+  Invalid(()=>worker.RequestMyLeave(votingRequest with{Reason="Jury duty"}),"changed reason on retry refused");
+  Invalid(()=>admin.RecordEmployeeLeaveReview(employee,votingId,0,"Paid","Protected","Synthetic voting review"),"acknowledge before recording review");
+  admin.AcknowledgeEmployeeLeave(employee,votingId,"Synthetic notice");
+  Denied(()=>worker.RecordEmployeeLeaveReview(employee,votingId,0,"Paid","Protected","Unauthorized"),"employee cannot determine own leave pay");
+  admin.RecordEmployeeLeaveReview(employee,votingId,0,"Paid","Protected","Synthetic verified voting eligibility");
+  var reviewedVoting=worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId);
+  check(reviewedVoting.Input.Category=="Unpaid leave"&&reviewedVoting.Input.Reason=="Voting"&&reviewedVoting.PayReview=="Paid"&&reviewedVoting.ProtectionReview=="Protected"&&reviewedVoting.ReviewRevision==1,"reviewed paid protected leave preserves original requested type and reason");
+  Invalid(()=>admin.RecordEmployeeLeaveReview(employee,votingId,0,"Unpaid","Not protected","Stale"),"stale leave review refused");
+  admin.RecordEmployeeLeaveReview(employee,votingId,1,"Needs review","Needs review","Synthetic clarification required");
+  check(worker.ReadMyLeaveRequests().Single(x=>x.Id==votingId).ReviewRevision==2,"revised leave review preserves append-only decision history");
+  // Simulate an earlier release's request evidence without rewriting it.
+  var legacyKey=Guid.NewGuid();
+  using(var legacyDb=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+  {
+   legacyDb.Open();using var q=legacyDb.CreateCommand();
+   q.CommandText="INSERT INTO audit_events(actor_id,action,entity,entity_id) VALUES($a,$x,'Employee',$e)";
+   q.Parameters.AddWithValue("$a",user);q.Parameters.AddWithValue("$e",employee);
+   q.Parameters.AddWithValue("$x","LeaveRequest:"+System.Text.Json.JsonSerializer.Serialize(new{Input=new{Key=legacyKey,Category="Jury duty",Start=day,End=day,PartialMinutes=(int?)null},EstimatedMinutes=(int?)null}));
+   q.ExecuteNonQuery();
+  }
+  var oldLeave=worker.ReadMyLeaveRequests().Single(x=>x.Input.Key==legacyKey);
+  check(oldLeave.Input.Category=="Jury duty"&&oldLeave.Input.Reason==null&&oldLeave.PayReview=="Needs review","older leave history remains readable without reclassification");
+  check(worker.RequestMyLeave(oldLeave.Input)==oldLeave.Id,"exact historical retry remains readable but creates no new request");
+  admin.AcknowledgeEmployeeLeave(employee,oldLeave.Id,"Synthetic legacy notice");
+  check(worker.ReadMyLeaveRequests().Single(x=>x.Id==oldLeave.Id).State=="Acknowledged","legacy request can still be processed");
+
   admin.Logout();
 
 
