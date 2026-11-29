@@ -350,6 +350,19 @@ internal static class ProductionStorageBoundaryTests
 
 
 
+   var inherited=folderService.ReadProjectFolderPreferences(folderProject);
+   check(inherited.InheritsCompany&&inherited.Automatic&&inherited.Template.SequenceEqual(customFolderTemplate),"project inherits company preferences by default");
+   var specialTemplate=new[]{new ProjectFolderTemplateItem("Special Project Documents",true)};
+   var special=folderService.SaveProjectFolderPreferences(folderProject,inherited.Revision,false,false,specialTemplate);
+   check(!special.InheritsCompany&&!special.Automatic&&special.Template.SequenceEqual(specialTemplate),"project-specific template and automation are saved");
+   check(folderService.ProvisionConfiguredFoldersAfterStart(folderProject)=="Automatic folder creation is disabled."&&!Directory.Exists(Path.Combine(folderPath,"Special Project Documents")),"project override disables company automatic policy");
+   Refuse(()=>folderService.SaveProjectFolderPreferences(folderProject,inherited.Revision,true,true,specialTemplate),"stale project preference edit refused");
+   folderService.SetupProductionAcceptanceFolders(folderProject,specialTemplate,special.Revision);
+   check(Directory.Exists(Path.Combine(folderPath,"Special Project Documents"))&&File.ReadAllText(customFile)=="preserve","custom project folder added without moving or deleting existing files");
+   var companyChanged=folderService.SaveConfiguredFolderPreferences(special.Revision,true,new[]{new ProjectFolderTemplateItem("New Company Default",true)});
+   check(folderService.ReadProjectFolderPreferences(folderProject).Template.SequenceEqual(specialTemplate),"company template change preserves explicit project override");
+   var inheritAgain=folderService.SaveProjectFolderPreferences(folderProject,companyChanged.Revision,true,false,Array.Empty<ProjectFolderTemplateItem>());
+   check(inheritAgain.InheritsCompany&&inheritAgain.Automatic&&inheritAgain.Template.Single().Name=="New Company Default"&&Directory.Exists(Path.Combine(folderPath,"Special Project Documents")),"return to company defaults never removes existing project folders");
    firstReopen.Service.Logout();
    Directory.Move(startupBackups,startupBackups+"-offline");
    check(ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Identity==firstRun.Identity,"offline backup does not redirect or recreate workspace");
