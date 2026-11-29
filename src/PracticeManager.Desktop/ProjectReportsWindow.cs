@@ -9,29 +9,38 @@ using PracticeManager.Persistence;
 namespace PracticeManager.Desktop;
 internal sealed class ProjectReportsWindow:Window
 {
+ public ProjectReportsWindow(LocalPractice service)
+ {
+  Title="Reports";Width=830;Height=650;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Content=new ProjectReportsPage(service,this);
+ }
+}
+internal sealed class ProjectReportsPage:UserControl
+{
+ readonly Window owner;
  readonly LocalPractice service;readonly ComboBox projects=new(){DisplayMemberPath="Number"};
  readonly DatePicker start=new(){SelectedDate=DateTime.Today.AddDays(-30)},end=new(){SelectedDate=DateTime.Today};
  readonly TextBlock ops=new(){TextWrapping=TextWrapping.Wrap},finance=new(){TextWrapping=TextWrapping.Wrap},closeout=new(){TextWrapping=TextWrapping.Wrap},status=new(){TextWrapping=TextWrapping.Wrap};
- public ProjectReportsWindow(LocalPractice service)
+ public ProjectReportsPage(LocalPractice service,Window owner)
  {
-  this.service=service;var access=service.ReadProjectReportAccess();if(!access.Operations&&!access.Financial)throw new UnauthorizedAccessException();Title="Reports";Width=830;Height=650;WindowStartupLocation=WindowStartupLocation.CenterOwner;
-  var root=new DockPanel{Margin=new Thickness(18)};var head=new StackPanel();head.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Review project progress and costs. Use Manager for actual invoices, cash and profit. CSV saves fresh results to protected local storage.",TextWrapping=TextWrapping.Wrap});projects.ItemsSource=service.SearchPendingProjects();projects.DisplayMemberPath="ReportLabel";head.Children.Add(new TextBlock{Text="Project"});head.Children.Add(projects);var filters=new WrapPanel();var extra=new WrapPanel();filters.Children.Add(new TextBlock{Text="From",VerticalAlignment=VerticalAlignment.Center});filters.Children.Add(start);filters.Children.Add(new TextBlock{Text="To",VerticalAlignment=VerticalAlignment.Center});filters.Children.Add(end);var generate=new Button{Content="View report",IsEnabled=false};filters.Children.Add(generate);if(service.CanReadFirmTimeMix())WorkWindowFields.Button(extra,"Firm time mix",()=>new FirmTimeMixWindow(service){Owner=this}.ShowDialog());head.Children.Add(filters);head.Children.Add(new Expander{Header="Other reports and project tools",Content=extra,IsExpanded=false});head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);var tabs=new TabControl();
+  this.service=service;this.owner=owner;var access=service.ReadProjectReportAccess();if(!access.Operations&&!access.Financial)throw new UnauthorizedAccessException();
+  var root=new DockPanel{Margin=new Thickness(18)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Reports",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Review project progress and costs. Use Manager for actual invoices, cash and profit. CSV saves fresh results to protected local storage.",TextWrapping=TextWrapping.Wrap});projects.ItemsSource=service.SearchPendingProjects();projects.DisplayMemberPath="ReportLabel";head.Children.Add(new TextBlock{Text="Project"});head.Children.Add(projects);var filters=new WrapPanel();var extra=new WrapPanel();filters.Children.Add(new TextBlock{Text="From",VerticalAlignment=VerticalAlignment.Center});filters.Children.Add(start);filters.Children.Add(new TextBlock{Text="To",VerticalAlignment=VerticalAlignment.Center});filters.Children.Add(end);var generate=new Button{Content="View report",IsEnabled=false};filters.Children.Add(generate);if(service.CanReadFirmTimeMix())WorkWindowFields.Button(extra,"Firm time mix",()=>new FirmTimeMixWindow(service){Owner=owner}.ShowDialog());head.Children.Add(filters);head.Children.Add(new Expander{Header="Other reports and project tools",Content=extra,IsExpanded=false});head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);var tabs=new TabControl();
   if(access.Operations){
    tabs.Items.Add(new TabItem{Header="Operations",Content=new ScrollViewer{Content=ops}});
    
-   if(service.CanReadEmployeeTimeReport())WorkWindowFields.Button(extra,"Employee time detail",()=>new EmployeeTimeReportWindow(service){Owner=this}.ShowDialog());
-   WorkWindowFields.Button(extra,"Project effort (all dates)",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectEffortWindow(service,p.Id){Owner=this}.ShowDialog();});
-   if(service.Can("Projects.Budget.View"))WorkWindowFields.Button(extra,"Budget history",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectBudgetWindow(service,p.Id){Owner=this}.ShowDialog();});
-   if(service.IsDocumentAcceptance&&service.Can("Documents.View")&&service.Can("Administration.Manage"))WorkWindowFields.Button(extra,"Document register report",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new DocumentManagementReportWindow(service,p.Id){Owner=this}.ShowDialog();});
+   if(service.CanReadEmployeeTimeReport())WorkWindowFields.Button(extra,"Employee time detail",()=>new EmployeeTimeReportWindow(service){Owner=owner}.ShowDialog());
+   WorkWindowFields.Button(extra,"Project effort (all dates)",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectEffortWindow(service,p.Id){Owner=owner}.ShowDialog();});
+   if(service.Can("Projects.Budget.View"))WorkWindowFields.Button(extra,"Budget history",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectBudgetWindow(service,p.Id){Owner=owner}.ShowDialog();});
+   if(service.IsDocumentAcceptance&&service.Can("Documents.View")&&service.Can("Administration.Manage"))WorkWindowFields.Button(extra,"Document register report",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new DocumentManagementReportWindow(service,p.Id){Owner=owner}.ShowDialog();});
    var closeoutTab=new TabItem{Header="Closeout review (all dates)",Content=new ScrollViewer{Content=closeout}};tabs.Items.Add(closeoutTab);
    
-   if(service.Can("Projects.Closeout"))WorkWindowFields.Button(extra,"Close / reopen project",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectLifecycleWindow(service,p.Id){Owner=this}.ShowDialog();tabs.SelectedItem=closeoutTab;RefreshCloseout();});
+   if(service.Can("Projects.Closeout"))WorkWindowFields.Button(extra,"Close / reopen project",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectLifecycleWindow(service,p.Id){Owner=owner}.ShowDialog();tabs.SelectedItem=closeoutTab;RefreshCloseout();});
   }
   if(access.Financial){
    tabs.Items.Add(new TabItem{Header="Project costs",Content=new ScrollViewer{Content=finance}});
    
    if(access.Operations&&service.Can("Projects.Budget.View"))
-    WorkWindowFields.Button(extra,"Direct-cost scenario",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectCostScenarioWindow(service,p.Id){Owner=this}.ShowDialog();});
+    WorkWindowFields.Button(extra,"Direct-cost scenario",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectCostScenarioWindow(service,p.Id){Owner=owner}.ShowDialog();});
   }
   var export=new Button{Content="Export CSV",IsEnabled=false};filters.Children.Add(export);
   bool IsCloseout()=>((tabs.SelectedItem as TabItem)?.Header as string)=="Closeout review (all dates)";
@@ -52,7 +61,7 @@ internal sealed class ProjectReportsWindow:Window
    var filter=CurrentFilter();
    var access=service.ReadProjectReportAccess();if(financial?!access.Financial:!access.Operations)throw new UnauthorizedAccessException();
    var picker=new SaveFileDialog{Title=financial?"Export fresh financial CSV — protected local storage":"Export fresh operations CSV — protected local storage",FileName=financial?"CRC-project-financial.csv":"CRC-project-operations.csv",DefaultExt=".csv",Filter="CSV file (*.csv)|*.csv",AddExtension=true,OverwritePrompt=true};
-   if(picker.ShowDialog(this)!=true)return;
+   if(picker.ShowDialog(owner)!=true)return;
    if(CurrentFilter()!=filter)throw new ArgumentException("Report filters changed. Review and retry.");
    if(!string.Equals(Path.GetExtension(picker.FileName),".csv",StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Keep the .csv extension.");
    _=LocalStoragePath.FilePath(picker.FileName,mustExist:false,mustBeNew:true,rejectSidecars:true);
