@@ -20,12 +20,14 @@ public sealed partial class LocalPractice
   {
    using var c=Open();using var t=c.BeginTransaction(deferred:true);
    var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
+   if(schema==DirectExpenseMigrationCandidate.Version){if(productionFixtureLayout!=null)return false;RequireWeeklyDraftCandidate(c,t);return true;}
    if((productionFixtureLayout!=null&&!qualifiedSchema53)||schema is not (DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version))return false;
    RequireDirectLedgerCandidate(c,t);return true;
   }
  }
  void RequireDirectLedgerCandidate(SqliteConnection c,SqliteTransaction t)
  {
+  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==DirectExpenseMigrationCandidate.Version){RequireWeeklyDraftCandidate(c,t);return;}
   if(productionFixtureLayout!=null&&!qualifiedSchema53)throw new UnauthorizedAccessException("Qualified direct work workspace required.");
   DirectWorkLedgerMigrationCandidate.Verify(c,t,qualifiedSchema53?ProductionWorkspaceIdentityCandidate.ApplicationId:0);
  }
@@ -121,13 +123,13 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireDirectLedgerCandidate(c,t);RequireWorkReview(c,t,billing?"Billing.Classify":"Work.Review");DateRange(start,end,366);
   var classification=billing?"s.classification":"NULL";
   var filter=billing?" AND s.review_state='Approved' AND ($pending=0 OR s.classification='Unclassified')":" AND ($pending=0 OR s.review_state='Submitted')";
-  using var q=Command(c,t,"SELECT s.submission_id,p.project_no,trim(e.first_name||' '||e.last_name),s.activity,s.work_date,s.minutes,s.description,s.review_state,"+classification+" FROM direct_work_common_ledger s JOIN projects p ON p.id=s.project_id JOIN employees e ON e.id=s.employee_id WHERE s.target_kind='DirectActivity' AND s.work_date BETWEEN $s AND $d"+filter+" ORDER BY s.work_date,s.submission_id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",pendingOnly?1:0));
+  using var q=Command(c,t,"SELECT s.submission_id,p.project_no,trim(e.first_name||' '||e.last_name),s.activity,s.work_date,s.minutes,s.description,s.review_state,"+classification+" FROM direct_work_common_ledger s JOIN projects p ON p.id=s.project_id JOIN employees e ON e.id=s.employee_id WHERE s.target_kind='DirectActivity' AND s.kind='Time' AND s.work_date BETWEEN $s AND $d"+filter+" ORDER BY s.work_date,s.submission_id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",pendingOnly?1:0));
   using var r=q.ExecuteReader();var rows=new List<DirectReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),r.GetInt32(5),r.GetString(6),r.GetString(7),ReadCategory(r,8)));}return rows.AsReadOnly();
  }
  internal IReadOnlyList<DirectTimeRow> ReadOwnDirectTimeCandidate(DateOnly start,DateOnly end)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireDirectLedgerCandidate(c,t);var employee=OwnEmployee(c,t);DateRange(start,end,366);
-  using var q=Command(c,t,"SELECT submission_id,project_id,activity,work_date,minutes,review_state FROM direct_work_common_ledger WHERE employee_id=$e AND target_kind='DirectActivity' AND work_date BETWEEN $s AND $d ORDER BY work_date DESC,submission_id DESC LIMIT 501",("$e",employee),("$s",PlanDate(start)),("$d",PlanDate(end)));
+  using var q=Command(c,t,"SELECT submission_id,project_id,activity,work_date,minutes,review_state FROM direct_work_common_ledger WHERE employee_id=$e AND target_kind='DirectActivity' AND kind='Time' AND work_date BETWEEN $s AND $d ORDER BY work_date DESC,submission_id DESC LIMIT 501",("$e",employee),("$s",PlanDate(start)),("$d",PlanDate(end)));
   using var r=q.ExecuteReader();var rows=new List<DirectTimeRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),ReadPlanDate(r.GetString(3)),r.GetInt32(4),r.GetString(5)));}return rows.AsReadOnly();
  }
 }
