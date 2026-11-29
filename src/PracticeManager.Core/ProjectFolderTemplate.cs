@@ -7,13 +7,13 @@ public sealed record ProjectFolderTemplateItem(string Name,bool IncludedByDefaul
 public static class ProjectFolderTemplate
 {
  public static IReadOnlyList<ProjectFolderTemplateItem> Defaults{get;}=Array.AsReadOnly(new[]{
-  new ProjectFolderTemplateItem("Architectural",true),
+  new ProjectFolderTemplateItem("Architectural DWGs",true),
   new ProjectFolderTemplateItem("Calculations",true),
   new ProjectFolderTemplateItem("Construction Administration",true),
   new ProjectFolderTemplateItem("Plancheck Comment Responses",true),
   new ProjectFolderTemplateItem("QA-QC",true),
   new ProjectFolderTemplateItem("Reference Documents",true),
-  new ProjectFolderTemplateItem("Send Outs",true),
+  new ProjectFolderTemplateItem("Sent Out",true),
   new ProjectFolderTemplateItem("Site Pictures",true),
   new ProjectFolderTemplateItem("Structural DWGs",true),
   new ProjectFolderTemplateItem("Correspondence",false)
