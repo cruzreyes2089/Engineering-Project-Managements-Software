@@ -10,16 +10,25 @@ using PracticeManager.Persistence;
 namespace PracticeManager.Desktop;
 internal sealed class InvoicePreparationWindow:Window
 {
+ public InvoicePreparationWindow(LocalPractice service)
+ {
+  Title="Invoice drafts";Width=1120;Height=700;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Content=new InvoicePreparationPage(service,this);
+ }
+}
+internal sealed class InvoicePreparationPage:UserControl
+{
+ readonly Window owner;
  readonly LocalPractice service;readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
  readonly ComboBox projects=new(){DisplayMemberPath="ReportLabel"},employees=new(){DisplayMemberPath="Name"};
  readonly DataGrid candidates=WorkWindowFields.Grid(),drafts=WorkWindowFields.Grid(),rates=WorkWindowFields.Grid();
  readonly DatePicker issue=new(){SelectedDate=DateTime.Today},due=new(){SelectedDate=DateTime.Today.AddDays(30)};
  readonly TextBlock policyText=new(){TextWrapping=TextWrapping.Wrap};
  readonly Dictionary<string,Button> actions=new();bool hasPolicy,canEdit,canApprove,canExport,canCompare;BillingPolicy? loadedPolicy;
- public InvoicePreparationWindow(LocalPractice service)
+ public InvoicePreparationPage(LocalPractice service,Window owner)
  {
-  this.service=service;Title="Invoice drafts";Width=1120;Height=700;WindowStartupLocation=WindowStartupLocation.CenterOwner;
-  var root=new DockPanel{Margin=new Thickness(16)};var h=new StackPanel();h.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});h.Children.Add(new TextBlock{Text="Prepare and review draft invoices here. Issue invoices and record payments in Manager.",TextWrapping=TextWrapping.Wrap});h.Children.Add(status);DockPanel.SetDock(h,Dock.Top);root.Children.Add(h);var tabs=new TabControl();
+  this.service=service;this.owner=owner;
+  var root=new DockPanel{Margin=new Thickness(16)};var h=new StackPanel();h.Children.Add(new TextBlock{Text="Invoice drafts",FontSize=24,FontWeight=FontWeights.SemiBold});h.Children.Add(new TextBlock{Text="Prepare and review draft invoices here. Issue invoices and record payments in Manager.",TextWrapping=TextWrapping.Wrap});h.Children.Add(status);DockPanel.SetDock(h,Dock.Top);root.Children.Add(h);var tabs=new TabControl();
   if(service.Can("Billing.Invoices.View"))tabs.Items.Add(new TabItem{Header="Invoice drafts",Content=BuildInvoices()});
   if(service.Can("Billing.Rates"))tabs.Items.Add(new TabItem{Header="Restricted employee rates",Content=BuildRates()});
   root.Children.Add(tabs);Content=root;
@@ -33,9 +42,9 @@ internal sealed class InvoicePreparationWindow:Window
   void Add(WrapPanel panel,string key,string label,Action action){var b=new Button{Content=label,Margin=new Thickness(2),IsEnabled=false};b.Click+=(_,_)=>Run(action);panel.Children.Add(b);actions.Add(key,b);}
   Add(bar,"policy","Set billing terms",Policy);WorkWindowFields.Button(bar,"Refresh",()=>Run(RefreshInvoices));Add(bar,"create","New draft",Create);Add(bar,"view","View draft",ViewDraft);Add(bar,"approve","Approve",()=>Decide(true));Add(bar,"export","Export CSV",Export);head.Children.Add(bar);
   var extra=new WrapPanel();Add(extra,"cancel","Cancel unsent draft",()=>Decide(false));Add(extra,"hold","Place on hold",Hold);Add(extra,"history","Hold history",HoldEvidence);Add(extra,"release","Release hold",ReleaseHold);
-  if(canCompare)Add(extra,"compare","Compare Manager candidate",()=>{var d=Selected();new InvoiceCandidateWindow(service,Project(),d){Owner=this}.ShowDialog();});
-  Add(extra,"word","Save review copy (Word)",()=>{var d=Selected();var project=Project();ReviewDocumentSave.Save(this,"invoice-review.docx",()=>service.PrepareInvoiceReviewDocx(project,d.Id,d.PayloadHash));});
-  Add(extra,"documents","Review copy history",()=>{var d=Selected();var project=Project();new ReviewDocumentHistoryWindow(()=>service.ReadInvoiceReviewDocuments(project,d.Id),r=>service.RetrieveInvoiceReviewDocument(project,d.Id,r.Id,r.Sha256)){Owner=this}.ShowDialog();});
+  if(canCompare)Add(extra,"compare","Compare Manager candidate",()=>{var d=Selected();new InvoiceCandidateWindow(service,Project(),d){Owner=owner}.ShowDialog();});
+  Add(extra,"word","Save review copy (Word)",()=>{var d=Selected();var project=Project();ReviewDocumentSave.Save(owner,"invoice-review.docx",()=>service.PrepareInvoiceReviewDocx(project,d.Id,d.PayloadHash));});
+  Add(extra,"documents","Review copy history",()=>{var d=Selected();var project=Project();new ReviewDocumentHistoryWindow(()=>service.ReadInvoiceReviewDocuments(project,d.Id),r=>service.RetrieveInvoiceReviewDocument(project,d.Id,r.Id,r.Sha256)){Owner=owner}.ShowDialog();});
   head.Children.Add(new Expander{Header="Other invoice actions",Content=extra,IsExpanded=false});
   DockPanel.SetDock(head,Dock.Top);p.Children.Add(head);
   candidates.SelectionMode=DataGridSelectionMode.Extended;WorkWindowFields.Columns(candidates,("Source","SourceId"),("Date","Date"),("Employee","Employee"),("Kind","Kind"),("Description","Description"),("Minutes","Minutes"),("Bill rate USD/h","BillingRate"),("Line USD","Amount"),("Status","Status"));candidates.Columns[0].Visibility=Visibility.Collapsed;
@@ -54,7 +63,7 @@ internal sealed class InvoicePreparationWindow:Window
  static decimal Money(TextBox box)=>decimal.TryParse(box.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var d)?d:throw new ArgumentException("Enter USD amount as 1200.00.");
  bool Dialog(string title,StackPanel panel,Action save)
  {
-  var w=new Window{Owner=this,Title=title,Width=540,Height=540,WindowStartupLocation=WindowStartupLocation.CenterOwner};var b=new Button{Content="Confirm"};panel.Children.Add(b);w.Content=new ScrollViewer{Content=panel};b.Click+=(_,_)=>{try{save();w.DialogResult=true;}catch(ArgumentException e){MessageBox.Show(w,e.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Operation failed; verify history before retrying.");}};return w.ShowDialog()==true;
+  var w=new Window{Owner=owner,Title=title,Width=540,Height=540,WindowStartupLocation=WindowStartupLocation.CenterOwner};var b=new Button{Content="Confirm"};panel.Children.Add(b);w.Content=new ScrollViewer{Content=panel};b.Click+=(_,_)=>{try{save();w.DialogResult=true;}catch(ArgumentException e){MessageBox.Show(w,e.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Operation failed; verify history before retrying.");}};return w.ShowDialog()==true;
  }
  void AfterInvoiceSave(string message){try{RefreshInvoices();status.Text=message;}catch(Exception){hasPolicy=false;loadedPolicy=null;policyText.Text="";candidates.ItemsSource=drafts.ItemsSource=null;status.Text=message+" Refresh failed; reload before another action.";}}
  void Policy()
@@ -74,21 +83,21 @@ internal sealed class InvoicePreparationWindow:Window
   var project=Project();var date=WorkWindowFields.Day(issue);var deadline=WorkWindowFields.Day(due);var policy=service.ReadBillingPolicy(project)??throw new ArgumentException("Set billing terms first.");var ids=candidates.SelectedItems.Cast<InvoiceCandidate>().Select(x=>x.SourceId).ToArray();var p=new StackPanel{Margin=new Thickness(16)};p.Children.Add(new TextBlock{Text=$"{ids.Length} selected work sources. Optional fixed-fee line. Review selection before recording.",TextWrapping=TextWrapping.Wrap});var description=Field(p,"Fixed-fee description (optional)");var amount=Field(p,"Fixed-fee USD amount (optional)");if(policy.Mode=="Hourly"){description.IsEnabled=amount.IsEnabled=false;}var key=Guid.NewGuid();if(Dialog("Create internal draft",p,()=>{IReadOnlyList<FixedFeeInput> fees=policy.Mode=="Hourly"||string.IsNullOrWhiteSpace(amount.Text)?Array.Empty<FixedFeeInput>():new[]{new FixedFeeInput(description.Text,Money(amount))};service.CreateInvoiceDraft(new(key,project,date,deadline,fees,ids));}))AfterInvoiceSave("Internal draft saved.");
  }
  InvoiceDraftSummary Selected()=>drafts.SelectedItem as InvoiceDraftSummary??throw new ArgumentException("Select draft.");
- void ViewDraft(){var d=Selected();var detail=service.ReadInvoiceDraft(Project(),d.Id);var g=WorkWindowFields.Grid();WorkWindowFields.Columns(g,("Kind","Kind"),("Description","Description"),("Minutes","Minutes"),("Rate","BillingRate"),("Amount","Amount"));g.ItemsSource=detail.Lines;new Window{Owner=this,Title=$"{d.Number} — {d.State}{(detail.Summary.ReconciliationHold?" — HOLD":"")} — {d.Total:C2}",Width=820,Height=440,Content=g,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();}
- void Decide(bool yes){var d=Selected();var project=Project();var own=yes&&service.InvoiceApprovalRequiresOwnerConfirmation(project,d.Id,d.PayloadHash);var note=WorkWindowFields.Note(this,own?"Owner self-approval justification (no posting)":yes?"Approve internal draft (no posting)":"Cancel unsent draft");if(note==null)return;if(own&&MessageBox.Show(this,"You created this draft. Explicitly approve it under the enabled single-owner exception? This is not external invoice issuance.","Owner exception",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;var result=service.DecideInvoiceDraft(project,d.Id,d.PayloadHash,yes,note,own);AfterInvoiceSave(result+".");}
+ void ViewDraft(){var d=Selected();var detail=service.ReadInvoiceDraft(Project(),d.Id);var g=WorkWindowFields.Grid();WorkWindowFields.Columns(g,("Kind","Kind"),("Description","Description"),("Minutes","Minutes"),("Rate","BillingRate"),("Amount","Amount"));g.ItemsSource=detail.Lines;new Window{Owner=owner,Title=$"{d.Number} — {d.State}{(detail.Summary.ReconciliationHold?" — HOLD":"")} — {d.Total:C2}",Width=820,Height=440,Content=g,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();}
+ void Decide(bool yes){var d=Selected();var project=Project();var own=yes&&service.InvoiceApprovalRequiresOwnerConfirmation(project,d.Id,d.PayloadHash);var note=WorkWindowFields.Note(owner,own?"Owner self-approval justification (no posting)":yes?"Approve internal draft (no posting)":"Cancel unsent draft");if(note==null)return;if(own&&MessageBox.Show(owner,"You created this draft. Explicitly approve it under the enabled single-owner exception? This is not external invoice issuance.","Owner exception",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;var result=service.DecideInvoiceDraft(project,d.Id,d.PayloadHash,yes,note,own);AfterInvoiceSave(result+".");}
  void Hold()
  {
   var d=Selected();var project=Project();
   if(d.State!="Approved"||d.ReconciliationHold)throw new ArgumentException("Select approved draft not already on hold.");
-  if(MessageBox.Show(this,"Protect this approved draft from further exports while investigating a discrepancy. Existing external invoices, exported files, source allocations and contractual caps are unchanged. An independent reviewer may release only a verified correct, externally unissued draft. Continue?","Place reconciliation hold",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
-  var note=WorkWindowFields.Note(this,"Document discrepancy and required accounting investigation");if(note==null)return;
+  if(MessageBox.Show(owner,"Protect this approved draft from further exports while investigating a discrepancy. Existing external invoices, exported files, source allocations and contractual caps are unchanged. An independent reviewer may release only a verified correct, externally unissued draft. Continue?","Place reconciliation hold",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
+  var note=WorkWindowFields.Note(owner,"Document discrepancy and required accounting investigation");if(note==null)return;
   service.HoldApprovedInvoice(project,d.Id,d.PayloadHash,note,true);AfterInvoiceSave("Hold recorded; no accounting transaction created.");
  }
  void HoldEvidence()
  {
   var d=Selected();var history=service.ReadInvoiceHoldHistory(Project(),d.Id);var grid=WorkWindowFields.Grid();
   WorkWindowFields.Columns(grid,("Event","EventId"),("Kind","Kind"),("Prior","PriorEventId"),("Reason","Reason"),("Evidence reference","EvidenceReference"),("Actor","ActorId"),("Recorded UTC","RecordedUtc"),("Payload SHA256","PayloadHash"));grid.ItemsSource=history;
-  new Window{Owner=this,Title="Immutable invoice hold history — "+d.Number,Width=1000,Height=460,Content=grid,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();
+  new Window{Owner=owner,Title="Immutable invoice hold history — "+d.Number,Width=1000,Height=460,Content=grid,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();
  }
  void ReleaseHold()
  {
@@ -99,7 +108,7 @@ internal sealed class InvoicePreparationWindow:Window
  }
  void Export()
  {
-  var d=Selected();var project=Project();var picker=new SaveFileDialog{FileName=d.Number+".csv",Filter="CSV file (*.csv)|*.csv",DefaultExt=".csv",OverwritePrompt=true};if(picker.ShowDialog(this)!=true)return;
+  var d=Selected();var project=Project();var picker=new SaveFileDialog{FileName=d.Number+".csv",Filter="CSV file (*.csv)|*.csv",DefaultExt=".csv",OverwritePrompt=true};if(picker.ShowDialog(owner)!=true)return;
   if(!string.Equals(Path.GetExtension(picker.FileName),".csv",StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Use .csv extension.");
   _=LocalStoragePath.FilePath(picker.FileName,mustExist:false,mustBeNew:true,rejectSidecars:true);if(Project()!=project)throw new ArgumentException("Project selection changed.");var data=service.ExportInvoiceDraftCsv(project,d.Id,d.PayloadHash);var bytes=Encoding.UTF8.GetBytes("\uFEFF"+data);try{VerifiedDocumentFile.Save(picker.FileName,".csv",bytes,Convert.ToHexString(SHA256.HashData(bytes)));}finally{CryptographicOperations.ZeroMemory(bytes);}status.Text="Approved internal draft export saved. Not an issued invoice or posting.";
  }
