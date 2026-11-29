@@ -482,7 +482,31 @@ internal static class ProductionStorageBoundaryTests
    check(reopenedAdmin.Login("owner",pw)&&reopenedAdmin.ReadConfiguredFolderPreferences().AdministrativeRoot==movedDefault.AdministrativeRoot&&reopenedAdmin.ReadAdministrativeFolder("Project",folderProject)==adminProjectPath&&reopenedAdmin.ReadConfiguredProjectRoot()==newEngineeringRoot&&reopenedAdmin.ReadConfiguredProjectFolder(folderProject)==folderPath&&reopenedAdmin.ReadConfiguredProjectFolder(newProject)==newPath,"admin default and original binding persist after reopen");
    reopenedAdmin.Logout();
    firstReopen.Service.Logout();
+   var upgradeProgram=InstalledProgramBoundary.InitializeNewInstallation(startupProfile);
+   string Digest(string file){using var stream=File.OpenRead(file);return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();}
+   var upgradeHash=Digest(startupDatabase);
+   var initialUpgradeDirectories=Directory.EnumerateDirectories(startupBackups,"upgrade-*").Count();
+   Refuse(()=>ProductionWorkspaceStartupCandidate.PrepareClosedUpgrade(startupProfile,new string('0',64)),"upgrade preparation refuses incorrect closed source digest");
+   check(Directory.EnumerateDirectories(startupBackups,"upgrade-*").Count()==initialUpgradeDirectories,"wrong source digest creates no rollback artifacts");
+   using(var held=upgradeProgram.AcquireExistingLease())
+   {
+    try{ProductionWorkspaceStartupCandidate.PrepareClosedUpgrade(startupProfile,upgradeHash);throw new Exception("FAIL: upgrade while program lease held");}
+    catch(IOException){check(true,"closed upgrade cannot run while installed program lease is held");}
+   }
+   var upgrade=ProductionWorkspaceStartupCandidate.PrepareClosedUpgrade(startupProfile,upgradeHash);
+   check(upgrade.SourceSchema==50&&upgrade.TargetSchema==53&&upgrade.Workspace==firstRun.Identity&&upgrade.PreferenceRevisions==changedEngineering.Revision,"workspace-bound upgrade preserves explicit policy identity and preference history");
+   check(Digest(upgrade.RollbackPath)==upgradeHash&&Digest(startupDatabase)==upgradeHash&&Digest(upgrade.StagedPath)==upgrade.TargetHash&&File.Exists(upgrade.ReceiptPath),"verified exact rollback and separately migrated copy leave source bytes unchanged");
+   using(var staged=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=upgrade.StagedPath,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,Pooling=false}.ToString()))
+   {
+    staged.Open();using var q=staged.CreateCommand();
+    q.CommandText="PRAGMA application_id";check(Convert.ToInt32(q.ExecuteScalar())==ProductionWorkspaceIdentityCandidate.ApplicationId,"staged migration retains original workspace identity marker");
+    q.CommandText="SELECT mode FROM firm_compliance_policy WHERE id=1";check((string?)q.ExecuteScalar()=="Standard","workspace-bound staged migration preserves Standard screening");
+    q.CommandText="SELECT count(*) FROM projects";check(Convert.ToInt32(q.ExecuteScalar())==3,"workspace-bound migration retains existing awarded projects");
+   }
+   check(ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Identity==firstRun.Identity,"original workspace still reopens at original schema after staging");
    Directory.Move(startupBackups,startupBackups+"-offline");
+   Refuse(()=>ProductionWorkspaceStartupCandidate.PrepareClosedUpgrade(startupProfile,upgradeHash),"upgrade preparation refuses unavailable configured backup destination");
+   check(Digest(startupDatabase)==upgradeHash,"unavailable rollback destination leaves source unchanged");
    check(ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Identity==firstRun.Identity,"offline backup does not redirect or recreate workspace");
    var historyReopen=ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Service;
    try{historyReopen.ReadManagedBackupHistory();throw new Exception("FAIL: unauthenticated backup history");}catch(UnauthorizedAccessException){check(true,"managed backup history requires authorization");}
