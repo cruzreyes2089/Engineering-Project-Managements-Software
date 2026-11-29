@@ -4,7 +4,7 @@ using PracticeManager.Core;
 
 namespace PracticeManager.Persistence;
 
-public sealed record ManagedBackupReceipt(string Format,string Workspace,string FileName,string Sha256,long Bytes,DateTimeOffset CreatedUtc);
+public sealed record ManagedBackupReceipt(string Format,string Workspace,string FileName,string Sha256,long Bytes,DateTimeOffset CreatedUtc,string? WorkflowSha256=null);
 
 public sealed partial class LocalPractice
 {
@@ -39,6 +39,7 @@ public sealed partial class LocalPractice
   if(receipt.Format!=ManagedBackupFormat||receipt.Workspace!=productionFixtureIdentity||
      receipt.FileName==null||!ManagedBackupName.IsMatch(receipt.FileName)||
      receipt.Sha256==null||!ManagedHash.IsMatch(receipt.Sha256)||
+     (receipt.WorkflowSha256!=null&&!ManagedHash.IsMatch(receipt.WorkflowSha256))||
      receipt.Bytes<512||receipt.Bytes>4L*1024*1024*1024||
      receipt.CreatedUtc.Offset!=TimeSpan.Zero||receipt.CreatedUtc==default||
      receipt.CreatedUtc>DateTimeOffset.UtcNow.AddMinutes(5))
@@ -74,7 +75,8 @@ public sealed partial class LocalPractice
   if(history.Count>=ManagedReceiptLimit)throw new ArgumentException("Backup history limit reached.");
   var directory=ManagedReceiptDirectory(true)!;
   var result=CreateConfiguredAcceptanceBackup();
-  var receipt=new ManagedBackupReceipt(ManagedBackupFormat,productionFixtureIdentity!,Path.GetFileName(result.Path),result.Sha256,result.Bytes,DateTimeOffset.UtcNow);
+  var workflowHash=CreateManagedWorkflowBundle(result);
+  var receipt=new ManagedBackupReceipt(ManagedBackupFormat,productionFixtureIdentity!,Path.GetFileName(result.Path),result.Sha256,result.Bytes,DateTimeOffset.UtcNow,workflowHash);
   ValidateManagedReceipt(receipt);
   if(generation!=sessionGeneration||RequireManagedBackupAccess()!=actor)
    throw new UnauthorizedAccessException("Backup copy may exist; history publication not confirmed.");
@@ -99,6 +101,7 @@ public sealed partial class LocalPractice
    var path=LocalStoragePath.FilePath(Path.Combine(root,last.FileName),mustExist:true,rejectSidecars:true);
    if(!WorkspaceConfidentiality.HasRestrictedFileAcl(path)||new FileInfo(path).Length!=last.Bytes)
     throw new ArgumentException("Most recent managed backup requires review.");
+   if(last.WorkflowSha256!=null){var companion=LocalStoragePath.FilePath(path+".workflow.json",mustExist:true,rejectSidecars:true);if(!WorkspaceConfidentiality.HasRestrictedFileAcl(companion))throw new ArgumentException("Most recent workflow recovery bundle requires review.");}
    return null;
   }
   return CreateManagedBackup();
@@ -110,6 +113,17 @@ public sealed partial class LocalPractice
   var receipt=ReadManagedBackupHistory().SingleOrDefault(r=>r.FileName==fileName)
    ??throw new ArgumentException("Original backup history record unavailable.");
   var root=productionFixtureLayout!.VerifyBackupDestination();
-  return VerifyConfiguredAcceptanceBackup(Path.Combine(root,receipt.FileName),receipt.Sha256);
+  var source=Path.Combine(root,receipt.FileName);
+  var workflow=receipt.WorkflowSha256==null?null:ReadManagedWorkflowBundle(source,receipt);
+  var result=VerifyConfiguredAcceptanceBackup(source,receipt.Sha256);
+  if(workflow==null)return result;
+  try{
+   if(!Can("Administration.Manage")||!Can("Administration.RecoveryCopy"))throw new UnauthorizedAccessException();
+   var bundle=JsonSerializer.Deserialize<WorkflowRecoveryBundle>(workflow)!;
+   VerifyWorkflowRecoveryDatabase(result.Path,result.Sha256,bundle);
+   var target=result.Path+".workflow.json";
+   if(WriteWorkflowRecoveryBundle(target,workflow)!=receipt.WorkflowSha256)throw new InvalidOperationException("Workflow recovery publication mismatch.");
+   return result with{WorkflowPreferencesPath=target};
+  }catch(Exception){throw new InvalidOperationException("Isolated database copy created; workflow preference recovery not confirmed. No active data replaced. Review recovery folder before retrying.");}
  }
 }
