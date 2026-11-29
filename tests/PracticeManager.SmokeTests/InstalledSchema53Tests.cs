@@ -85,6 +85,7 @@ internal static class InstalledSchema53Tests
   try{ProductionWorkspaceStartupCandidate.Reopen(profile);throw new Exception("FAIL: ordinary startup accepted unqualified upgraded schema");}catch(ArgumentException){check(true,"ordinary startup retains hold on upgraded schema");}
   var upgraded=LocalPractice.OpenQualifiedUpgradeFixture(layout,opened.Identity);
   check(upgraded.Login("owner",pw)&&upgraded.SupportsProposalIntake&&upgraded.SupportsDirectWork&&upgraded.ReadFirmComplianceMode()=="Enhanced","qualified installed-layout runtime supports both workflows and legacy policy");
+  check(!upgraded.SupportsPersistentWeeklyDrafts&&!upgraded.SupportsDirectExpenses,"installed schema-53 does not expose schema-54 desktop candidate controls");
   check(upgraded.ReadConfiguredProjectFolder(project)==originalFolder&&upgraded.ReadAdministrativeFolder("Project",project)==adminPath&&upgraded.ReadConfiguredFolderPreferences().Revision==settings.Revision,"qualified runtime retains both folder locations and settings");
   var minimal=upgraded.CreateProposalIntakeCandidate(new(client,"New minimal proposal"));
   var minimalPath=upgraded.ProvisionAdministrativeFolder("Proposal",minimal,true)!;
