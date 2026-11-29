@@ -99,12 +99,18 @@ internal static class InstalledWorkspaceUpgradePreparation
   Write(pendingPath,JsonSerializer.SerializeToUtf8Bytes(new{Format="CRC-UpgradePromotion-v1",Workspace=identity,Source=receipt.SourceHash,Target=receipt.TargetHash,Recovery=dir,Retained=retained,Replacement=target}));
   RecoveryStaging.VerifyIdentity(live,receipt.SourceBytes,receipt.SourceHash);
   RecoveryStaging.VerifyIdentity(target,targetBytes,receipt.TargetHash);
-  // File.Replace performs the same-volume replacement and keeps the old file.
-  File.Replace(target,live,retained,false);
-  // File.Replace preserves the existing destination ACL. Apply the same
-  // private-data contract as ordinary workspace startup, including inherited
-  // owner-only ACLs; never weaken or rewrite the existing database ACL.
-  Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(layout.DataRoot)&&WorkspaceConfidentiality.HasWorkspaceFileAcl(live)&&WorkspaceConfidentiality.HasWorkspaceFileAcl(retained));
+  // File.Replace merges Windows ACL metadata and may introduce duplicate
+  // rules that fail the exact workspace policy. Instead, publish a second
+  // verified original before the same-directory overwrite rename. The new
+  // file already has the required explicit private DACL. No ACL is weakened,
+  // and no original is deleted without two verified retained copies.
+  using(var original=new FileStream(live,FileMode.Open,FileAccess.Read,FileShare.Read))
+  {Require(Hash(original)==receipt.SourceHash);Copy(original,retained,receipt.SourceBytes,receipt.SourceHash);}
+  RecoveryStaging.VerifyIdentity(prepared.RollbackPath,receipt.SourceBytes,receipt.SourceHash);
+  RecoveryStaging.VerifyIdentity(live,receipt.SourceBytes,receipt.SourceHash);
+  RecoveryStaging.VerifyIdentity(target,targetBytes,receipt.TargetHash);
+  File.Move(target,live,true);
+  Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(layout.DataRoot)&&WorkspaceConfidentiality.HasRestrictedFileAcl(live)&&WorkspaceConfidentiality.HasRestrictedFileAcl(retained));
   RecoveryStaging.VerifyIdentity(live,targetBytes,receipt.TargetHash);
   RecoveryStaging.VerifyIdentity(retained,receipt.SourceBytes,receipt.SourceHash);
   RecoveryStaging.VerifyIdentity(prepared.RollbackPath,receipt.SourceBytes,receipt.SourceHash);
