@@ -8,6 +8,11 @@ public sealed partial class LocalPractice
  static string WorkSubmissionTargetJoin(SqliteConnection c,SqliteTransaction t)
  {
   var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
+  if(schema==DirectExpenseMigrationCandidate.Version)
+  {
+   DirectExpenseMigrationCandidate.Verify(c,t);
+   return " JOIN direct_work_common_ledger h ON h.submission_id=s.id ";
+  }
   if(schema is DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version)
   {
    if(Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0&&(schema!=53||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=ProductionWorkspaceIdentityCandidate.ApplicationId))throw new InvalidOperationException("Unexpected direct ledger identity.");
