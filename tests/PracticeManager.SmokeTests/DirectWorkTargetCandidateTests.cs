@@ -420,6 +420,7 @@ internal static class DirectWorkTargetCandidateTests
   }
   Denied(()=>worker.ReadMyWeeklyDraftCandidate(displayMonday),"signed-out employee cannot read persisted draft");
   check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"schema-54 rehearsal employee session");
+  check(worker.SupportsPersistentWeeklyDrafts&&worker.SupportsDirectExpenses,"verified disposable schema-54 exposes desktop draft and direct expense capabilities");
   var draftProject=batchProject with{OperationKey=Guid.NewGuid()};
   var draftOffice=batchOffice with{OperationKey=Guid.NewGuid()};
   var weeklyDraft=new WeeklyTimeBatch(displayMonday,new[]{draftProject},new[]{draftOffice});
