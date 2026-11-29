@@ -18,8 +18,8 @@ internal static class DocumentRegisterReviewTests
   Invalid(()=>ProjectFolderPolicy.Review(external,"projects/B",db),"database ancestor cannot be external root");
   Invalid(()=>ProjectFolderPolicy.Review(projectRoot,"Missing",db),"folder review never creates directory");
   var defaults=ProjectFolderTemplate.Preview(ProjectFolderTemplate.Defaults);
-  check(defaults.SequenceEqual(new[]{"Architectural","Calculations","Construction Administration","Plancheck Comment Responses","QA-QC","Reference Documents","Send Outs","Site Pictures","Structural DWGs"}),"CRC preferred folder names are the proposed default template");
-  var structuralOnly=ProjectFolderTemplate.Defaults.Select(x=>x with{IncludedByDefault=x.Name is "Structural DWGs" or "Calculations" or "Site Pictures" or "Send Outs"}).ToArray();
+  check(defaults.SequenceEqual(new[]{"Architectural DWGs","Calculations","Construction Administration","Plancheck Comment Responses","QA-QC","Reference Documents","Sent Out","Site Pictures","Structural DWGs"}),"CRC preferred folder names are the proposed default template");
+  var structuralOnly=ProjectFolderTemplate.Defaults.Select(x=>x with{IncludedByDefault=x.Name is "Structural DWGs" or "Calculations" or "Site Pictures" or "Sent Out"}).ToArray();
   check(ProjectFolderTemplate.Preview(structuralOnly).Count==4,"project template preview supports discipline-specific selection");
   check(defaults.Contains("QA-QC")&&!ProjectFolderTemplate.Defaults.Any(x=>x.Name is "Mechanical" or "Electrical" or "Plumbing"),"QA-QC is standard and consultant MEP belongs in reference documents");
   var custom=ProjectFolderTemplate.Defaults.Append(new ProjectFolderTemplateItem("Mechanical Design",true)).ToArray();
@@ -37,7 +37,7 @@ internal static class DocumentRegisterReviewTests
   }
   check(ProjectFolderTemplate.Preview(new[]{new ProjectFolderTemplateItem("CONFERENCE",true),new ProjectFolderTemplateItem("COM10",true)}).Count==2,"ordinary non-device names remain valid");
   Invalid(()=>ProjectFolderTemplate.Preview(new[]{new ProjectFolderTemplateItem("QA-QC",false)}),"empty selected template refused");
-  check(!Directory.Exists(Path.Combine(projectRoot,"Architectural")),"template preview has no filesystem side effects");
+  check(!Directory.Exists(Path.Combine(projectRoot,"Architectural DWGs")),"template preview has no filesystem side effects");
 
   var d=new ReviewedIssueDocument(1,new string('a',64),"Drawing.pdf","Drawings",100);
   var intent=DocumentTransmittalReview.Prepare(1,"Synthetic recipient","Permit review",new[]{d});
