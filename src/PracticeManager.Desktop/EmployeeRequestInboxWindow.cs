@@ -29,7 +29,7 @@ internal sealed class EmployeeRequestInboxWindow:Window
   {
    if(grid.SelectedItem is not EmployeeRequestAlert alert){status.Text="Select a request.";return;}
    var employee=service.ReadEmployees().SingleOrDefault(x=>x.Id==alert.EmployeeId)??throw new ArgumentException("Employee unavailable.");
-   new EmployeeRequestsWindow(service,employee){Owner=this}.ShowDialog();Refresh();
+   new EmployeeRequestsWindow(service,employee,alert){Owner=this}.ShowDialog();Refresh();
   }
   catch(UnauthorizedAccessException){grid.ItemsSource=null;status.Text="Access denied.";}
   catch(ArgumentException ex){status.Text=ex.Message;}
