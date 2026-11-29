@@ -3,8 +3,18 @@ using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 public sealed record WorkReplacement(long OriginalId,long ReplacementId,string RecordedUtc);
 public sealed record WorkInvalidation(long SubmissionId,string Reason,long ActorId,string RecordedUtc,long? ClosureId=null,string? AllocationReviewHash=null);
-public sealed record AttendanceCorrection(long Id,long SessionId,DateTimeOffset ClockIn,DateTimeOffset ClockOut,string Reason,long ActorId,string RecordedUtc);
-public sealed record AttendanceReviewRow(long Id,long EmployeeId,string Employee,DateTimeOffset OriginalIn,DateTimeOffset? OriginalOut,DateTimeOffset ClockIn,DateTimeOffset? ClockOut,long? CorrectionId,string EntrySource="Clock",string State="Closed",string? ManualReason=null,long? OriginalActorId=null,string? ManualRecordedUtc=null);
+public sealed record AttendanceCorrection(long Id,long SessionId,DateTimeOffset ClockIn,DateTimeOffset ClockOut,string Reason,long ActorId,string RecordedUtc)
+{
+ public string ClockInLocal=>AttendanceLocalTime.Format(ClockIn,TimeZoneInfo.Local);
+ public string ClockOutLocal=>AttendanceLocalTime.Format(ClockOut,TimeZoneInfo.Local);
+}
+public sealed record AttendanceReviewRow(long Id,long EmployeeId,string Employee,DateTimeOffset OriginalIn,DateTimeOffset? OriginalOut,DateTimeOffset ClockIn,DateTimeOffset? ClockOut,long? CorrectionId,string EntrySource="Clock",string State="Closed",string? ManualReason=null,long? OriginalActorId=null,string? ManualRecordedUtc=null)
+{
+ public string OriginalInLocal=>AttendanceLocalTime.Format(OriginalIn,TimeZoneInfo.Local);
+ public string OriginalOutLocal=>OriginalOut.HasValue?AttendanceLocalTime.Format(OriginalOut.Value,TimeZoneInfo.Local):"Missing";
+ public string ClockInLocal=>AttendanceLocalTime.Format(ClockIn,TimeZoneInfo.Local);
+ public string ClockOutLocal=>ClockOut.HasValue?AttendanceLocalTime.Format(ClockOut.Value,TimeZoneInfo.Local):"Open";
+}
 public sealed record AttendanceVoid(long SessionId,long? CorrectionId,string Reason,long ActorId,string RecordedUtc);
 public sealed partial class LocalPractice
 {
@@ -50,6 +60,17 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction();RequireWorkCorrection(c,t);DateRange(start,end,366);
   var a=new DateTimeOffset(start.ToDateTime(TimeOnly.MinValue),TimeSpan.Zero).ToUnixTimeSeconds();var b=new DateTimeOffset(end.ToDateTime(TimeOnly.MaxValue),TimeSpan.Zero).ToUnixTimeSeconds();
+  return ReadAttendanceReviewInterval(c,t,a,b);
+ }
+ public IReadOnlyList<AttendanceReviewRow> ReadLocalAttendanceReview(DateOnly start,DateOnly end)
+ {
+  using var c=Open();using var t=c.BeginTransaction();RequireWorkCorrection(c,t);DateRange(start,end,366);
+  var a=new DateTimeOffset(start.ToDateTime(TimeOnly.MinValue,DateTimeKind.Local)).ToUnixTimeSeconds();
+  var b=new DateTimeOffset(end.ToDateTime(TimeOnly.MaxValue,DateTimeKind.Local)).ToUnixTimeSeconds();
+  return ReadAttendanceReviewInterval(c,t,a,b);
+ }
+ private IReadOnlyList<AttendanceReviewRow> ReadAttendanceReviewInterval(SqliteConnection c,SqliteTransaction t,long a,long b)
+ {
   using var q=Command(c,t,@"SELECT a.id,a.employee_id,trim(e.first_name||' '||e.last_name),a.original_in,a.original_out,a.clock_in,a.clock_out,a.correction_id,a.entry_source,a.state,a.manual_reason,a.actor_id,a.manual_recorded_utc FROM attendance_history a JOIN employees e ON e.id=a.employee_id WHERE (a.clock_in<=$b AND (a.clock_out IS NULL OR a.clock_out>=$a)) OR (a.original_in<=$b AND coalesce(a.original_out,CASE WHEN a.clock_out IS NULL THEN 9223372036854775807 ELSE a.original_in END)>=$a) ORDER BY a.clock_in DESC,a.id DESC LIMIT 501",("$a",a),("$b",b));
   using var r=q.ExecuteReader();var rows=new List<AttendanceReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow attendance review date range.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),AttendanceTime(r,3),OptionalAttendanceTime(r,4),AttendanceTime(r,5),OptionalAttendanceTime(r,6),ReadOptionalId(r,7),r.GetString(8),r.GetString(9),ReadCategory(r,10),ReadOptionalId(r,11),ReadCategory(r,12)));}return rows.AsReadOnly();
  }
@@ -57,6 +78,16 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction();RequireWorkCorrection(c,t);
   if(Scalar(c,t,"SELECT id FROM employee_attendance WHERE id=$i",("$i",session))==null)throw new ArgumentException("Attendance session unavailable.");
+  return ReadAttendanceCorrections(c,t,session);
+ }
+ public IReadOnlyList<AttendanceCorrection> ReadMyAttendanceCorrections(long session)
+ {
+  using var c=Open();using var t=c.BeginTransaction();var employee=OwnEmployee(c,t);
+  if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM employee_attendance WHERE id=$i AND employee_id=$e",("$i",session),("$e",employee)))!=1)throw new ArgumentException("Own attendance session unavailable.");
+  return ReadAttendanceCorrections(c,t,session);
+ }
+ private IReadOnlyList<AttendanceCorrection> ReadAttendanceCorrections(SqliteConnection c,SqliteTransaction t,long session)
+ {
   using var q=Command(c,t,"SELECT id,session_id,clock_in,clock_out,reason,actor_id,recorded_utc FROM attendance_corrections WHERE session_id=$i ORDER BY id DESC LIMIT 501",("$i",session));using var r=q.ExecuteReader();var rows=new List<AttendanceCorrection>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Attendance history exceeds development limit.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),AttendanceTime(r,2),AttendanceTime(r,3),r.GetString(4),r.GetInt64(5),r.GetString(6)));}return rows.AsReadOnly();
  }
  public AttendanceCorrection CorrectAttendance(long session,long? expectedCorrection,DateTimeOffset clockIn,DateTimeOffset clockOut,string reason,bool confirmed)
