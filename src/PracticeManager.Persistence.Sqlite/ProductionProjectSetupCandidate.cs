@@ -30,7 +30,7 @@ public sealed partial class LocalPractice
   {
    actor=Require(c,t,"Projects.Setup");RequireProjectView(c,t);
    var p=ProjectRow(c,t,project);ActiveClient(c,t,p.Client);
-   settings=LoadFolderPreferences();
+   settings=LoadFolderPreferences(c,t);
    if(expectedPreferences.HasValue&&settings.Revision!=expectedPreferences.Value)throw new ArgumentException("Folder preferences changed. Retry from project folder settings.");
    if(automatic&&(!settings.Automatic||p.State!="Active"||!ConflictCleared(c,t,project)))throw new ArgumentException("Automatic setup requires current authorized active project.");
    var allowed=settings.Template.Select(x=>x.Name).ToHashSet(StringComparer.Ordinal);
@@ -48,7 +48,7 @@ public sealed partial class LocalPractice
   var current=ProjectRow(connection,transaction,project);ActiveClient(connection,transaction,current.Client);
   if(current.Number!=number||current.State is not ("Pending" or "Active")||OperationalState(connection,transaction,project)=="OperationalClosed")
    throw new ArgumentException("Project changed before folder setup.");
-  var latest=LoadFolderPreferences();
+  var latest=LoadFolderPreferences(connection,transaction);
   if(latest.Revision!=settings.Revision||latest.Automatic!=settings.Automatic||!latest.Template.SequenceEqual(settings.Template))throw new ArgumentException("Folder preferences changed; reload.");
   if(automatic&&(!latest.Automatic||current.State!="Active"||!ConflictCleared(connection,transaction,project)))throw new ArgumentException("Automatic setup requires current authorized active project.");
   var result=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(layout,identity,number,frozen,latest.Template);
