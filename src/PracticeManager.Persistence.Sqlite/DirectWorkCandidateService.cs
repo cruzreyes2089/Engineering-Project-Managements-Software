@@ -5,7 +5,8 @@ namespace PracticeManager.Persistence;
 // Internal synthetic schema-52 service; no installed or public UI entry point.
 internal sealed record DirectWorkChoice(long AccessId,long ProjectId,string ProjectNumber,long? ScopeChangeId,DateOnly From,DateOnly? Through);
 internal sealed record DirectTimeInput(Guid OperationKey,long AccessId,string Activity,DateOnly Date,int Minutes,string Description);
-internal sealed record DirectTimeRow(long SubmissionId,long ProjectId,string Activity,DateOnly Date,int Minutes,string ReviewState,string Classification);
+internal sealed record DirectTimeRow(long SubmissionId,long ProjectId,string Activity,DateOnly Date,int Minutes,string ReviewState);
+internal sealed record DirectReviewRow(long SubmissionId,string ProjectNumber,string Employee,string Activity,DateOnly Date,int Minutes,string Description,string ReviewState,string? Classification);
 public sealed partial class LocalPractice
 {
  void RequireDirectLedgerCandidate(SqliteConnection c,SqliteTransaction t)
@@ -64,10 +65,23 @@ public sealed partial class LocalPractice
   Exec(c,t,@"INSERT INTO work_submissions(operation_key,employee_id,direct_activity_id,kind,work_date,minutes,description,submitted_by,submitted_utc) VALUES($k,$e,$i,'Time',$d,$m,$n,$a,$u)",("$k",key),("$e",employee),("$i",target),("$d",date),("$m",input.Minutes),("$n",note),("$a",actor),("$u",UtcNow()));
   var id=Last(c,t);Audit(c,t,actor,"SubmitDirectTime","WorkSubmission",id);t.Commit();return id;
  }
+ // Review and billing projections deliberately remain separately permissioned.
+ internal IReadOnlyList<DirectReviewRow> ReadDirectReviewCandidate(DateOnly start,DateOnly end,bool pendingOnly=true)
+  =>ReadDirectReviewerRows(start,end,pendingOnly,false);
+ internal IReadOnlyList<DirectReviewRow> ReadDirectBillingCandidate(DateOnly start,DateOnly end,bool pendingOnly=true)
+  =>ReadDirectReviewerRows(start,end,pendingOnly,true);
+ IReadOnlyList<DirectReviewRow> ReadDirectReviewerRows(DateOnly start,DateOnly end,bool pendingOnly,bool billing)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireDirectLedgerCandidate(c,t);RequireWorkReview(c,t,billing?"Billing.Classify":"Work.Review");DateRange(start,end,366);
+  var classification=billing?"s.classification":"NULL";
+  var filter=billing?" AND s.review_state='Approved' AND ($pending=0 OR s.classification='Unclassified')":" AND ($pending=0 OR s.review_state='Submitted')";
+  using var q=Command(c,t,"SELECT s.submission_id,p.project_no,trim(e.first_name||' '||e.last_name),s.activity,s.work_date,s.minutes,s.description,s.review_state,"+classification+" FROM direct_work_common_ledger s JOIN projects p ON p.id=s.project_id JOIN employees e ON e.id=s.employee_id WHERE s.target_kind='DirectActivity' AND s.work_date BETWEEN $s AND $d"+filter+" ORDER BY s.work_date,s.submission_id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",pendingOnly?1:0));
+  using var r=q.ExecuteReader();var rows=new List<DirectReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),r.GetInt32(5),r.GetString(6),r.GetString(7),ReadCategory(r,8)));}return rows.AsReadOnly();
+ }
  internal IReadOnlyList<DirectTimeRow> ReadOwnDirectTimeCandidate(DateOnly start,DateOnly end)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireDirectLedgerCandidate(c,t);var employee=OwnEmployee(c,t);DateRange(start,end,366);
-  using var q=Command(c,t,"SELECT submission_id,project_id,activity,work_date,minutes,review_state,classification FROM direct_work_common_ledger WHERE employee_id=$e AND target_kind='DirectActivity' AND work_date BETWEEN $s AND $d ORDER BY work_date DESC,submission_id DESC LIMIT 501",("$e",employee),("$s",PlanDate(start)),("$d",PlanDate(end)));
-  using var r=q.ExecuteReader();var rows=new List<DirectTimeRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),ReadPlanDate(r.GetString(3)),r.GetInt32(4),r.GetString(5),r.GetString(6)));}return rows.AsReadOnly();
+  using var q=Command(c,t,"SELECT submission_id,project_id,activity,work_date,minutes,review_state FROM direct_work_common_ledger WHERE employee_id=$e AND target_kind='DirectActivity' AND work_date BETWEEN $s AND $d ORDER BY work_date DESC,submission_id DESC LIMIT 501",("$e",employee),("$s",PlanDate(start)),("$d",PlanDate(end)));
+  using var r=q.ExecuteReader();var rows=new List<DirectTimeRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),ReadPlanDate(r.GetString(3)),r.GetInt32(4),r.GetString(5)));}return rows.AsReadOnly();
  }
 }
