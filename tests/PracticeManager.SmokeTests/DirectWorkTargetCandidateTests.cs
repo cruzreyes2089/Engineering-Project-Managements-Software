@@ -315,6 +315,26 @@ internal static class DirectWorkTargetCandidateTests
    q.CommandText=$"SELECT count(*) FROM overhead_time WHERE operation_key='{draftOffice.OperationKey:D}' AND minutes=60";
    check(Convert.ToInt64(q.ExecuteScalar())==1,"saved draft submission creates exactly one office fact");
   }
+  var directExpenseInput=new DirectExpenseInput(Guid.NewGuid(),newAccess,"Project travel",day,150m,"Travel","Synthetic receipt");
+  Denied(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput),"signed-out user cannot submit direct expenses");
+  check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"direct expense service employee login");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{Amount=0}),"service refuses zero direct expense");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{Amount=1.001m}),"service refuses fractional cents");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{Category="Unknown"}),"service refuses unknown expense category");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{Date=day.AddDays(1)}),"service refuses future direct expense");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{AccessId=long.MaxValue}),"service refuses unavailable project access");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{OperationKey=draftOffice.OperationKey}),"expense cannot reuse office time operation key");
+  var submittedExpenseId=worker.SubmitDirectExpenseRehearsal(directExpenseInput);
+  check(worker.SubmitDirectExpenseRehearsal(directExpenseInput)==submittedExpenseId,"exact direct expense retry preserves original record");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{Amount=151m}),"changed expense operation intent rejected");
+  Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{OperationKey=Guid.NewGuid()},submittedExpenseId),"unreviewed expense cannot be replaced");
+  worker.Logout();
+  using(var directExpenseDb=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+  {
+   directExpenseDb.Open();using var q=directExpenseDb.CreateCommand();
+   q.CommandText=$"SELECT count(*) FROM direct_work_common_ledger WHERE submission_id={submittedExpenseId} AND project_id={active} AND kind='Expense' AND minutes IS NULL AND amount_cents=15000 AND review_state='Submitted' AND classification='Unclassified'";
+   check(Convert.ToInt64(q.ExecuteScalar())==1,"service direct expense remains separate from time and awaits review and classification");
+  }
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject schema-54 rehearsal");}catch(InvalidOperationException){check(true,"ordinary startup rejects unqualified direct expense schema");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
   standard.QualifyInitialFirmComplianceMode("Standard",true);standard.Logout();
