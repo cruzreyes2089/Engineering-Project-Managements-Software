@@ -24,7 +24,7 @@ internal sealed class EmployeeRequestsWindow:Window
    WorkWindowFields.Button(bar,"Refresh",()=>Run(Refresh));DockPanel.SetDock(bar,Dock.Top);p.Children.Add(bar);p.Children.Add(grid);return p;
   }
   WorkWindowFields.Columns(schedules,("Requested effective date","Effective"),("First cycle Monday","Anchor"),("Schedule hours","Hours"),("Daily hours (Mon–Sun)","Daily"),("Status","State"),("Decision comments","Note"));
-  WorkWindowFields.Columns(leave,("Leave type","Category"),("Start","Start"),("End","End"),("Estimated hours","Hours"),("Status","State"),("Comments","Note"));
+  WorkWindowFields.Columns(leave,("Requested type","Category"),("Reason","Reason"),("Start","Start"),("End","End"),("Estimated hours","Hours"),("Status","State"),("Pay review","Pay"),("Protection review","Protection"),("Comments","Note"),("Review basis","Basis"));
   if(employee==null)
   {
    tabs.Items.Add(new TabItem{Header="Schedule changes",Content=Page(schedules,("Request schedule change",NewSchedule),("Withdraw",WithdrawSchedule))});
@@ -33,7 +33,7 @@ internal sealed class EmployeeRequestsWindow:Window
   else
   {
    tabs.Items.Add(new TabItem{Header="Schedule changes",Content=Page(schedules,("Approve schedule",()=>DecideSchedule(true)),("Decline",()=>DecideSchedule(false)))});
-   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Acknowledge request",AcknowledgeLeave))});
+   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Acknowledge request",AcknowledgeLeave),("Review pay and protection",ReviewLeave))});
   }
   root.Children.Add(tabs);Content=root;Run(Refresh);
  }
@@ -62,6 +62,7 @@ internal sealed class EmployeeRequestsWindow:Window
  {
   public string Category=>Request.Input.Category;public DateOnly Start=>Request.Input.Start;public DateOnly End=>Request.Input.End;
   public decimal? Hours=>Request.EstimatedHours;public string State=>Request.State;public string Note=>Request.DecisionNote;
+  public string Reason=>Request.Input.Reason??"";public string Pay=>Request.PayReview;public string Protection=>Request.ProtectionReview;public string Basis=>Request.ReviewNote;
  }
  ScheduleChangeRequest SelectedSchedule()=>schedules.SelectedItem is ScheduleDisplay x?x.Request:throw new ArgumentException("Select a schedule request.");
  EmployeeLeaveRequest SelectedLeave()=>leave.SelectedItem is LeaveDisplay x?x.Request:throw new ArgumentException("Select a leave request.");
@@ -98,9 +99,10 @@ internal sealed class EmployeeRequestsWindow:Window
   var category=new ComboBox{ItemsSource=LocalPractice.LeaveRequestCategories,SelectedIndex=0};
   var start=new DatePicker{SelectedDate=DateTime.Today};var end=new DatePicker{SelectedDate=DateTime.Today};
   var partial=new TextBox{MaxLength=12};
-  Field(p,"Leave category",category);Field(p,"Start date",start);Field(p,"End date",end);Field(p,"Partial-day hours (optional, one date only)",partial);
-  p.Children.Add(new TextBlock{Text="Full-day estimates use assigned availability. Past notices and unknown schedules can be recorded. Do not enter medical information.",TextWrapping=TextWrapping.Wrap});
-  var key=Guid.NewGuid();SaveAction(w,p,"Submit request",()=>service.RequestMyLeave(new(key,(string)category.SelectedItem,WorkWindowFields.Day(start),WorkWindowFields.Day(end),string.IsNullOrWhiteSpace(partial.Text)?null:WorkWindowFields.DecimalMinutes(partial.Text))));
+  var reason=new ComboBox{ItemsSource=new[]{"Not specified"}.Concat(LocalPractice.LeaveRequestReasons).ToArray(),SelectedIndex=0};
+  Field(p,"Requested leave type",category);Field(p,"Reason (optional)",reason);Field(p,"Start date",start);Field(p,"End date",end);Field(p,"Partial-day hours (optional, one date only)",partial);
+  p.Children.Add(new TextBlock{Text="Full-day estimates use assigned availability. Past notices and unknown schedules can be recorded. Requested type does not determine pay or legal protection. Private reasons may be discussed separately; do not enter medical details.",TextWrapping=TextWrapping.Wrap});
+  var key=Guid.NewGuid();SaveAction(w,p,"Submit request",()=>service.RequestMyLeave(new(key,(string)category.SelectedItem,WorkWindowFields.Day(start),WorkWindowFields.Day(end),string.IsNullOrWhiteSpace(partial.Text)?null:WorkWindowFields.DecimalMinutes(partial.Text),reason.SelectedIndex>0?(string)reason.SelectedItem:null)));
   if(w.ShowDialog()==true)Refresh();
  }
  void DecideSchedule(bool approve)
@@ -117,4 +119,17 @@ internal sealed class EmployeeRequestsWindow:Window
   p.Children.Add(new TextBlock{Text="Record receipt and scheduling review. This is not a denial, entitlement decision, or automatic payroll deduction.",TextWrapping=TextWrapping.Wrap});
   Field(p,"Acknowledgment comments (no medical details)",note);SaveAction(w,p,"Acknowledge",()=>service.AcknowledgeEmployeeLeave(employee!.Id,x.Id,note.Text));if(w.ShowDialog()==true)Refresh();
  }
+ void ReviewLeave()
+ {
+  var x=SelectedLeave();if(x.State!="Acknowledged")throw new ArgumentException("Acknowledge the request first.");
+  var p=new StackPanel{Margin=new Thickness(16)};var w=Dialog("Review leave pay and protection",p);
+  p.Children.Add(new TextBlock{Text="Review applicable law and company policy independently of the requested type. Record Needs review if uncertain. This does not deny time off, deduct balances, or calculate payroll.",TextWrapping=TextWrapping.Wrap});
+  var pay=new ComboBox{ItemsSource=LocalPractice.LeavePayReviewChoices,SelectedItem=x.PayReview};
+  var protection=new ComboBox{ItemsSource=LocalPractice.LeaveProtectionReviewChoices,SelectedItem=x.ProtectionReview};
+  var note=new TextBox{MaxLength=1000,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Height=90};
+  Field(p,"Pay treatment",pay);Field(p,"Legal protection",protection);Field(p,"Review basis (no medical details)",note);
+  SaveAction(w,p,"Record review",()=>service.RecordEmployeeLeaveReview(employee!.Id,x.Id,x.ReviewRevision,(string)pay.SelectedItem,(string)protection.SelectedItem,note.Text));
+  if(w.ShowDialog()==true)Refresh();
+ }
+
 }
