@@ -290,7 +290,7 @@ internal static class ProductionStorageBoundaryTests
    firstRun.Service.BootstrapConfiguredFirm("Independent synthetic firm","owner",pw,"ENG","Standard");
    check(firstRun.Service.Login("owner",pw)&&firstRun.Service.FirmName()=="Independent synthetic firm","first-run retains operator-supplied company and credentials");
    firstRun.Service.Logout();
-   Refuse(()=>firstRun.Service.ReadManagedBackupDestination(),"signed-out session cannot inspect protected backup destination");
+   try{_=firstRun.Service.ReadManagedBackupDestination();throw new Exception("FAIL: signed-out backup location");}catch(UnauthorizedAccessException){check(true,"signed-out session cannot inspect protected backup destination");}
    var startupDatabase=Path.Combine(startupData,"practice.db");
    var startupBytes=File.ReadAllBytes(startupDatabase);
    Refuse(()=>ProductionWorkspaceStartupCandidate.CreateNew(startupProfile,startupProjects,startupBackups),"existing fixed profile cannot be reinitialized");
