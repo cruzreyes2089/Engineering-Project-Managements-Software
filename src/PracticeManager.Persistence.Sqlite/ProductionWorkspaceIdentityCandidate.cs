@@ -28,7 +28,7 @@ internal static class ProductionWorkspaceIdentityCandidate
   if(tx==null){using var read=c.BeginTransaction(deferred:true);VerifyQualifiedLayout(c,read);return;}
   var app=(int)Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"));
   if(app is not (ApplicationId or RecoveryApplicationId))throw new ArgumentException("Qualified workspace identity required.");
-  DirectWorkLedgerMigrationCandidate.Verify(c,tx,app);ProposalIntakeMigrationCandidate.Verify(c,tx,app);
+  DirectWorkTargetMigrationCandidate.VerifyObjects(c,tx);DirectWorkLedgerMigrationCandidate.Verify(c,tx,app);ProposalIntakeMigrationCandidate.Verify(c,tx,app);
   var table=Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM sqlite_schema WHERE name='firm_compliance_policy' AND type='table'"));
   var events=Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action IN ('InitializeFirmComplianceStandard','InitializeFirmComplianceEnhanced')"));
   if(table==0&&events==0)return;

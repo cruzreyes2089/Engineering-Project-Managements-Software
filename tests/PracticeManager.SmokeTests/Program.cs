@@ -27,6 +27,7 @@ try{
  }
  DevelopmentWorkspaceTests.Run(Path.GetDirectoryName(path)!,Check);
  ProductionStorageBoundaryTests.Run(Path.GetDirectoryName(path)!,Check);
+ InstalledSchema53Tests.Run(Path.GetDirectoryName(path)!,pw,Check);
  InstalledProgramBoundaryTests.Run(Path.GetDirectoryName(path)!,Check);
  var s=new LocalPractice(path);
  // Inspect actual private application connection, not an independently configured test connection.

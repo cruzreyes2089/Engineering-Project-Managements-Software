@@ -52,15 +52,19 @@ internal static class DirectWorkTargetMigrationCandidate
  internal static void Verify(SqliteConnection c,SqliteTransaction t)
  {
   if(Count(c,t,"PRAGMA user_version")!=Version||Count(c,t,"PRAGMA application_id")!=0)throw new ArgumentException("Direct work candidate identity required.");
-  foreach(var (name,sql) in Objects())
-  {
-   using var q=Q(c,t,"SELECT sql FROM sqlite_schema WHERE name=$n");q.Parameters.AddWithValue("$n",name);
-   if(q.ExecuteScalar() is not string actual||actual!=sql)throw new InvalidOperationException("Direct work layout mismatch.");
-  }
+  VerifyObjects(c,t);
   if(Count(c,t,"SELECT count(*) FROM direct_work_legacy_submission_projection")!=Count(c,t,"SELECT count(*) FROM work_submissions")||
      Count(c,t,"SELECT coalesce(sum(minutes),0) FROM direct_work_legacy_submission_projection")!=Count(c,t,"SELECT coalesce(sum(minutes),0) FROM work_submissions")||
      Count(c,t,"SELECT coalesce(sum(amount_cents),0) FROM direct_work_legacy_submission_projection")!=Count(c,t,"SELECT coalesce(sum(amount_cents),0) FROM work_submissions"))
    throw new InvalidOperationException("Existing work ledger projection changed.");
   using var fk=Q(c,t,"PRAGMA foreign_key_check");using var rows=fk.ExecuteReader();if(rows.Read())throw new InvalidOperationException("Direct work foreign-key integrity failed.");
+ }
+ internal static void VerifyObjects(SqliteConnection c,SqliteTransaction t)
+ {
+  foreach(var (name,sql) in Objects())
+  {
+   using var q=Q(c,t,"SELECT sql FROM sqlite_schema WHERE name=$n");q.Parameters.AddWithValue("$n",name);
+   if(q.ExecuteScalar() is not string actual||actual!=sql)throw new InvalidOperationException("Direct work layout mismatch.");
+  }
  }
 }

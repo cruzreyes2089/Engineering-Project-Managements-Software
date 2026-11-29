@@ -29,6 +29,7 @@ public sealed partial class LocalPractice
   productionFixtureLayout=layout;productionFixtureIdentity=expectedIdentity;
   connectionString=new SqliteConnectionStringBuilder{DataSource=layout.DatabasePath,ForeignKeys=true,DefaultTimeout=10,Pooling=false,Mode=SqliteOpenMode.ReadWrite}.ToString();
   using var c=Open();
+  if(qualified&&Convert.ToInt64(Scalar(c,null,"PRAGMA user_version"))!=53)throw new ArgumentException("Exact upgraded schema required.");
  }
  // The desktop calls this only for a resolver-identified new default DEV
  // directory. Reserve the database name exclusively before SQLite opens it.
