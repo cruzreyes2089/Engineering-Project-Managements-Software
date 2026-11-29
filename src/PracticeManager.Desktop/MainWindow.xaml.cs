@@ -263,11 +263,13 @@ public partial class MainWindow : Window
 
   var automatic=new CheckBox{Content="Automatically create folders when projects are authorized to start",IsChecked=settings.Automatic};
   content.Children.Add(automatic);
+  var byYear=new CheckBox{Content="Organize new project folders by assigned project year (recommended)",IsChecked=settings.OrganizeByYear};content.Children.Add(byYear);
+  content.Children.Add(new TextBlock{Text="Example: Projects\\2026\\26-0001. Existing project folder locations remain unchanged.",TextWrapping=TextWrapping.Wrap});
   content.Children.Add(new TextBlock{Text="Preferred folder names — one per line. Existing folders are never renamed or deleted.",TextWrapping=TextWrapping.Wrap});
   var names=new TextBox{AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Height=170,Text=string.Join("\n",settings.Template.Where(x=>x.IncludedByDefault).Select(x=>x.Name))};content.Children.Add(names);
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var buttons=new WrapPanel();
   var defaults=new Button{Content="Use suggested names"};defaults.Click+=(_,_)=>names.Text=string.Join("\n",ProjectFolderTemplate.Defaults.Where(x=>x.IncludedByDefault).Select(x=>x.Name));buttons.Children.Add(defaults);
-  var save=new Button{Content="Save folder preferences"};save.Click+=(_,_)=>Run(()=>{try{var template=names.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>new ProjectFolderTemplateItem(x.Trim(),true)).Where(x=>x.Name.Length>0).ToArray();settings=S.SaveConfiguredFolderPreferences(settings.Revision,automatic.IsChecked==true,template);feedback.Text="Folder preferences saved. Applies to future provisioning; existing files remain unchanged.";}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Folder settings not confirmed. Reopen this page before retrying.";}});buttons.Children.Add(save);
+  var save=new Button{Content="Save folder preferences"};save.Click+=(_,_)=>Run(()=>{try{var template=names.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>new ProjectFolderTemplateItem(x.Trim(),true)).Where(x=>x.Name.Length>0).ToArray();settings=S.SaveConfiguredFolderPreferences(settings.Revision,automatic.IsChecked==true,template,byYear.IsChecked==true);feedback.Text="Folder preferences saved. Applies to future provisioning; existing files remain unchanged.";}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Folder settings not confirmed. Reopen this page before retrying.";}});buttons.Children.Add(save);
   content.Children.Add(buttons);content.Children.Add(feedback);
   panel.Children.Add(new Expander{Header="Project folder settings",Content=content,Margin=new Thickness(0,12,0,4)});
   var library=new StackPanel{Margin=new Thickness(4)};
