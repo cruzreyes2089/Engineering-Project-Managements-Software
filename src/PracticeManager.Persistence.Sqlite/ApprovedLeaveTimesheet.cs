@@ -91,6 +91,10 @@ public sealed partial class LocalPractice
  public IReadOnlyList<TimesheetLeaveDay> ReadMyTimesheetLeave(DateOnly monday)
  {
   ValidateDraftWeek(monday);using var c=Open();using var t=c.BeginTransaction(deferred:true);var employee=OwnEmployee(c,t);
+  return ReadTimesheetLeave(c,t,employee,monday);
+ }
+ private IReadOnlyList<TimesheetLeaveDay> ReadTimesheetLeave(SqliteConnection c,SqliteTransaction t,long employee,DateOnly monday)
+ {
   var requests=ReadLeaveRequests(c,t,employee);var byId=requests.ToDictionary(x=>x.Id);
   var plans=ReadApprovedLeavePlans(c,t,employee,requests);
   var actual=ReadLeaveUsage(c,t,employee).ToDictionary(x=>(x.Input.RequestId,x.Input.Date));
