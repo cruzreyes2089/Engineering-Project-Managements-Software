@@ -97,7 +97,7 @@ internal sealed class ProjectPlanningPage:UserControl
  {
   var task=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.");
   var rows=service.ReadTaskReopenHistory(project,task.Id);
-  MessageBox.Show(owner,rows.Count==0?"No reopening recorded.":string.Join("\n\n",rows.Select(x=>$"Completed revision {x.CompletedRevision} | Actor {x.ActorId} | {x.RecordedUtc}\n{x.Reason}")),"Task reopening history");
+  MessageBox.Show(owner,rows.Count==0?"No reopening recorded.":string.Join("\n\n",rows.Select(x=>$"Completed revision {x.CompletedRevision} | Actor {x.ActorId} | {LocalTimestampConverter.Display(x.RecordedUtc)}\n{x.Reason}")),"Task reopening history");
  }
  void CancelTask()
  {
@@ -112,7 +112,7 @@ internal sealed class ProjectPlanningPage:UserControl
  {
   var x=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.");
   var evidence=service.ReadTaskCancellation(project,x.Id)??throw new ArgumentException("No cancellation recorded.");
-  MessageBox.Show(owner,$"Task: {x.Title}\nPlan revision: {evidence.PlanRevision}\nRecorded by ID: {evidence.ActorId}\nUTC: {evidence.RecordedUtc}\nReason: {evidence.Reason}","Cancellation evidence");
+  MessageBox.Show(owner,$"Task: {x.Title}\nPlan revision: {evidence.PlanRevision}\nRecorded by ID: {evidence.ActorId}\nRecorded (local): {LocalTimestampConverter.Display(evidence.RecordedUtc)}\nReason: {evidence.Reason}","Cancellation evidence");
  }
  void DiscontinueTask()
  {
@@ -127,7 +127,7 @@ internal sealed class ProjectPlanningPage:UserControl
  {
   var x=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.");
   var evidence=service.ReadTaskDiscontinuation(project,x.Id)??throw new ArgumentException("No discontinuation recorded.");
-  MessageBox.Show(owner,$"Task: {x.Title}\nRevision: {evidence.TaskRevision}\nStop date: {evidence.StoppedOn:yyyy-MM-dd}\nRecorded by ID: {evidence.ActorId}\nUTC: {evidence.RecordedUtc}\nReason: {evidence.Reason}","Discontinuation evidence");
+  MessageBox.Show(owner,$"Task: {x.Title}\nRevision: {evidence.TaskRevision}\nStop date: {evidence.StoppedOn:yyyy-MM-dd}\nRecorded by ID: {evidence.ActorId}\nRecorded (local): {LocalTimestampConverter.Display(evidence.RecordedUtc)}\nReason: {evidence.Reason}","Discontinuation evidence");
  }
  ComboBox SuggestedName(StackPanel p,string label,string value,IReadOnlyList<string> suggestions)
  {
