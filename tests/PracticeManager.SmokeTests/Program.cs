@@ -173,6 +173,7 @@ try{
  BudgetAcceptanceStartupTests.Run(Path.GetDirectoryName(path)!,pw,Check);
  DocumentAcceptanceStartupTests.Run(Path.GetDirectoryName(path)!,pw,Check);
  await WorkEntriesTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"work-entries.db"),pw,Check);
+ DirectWorkTargetCandidateTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"direct-work-candidate.db"),Path.Combine(Path.GetDirectoryName(path)!,"direct-work-standard-candidate.db"),pw,Check);
  ProjectEvidenceTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"project-evidence.db"),pw,Check);
  await InvoiceDraftTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"invoice-drafts.db"),pw,Check);
  RecoveryCopyTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"recovery-source.db"),pw,Check);
