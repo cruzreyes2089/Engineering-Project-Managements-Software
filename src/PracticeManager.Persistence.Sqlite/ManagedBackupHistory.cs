@@ -4,7 +4,7 @@ using PracticeManager.Core;
 
 namespace PracticeManager.Persistence;
 
-public sealed record ManagedBackupReceipt(string Format,string Workspace,string FileName,string Sha256,long Bytes,DateTimeOffset CreatedUtc,string? WorkflowSha256=null);
+public sealed record ManagedBackupReceipt(string Format,string Workspace,string FileName,string Sha256,long Bytes,DateTimeOffset CreatedUtc,string? WorkflowSha256=null,bool Automatic=false,string RetirementState="Active");
 
 public sealed partial class LocalPractice
 {
@@ -39,6 +39,7 @@ public sealed partial class LocalPractice
   if(receipt.Format!=ManagedBackupFormat||receipt.Workspace!=productionFixtureIdentity||
      receipt.FileName==null||!ManagedBackupName.IsMatch(receipt.FileName)||
      receipt.Sha256==null||!ManagedHash.IsMatch(receipt.Sha256)||
+     receipt.RetirementState!="Active"||
      (receipt.WorkflowSha256!=null&&!ManagedHash.IsMatch(receipt.WorkflowSha256))||
      receipt.Bytes<512||receipt.Bytes>4L*1024*1024*1024||
      receipt.CreatedUtc.Offset!=TimeSpan.Zero||receipt.CreatedUtc==default||
@@ -49,7 +50,7 @@ public sealed partial class LocalPractice
  {
   var actor=RequireManagedBackupAccess();var generation=sessionGeneration;
   var directory=ManagedReceiptDirectory(false);
-  if(directory==null)return Array.Empty<ManagedBackupReceipt>();
+  if(directory==null)return ReadBackupRetirementStates(Array.Empty<ManagedBackupReceipt>());
   var receipts=new List<ManagedBackupReceipt>();var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
   foreach(var entry in Directory.EnumerateFileSystemEntries(directory))
   {
@@ -66,9 +67,10 @@ public sealed partial class LocalPractice
    receipts.Add(receipt);
   }
   if(generation!=sessionGeneration||RequireManagedBackupAccess()!=actor)throw new UnauthorizedAccessException();
-  return Array.AsReadOnly(receipts.OrderByDescending(r=>r.CreatedUtc).ThenBy(r=>r.FileName,StringComparer.Ordinal).ToArray());
+  return ReadBackupRetirementStates(receipts.OrderByDescending(r=>r.CreatedUtc).ThenBy(r=>r.FileName,StringComparer.Ordinal).ToArray());
  }
- public ManagedBackupReceipt CreateManagedBackup()
+ public ManagedBackupReceipt CreateManagedBackup()=>CreateManagedBackupCore(false);
+ ManagedBackupReceipt CreateManagedBackupCore(bool automatic)
  {
   var actor=RequireManagedBackupAccess();var generation=sessionGeneration;
   var history=ReadManagedBackupHistory();
@@ -76,7 +78,7 @@ public sealed partial class LocalPractice
   var directory=ManagedReceiptDirectory(true)!;
   var result=CreateConfiguredAcceptanceBackup();
   var workflowHash=CreateManagedWorkflowBundle(result);
-  var receipt=new ManagedBackupReceipt(ManagedBackupFormat,productionFixtureIdentity!,Path.GetFileName(result.Path),result.Sha256,result.Bytes,DateTimeOffset.UtcNow,workflowHash);
+  var receipt=new ManagedBackupReceipt(ManagedBackupFormat,productionFixtureIdentity!,Path.GetFileName(result.Path),result.Sha256,result.Bytes,DateTimeOffset.UtcNow,workflowHash,automatic);
   ValidateManagedReceipt(receipt);
   if(generation!=sessionGeneration||RequireManagedBackupAccess()!=actor)
    throw new UnauthorizedAccessException("Backup copy may exist; history publication not confirmed.");
@@ -94,7 +96,7 @@ public sealed partial class LocalPractice
  // administrator, unlock an expired session, or run with a substitute identity.
  public ManagedBackupReceipt? CreateManagedBackupIfDue()
  {
-  var last=ReadManagedBackupHistory().FirstOrDefault();
+  var history=ReadManagedBackupHistory();var last=history.FirstOrDefault(x=>x.RetirementState=="Active");
   if(last!=null&&DateTimeOffset.UtcNow-last.CreatedUtc<TimeSpan.FromHours(24))
   {
    var root=productionFixtureLayout!.VerifyBackupDestination();
@@ -102,9 +104,12 @@ public sealed partial class LocalPractice
    if(!WorkspaceConfidentiality.HasRestrictedFileAcl(path)||new FileInfo(path).Length!=last.Bytes)
     throw new ArgumentException("Most recent managed backup requires review.");
    if(last.WorkflowSha256!=null){var companion=LocalStoragePath.FilePath(path+".workflow.json",mustExist:true,rejectSidecars:true);if(!WorkspaceConfidentiality.HasRestrictedFileAcl(companion))throw new ArgumentException("Most recent workflow recovery bundle requires review.");}
+   if(Can("Administration.Manage")&&(history.Any(x=>x.RetirementState=="Retirement pending")||ManagedBackupRetention.Candidates(history).Count>0))throw new ArgumentException("Backup retention requires attention; no new cleanup performed.");
    return null;
   }
-  return CreateManagedBackup();
+  var replacement=CreateManagedBackupCore(true);
+  RetainManagedAutomaticBackups(replacement);
+  return replacement;
  }
  public IsolatedRestoreResult VerifyManagedBackup(string fileName)
  {
@@ -112,6 +117,7 @@ public sealed partial class LocalPractice
   if(fileName==null||!ManagedBackupName.IsMatch(fileName))throw new ArgumentException("Select a managed backup.");
   var receipt=ReadManagedBackupHistory().SingleOrDefault(r=>r.FileName==fileName)
    ??throw new ArgumentException("Original backup history record unavailable.");
+  if(receipt.RetirementState!="Active")throw new ArgumentException("This managed backup is retired or awaiting cleanup review.");
   var root=productionFixtureLayout!.VerifyBackupDestination();
   var source=Path.Combine(root,receipt.FileName);
   var workflow=receipt.WorkflowSha256==null?null:ReadManagedWorkflowBundle(source,receipt);
