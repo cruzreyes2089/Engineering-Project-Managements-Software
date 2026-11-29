@@ -7,7 +7,7 @@ internal static class DirectExpenseMigrationCandidate
 {
  internal const int Version=54;
  const string Submit="direct_work_submission_guard", Replace="direct_work_replacement_guard";
- static readonly HashSet<string> Changed=new(StringComparer.Ordinal){"trigger:"+Submit,"trigger:"+Replace};
+ static readonly HashSet<string> Changed=new(new[]{"trigger:"+Submit,"trigger:"+Replace}.Concat(WeeklyDraftSchemaCandidate.Objects),StringComparer.Ordinal);
  static SqliteCommand Q(SqliteConnection c,SqliteTransaction t,string sql){var q=c.CreateCommand();q.Transaction=t;q.CommandText=sql;return q;}
  static long Count(SqliteConnection c,SqliteTransaction t,string sql){using var q=Q(c,t,sql);return Convert.ToInt64(q.ExecuteScalar());}
  static void Exec(SqliteConnection c,SqliteTransaction t,string sql){using var q=Q(c,t,sql);q.ExecuteNonQuery();}
@@ -36,6 +36,7 @@ internal static class DirectExpenseMigrationCandidate
   var replacement=ChangeOnce(Definition(c,t,Replace),"s.kind='Time' AND NEW.kind='Time'","s.kind=NEW.kind AND NEW.kind IN ('Time','Expense')");
   Exec(c,t,"DROP TRIGGER "+Submit);Exec(c,t,submit);
   Exec(c,t,"DROP TRIGGER "+Replace);Exec(c,t,replacement);
+  WeeklyDraftSchemaCandidate.Create(c,t);
   Exec(c,t,"PRAGMA user_version=54");
   if(Definition(c,t,Submit)!=submit||Definition(c,t,Replace)!=replacement||
      DatabasePreservationWitness.Capture(c,t,Version,false,Changed)!=before)
