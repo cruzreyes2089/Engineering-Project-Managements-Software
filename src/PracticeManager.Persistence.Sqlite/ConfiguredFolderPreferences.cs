@@ -4,7 +4,9 @@ using System.Security.Cryptography;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
-public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace,IReadOnlyList<string>? Phases=null,IReadOnlyList<string>? Activities=null);
+public sealed record ProjectFolderOverride(long ProjectId,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template);
+public sealed record EffectiveProjectFolderPreferences(int Revision,bool InheritsCompany,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template);
+public sealed record ConfiguredFolderPreferences(int Revision,bool Automatic,IReadOnlyList<ProjectFolderTemplateItem> Template,string Workspace,IReadOnlyList<string>? Phases=null,IReadOnlyList<string>? Activities=null,IReadOnlyList<ProjectFolderOverride>? ProjectOverrides=null);
 public sealed partial class LocalPractice
 {
  // Preferences do not change the reviewed root or relocate any existing folder.
@@ -63,12 +65,49 @@ public sealed partial class LocalPractice
    var stored=JsonSerializer.Deserialize<ConfiguredFolderPreferences>(bytes)??throw new ArgumentException("Folder preferences record invalid.");
    if(stored.Revision!=current.Revision+1||stored.Template==null||stored.Workspace!=workspace)throw new ArgumentException("Folder preferences revision invalid.");
    _=ProjectFolderTemplate.Preview(stored.Template);
-   current=stored with{Template=Array.AsReadOnly(stored.Template.ToArray()),Phases=ReviewPlanningNames(stored.Phases??PlanningSuggestions.Phases,120),Activities=ReviewPlanningNames(stored.Activities??PlanningSuggestions.Activities,200)};
+   current=stored with{Template=Array.AsReadOnly(stored.Template.ToArray()),Phases=ReviewPlanningNames(stored.Phases??PlanningSuggestions.Phases,120),Activities=ReviewPlanningNames(stored.Activities??PlanningSuggestions.Activities,200),ProjectOverrides=ReviewProjectOverrides(stored.ProjectOverrides??Array.Empty<ProjectFolderOverride>())};
   }
   return current;
  }
  ConfiguredFolderPreferences LoadFolderPreferences(SqliteConnection c,SqliteTransaction t)
   =>ValidateWorkflowPreferenceBytes(productionFixtureIdentity??throw new UnauthorizedAccessException("Configured workspace required."),WorkflowPreferenceDigests(c,t),ReadWorkflowPreferenceBytes());
+ static IReadOnlyList<ProjectFolderOverride> ReviewProjectOverrides(IReadOnlyList<ProjectFolderOverride> input)
+ {
+  if(input.Count>500||input.Any(x=>x==null||x.ProjectId<=0||x.Template==null)||input.Select(x=>x.ProjectId).Distinct().Count()!=input.Count)
+   throw new ArgumentException("Project folder preference history requires review.");
+  var rows=new List<ProjectFolderOverride>();
+  foreach(var item in input.OrderBy(x=>x.ProjectId))
+  {
+   var template=item.Template.ToArray();_=ProjectFolderTemplate.Preview(template);
+   rows.Add(item with{Template=Array.AsReadOnly(template)});
+  }
+  return rows.AsReadOnly();
+ }
+ static EffectiveProjectFolderPreferences EffectiveFolderPreferences(ConfiguredFolderPreferences settings,long project)
+ {
+  var item=settings.ProjectOverrides?.SingleOrDefault(x=>x.ProjectId==project);
+  return item==null?new(settings.Revision,true,settings.Automatic,settings.Template):new(settings.Revision,false,item.Automatic,item.Template);
+ }
+ public EffectiveProjectFolderPreferences ReadProjectFolderPreferences(long project)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireProjectView(c,t);Require(c,t,"Projects.Setup");
+  _=ProjectRow(c,t,project);
+  return EffectiveFolderPreferences(LoadFolderPreferences(c,t),project);
+ }
+ public EffectiveProjectFolderPreferences SaveProjectFolderPreferences(long project,int expectedRevision,bool inheritCompany,bool automatic,IReadOnlyList<ProjectFolderTemplateItem> template)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireProjectView(c,t);var actor=Require(c,t,"Projects.Setup");
+  var p=ProjectRow(c,t,project);ActiveClient(c,t,p.Client);RequireOpenOperations(c,t,project);
+  if(p.State is not ("Pending" or "Active"))throw new ArgumentException("Current project required.");
+  var prior=LoadFolderPreferences(c,t);
+  if(prior.Revision!=expectedRevision||prior.Revision>=MaxWorkflowPreferenceRevisions)throw new ArgumentException("Folder settings changed. Reload.");
+  var items=(prior.ProjectOverrides??Array.Empty<ProjectFolderOverride>()).Where(x=>x.ProjectId!=project).ToList();
+  if(!inheritCompany)items.Add(new(project,automatic,template));
+  var frozen=ReviewProjectOverrides(items);
+  var next=prior with{Revision=prior.Revision+1,ProjectOverrides=frozen};
+  Audit(c,t,actor,inheritCompany?"InheritCompanyFolderPreferences":"SaveProjectFolderOverride","Project",project);
+  return EffectiveFolderPreferences(PublishWorkflowPreferences(c,t,actor,next),project);
+ }
  static IReadOnlyList<string> ReviewPlanningNames(IReadOnlyList<string> input,int maxLength)
  {
   if(input.Count is <1 or >100)throw new ArgumentException("Use 1–100 suggested names.");
@@ -120,11 +159,13 @@ public sealed partial class LocalPractice
   var dir=FolderPreferencesDirectory(true)!;
   var path=LocalStoragePath.FilePath(Path.Combine(dir,$"{next.Revision:D6}.json"),mustExist:false,mustBeNew:true,rejectSidecars:true);
   var bytes=JsonSerializer.SerializeToUtf8Bytes(next);
+  if(bytes.Length>MaxWorkflowPreferenceBytes)throw new ArgumentException("Company preference history record exceeds storage limit.");
   using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
   {stream.Write(bytes);stream.Flush(true);}
   Audit(c,t,actor,"SaveConfiguredFolderPreferences:"+Convert.ToHexString(SHA256.HashData(bytes)),"Firm",1);
   var read=LoadFolderPreferences(c,t);
   if(read.Revision!=next.Revision||read.Automatic!=next.Automatic||!read.Template.SequenceEqual(next.Template)||!read.Phases!.SequenceEqual(next.Phases??PlanningSuggestions.Phases)||!read.Activities!.SequenceEqual(next.Activities??PlanningSuggestions.Activities))throw new InvalidOperationException("Company preference readback failed.");
+  if(!JsonSerializer.SerializeToUtf8Bytes(read.ProjectOverrides??Array.Empty<ProjectFolderOverride>()).SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(next.ProjectOverrides??Array.Empty<ProjectFolderOverride>())))throw new InvalidOperationException("Project folder preference readback failed.");
   t.Commit();return read;
  }
  // Called only after start authorization commits. Failure is reported separately
@@ -137,7 +178,7 @@ public sealed partial class LocalPractice
    Require(c,t,"Projects.Setup");RequireProjectView(c,t);
    if(OperationalState(c,t,project)!="Active"||!ConflictCleared(c,t,project))throw new ArgumentException("Current authorized active project required.");
   }
-  var settings=ReadConfiguredFolderPreferences();if(!settings.Automatic)return "Automatic folder creation is disabled.";
+  var settings=ReadProjectFolderPreferences(project);if(!settings.Automatic)return "Automatic folder creation is disabled.";
   var result=SetupProductionFixtureFolders(project,settings.Template,true,settings.Revision);
   return $"Project folders ready: {result.ProjectDirectory}";
  }
