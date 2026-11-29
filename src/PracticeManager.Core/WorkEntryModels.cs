@@ -6,6 +6,8 @@ public sealed record OwnWorkSubmission(long Id,string ProjectNumber,string Task,
  public decimal? Hours=>Minutes.HasValue?Minutes.Value/60m:null;
  public long? DirectAccessId{get;init;}
  public bool IsDirectActivity=>DirectAccessId.HasValue;
+ public string? ExpenseDisplayCategory=>Kind=="Expense"&&IsDirectActivity&&string.Equals(Task,"Mileage",StringComparison.OrdinalIgnoreCase)?"Mileage":Category;
+ public decimal? ExpenseDisplayAmount=>ExpenseDisplayCategory=="Mileage"?null:Amount;
 }
 public sealed record WorkReviewRow(long Id,string Employee,string ProjectNumber,string Task,string Kind,DateOnly Date,int? Minutes,decimal? Amount,string? Category,string Description,string ReviewState,long TaskId=0,long? ReplacesId=null,long? ReplacementId=null,long? ClosureId=null,string? HistoricalReason=null,long? CurrentClosureId=null,long ProjectId=0)
 {
