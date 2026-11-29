@@ -205,6 +205,40 @@ internal static class DirectWorkTargetCandidateTests
 
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
+  // Rehearse direct expense only after completing all schema-53 service checks.
+  // This disposable fixture cannot be opened by installed startup.
+  using(var db=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
+  {
+   db.Open();DirectExpenseMigrationCandidate.Apply(db);
+   using var tx=db.BeginTransaction(deferred:false);
+   long Count(string sql){using var q=db.CreateCommand();q.Transaction=tx;q.CommandText=sql;return Convert.ToInt64(q.ExecuteScalar());}
+   void Exec(string sql){using var q=db.CreateCommand();q.Transaction=tx;q.CommandText=sql;q.ExecuteNonQuery();}
+   void Refuse(string sql,string label){try{Exec(sql);}catch(SqliteException ex) when(ex.SqliteErrorCode==19){check(true,label);return;}throw new Exception("FAIL: "+label);}
+   var target=Count($"SELECT direct_activity_id FROM work_submissions WHERE id={newDirect}");
+   var revokedTarget=Count($"SELECT direct_activity_id FROM work_submissions WHERE id={direct}");
+   var priorTime=Count($"SELECT minutes FROM combined_daily_time WHERE employee_id={employee} AND work_date='{day:yyyy-MM-dd}'");
+   var taskCount=Count("SELECT count(*) FROM project_tasks");
+   string Expense(long activity,long actor,string cents="15000",string category="'Travel'",string workDate="date('now','localtime')",string minutes="NULL",string? key=null)
+    =>$"INSERT INTO work_submissions(operation_key,employee_id,direct_activity_id,kind,work_date,minutes,amount_cents,category,description,submitted_by,submitted_utc) VALUES('{key??Guid.NewGuid().ToString("D")}',{employee},{activity},'Expense',{workDate},{minutes},{cents},{category},'Synthetic receipt reference',{actor},strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
+   check(Count("PRAGMA user_version")==54&&Count("PRAGMA foreign_keys")==1,"direct expense rehearsal retains FK enforcement");
+   Refuse(Expense(target,user,"0"),"zero direct expense rejected");
+   Refuse(Expense(target,user,"-100"),"negative direct expense rejected");
+   Refuse(Expense(target,user,"100.5"),"fractional cents rejected");
+   Refuse(Expense(target,user,category:"'Unknown'"),"unrecognized direct expense category rejected");
+   Refuse(Expense(target,user,minutes:"30"),"expense cannot contain actual minutes");
+   Refuse(Expense(target,user,workDate:"date('now','localtime','+1 day')"),"future direct expense rejected");
+   Refuse(Expense(target,user,workDate:"date('now','localtime','-1 day')"),"direct expense before access grant rejected");
+   Refuse(Expense(target,Count("SELECT id FROM users WHERE username='admin'")),"direct expense cannot be submitted as another employee");
+   Refuse(Expense(revokedTarget,user),"revoked access cannot submit direct expense");
+   var expenseKey=Guid.NewGuid().ToString("D");Exec(Expense(target,user,key:expenseKey));
+   var expenseId=Count($"SELECT id FROM work_submissions WHERE operation_key='{expenseKey}'");
+   check(Count($"SELECT count(*) FROM direct_work_common_ledger WHERE submission_id={expenseId} AND target_kind='DirectActivity' AND project_id={active} AND kind='Expense' AND amount_cents=15000 AND minutes IS NULL AND review_state='Submitted' AND classification='Unclassified'")==1,"task-independent USD 150 expense appears once in common ledger awaiting review");
+   Refuse(Expense(target,user,key:expenseKey),"duplicate direct expense operation key rejected by database");
+   check(Count("SELECT count(*) FROM project_tasks")==taskCount&&Count($"SELECT minutes FROM combined_daily_time WHERE employee_id={employee} AND work_date='{day:yyyy-MM-dd}'")==priorTime,"direct expense creates neither tasks nor actual minutes");
+   using(var fk=db.CreateCommand()){fk.Transaction=tx;fk.CommandText="PRAGMA foreign_key_check";using var rows=fk.ExecuteReader();check(!rows.Read(),"direct expense fixture retains referential integrity");}
+   tx.Rollback(); // No test expense persists after rehearsal.
+  }
+  try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject schema-54 rehearsal");}catch(InvalidOperationException){check(true,"ordinary startup rejects unqualified direct expense schema");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");
   standard.QualifyInitialFirmComplianceMode("Standard",true);standard.Logout();
   using var standardDb=new SqliteConnection($"Data Source={standardPath};Foreign Keys=True;Pooling=False");standardDb.Open();
