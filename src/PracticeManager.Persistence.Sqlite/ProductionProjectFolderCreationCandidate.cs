@@ -59,7 +59,9 @@ internal static class ProductionProjectFolderCreationCandidate
     throw new ArgumentException("Workspace identity changed; folder setup stopped.");
   }
   VerifyWorkspace();
-  var target=ProductionProjectFolderPolicy.ResolveProjectDirectory(layout,projectNumber,byYear);
+  var storage=approvedRoot==null?layout:ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,approvedRoot,layout.BackupRoot);
+  VerifyDirectory(storage.ProjectRoot);
+  var target=ProductionProjectFolderPolicy.ResolveProjectDirectory(storage,projectNumber,byYear);
   var children=ProductionProjectFolderPolicy.ResolveTemplateDirectories(storage,projectNumber,frozen,byYear);
   var expected=Encoding.ASCII.GetBytes("CRC-PROJECT-V1:"+expectedWorkspaceId+":"+projectNumber);
   if(Exists(target))VerifyMarker(target,expected);
