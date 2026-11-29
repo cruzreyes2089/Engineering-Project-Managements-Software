@@ -33,7 +33,7 @@ internal sealed class EmployeeRequestsWindow:Window
   else
   {
    tabs.Items.Add(new TabItem{Header="Schedule changes",Content=Page(schedules,("Approve schedule",()=>DecideSchedule(true)),("Decline",()=>DecideSchedule(false)))});
-   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Acknowledge request",AcknowledgeLeave),("Review pay and protection",ReviewLeave),("Approve for timesheet",ApproveLeaveTimesheet),("Record leave taken",RecordLeaveUsage))});
+   tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Review and approve",ApproveLeaveTimesheet),("Acknowledge only",AcknowledgeLeave),("Review pay and protection",ReviewLeave),("Correct leave taken",RecordLeaveUsage))});
   }
   root.Children.Add(tabs);Content=root;Run(Refresh);
  }
@@ -164,10 +164,21 @@ internal sealed class EmployeeRequestsWindow:Window
  void ApproveLeaveTimesheet()
  {
   var request=SelectedLeave();
+  if(request.State is not ("Pending" or "Acknowledged"))throw new ArgumentException("Select an active request.");
+  if(request.TimesheetStatus=="Approved")throw new ArgumentException("Already approved. Use the correction options if needed.");
   var revision=service.ReadEmployeeLeavePlanRevision(employee!.Id,request.Id);
-  if(!Confirm("Approve this reviewed time-off request for automatic timesheet display? Scheduled hours will be included by date. Unpaid leave will not count toward compensated hours."))return;
-  service.ApproveEmployeeLeaveForTimesheet(employee.Id,request.Id,request.ReviewRevision,revision);
-  Refresh();status.Text="Leave approved for automatic timesheet display.";
+  var p=new StackPanel{Margin=new Thickness(16)};var w=Dialog("Review and approve time off",p);
+  p.Children.Add(new TextBlock{Text=$"{request.Input.Category} — {request.Input.Start:MMM d, yyyy} to {request.Input.End:MMM d, yyyy}",FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
+  p.Children.Add(new TextBlock{Text=request.EstimatedHours.HasValue?$"Requested estimate: {request.EstimatedHours:0.00} hours":"Requested hours require schedule review.",TextWrapping=TextWrapping.Wrap});
+  if(!string.IsNullOrWhiteSpace(request.Input.Reason))p.Children.Add(new TextBlock{Text="Reason: "+request.Input.Reason,TextWrapping=TextWrapping.Wrap});
+  p.Children.Add(new TextBlock{Text="Approve the request now, independently of weekly time review. The selected pay treatment determines credited leave hours. Unpaid leave remains record only.",TextWrapping=TextWrapping.Wrap});
+  var pay=new ComboBox{ItemsSource=new[]{"Paid","Unpaid"},SelectedItem=request.PayReview is "Paid" or "Unpaid"?request.PayReview:request.Input.Category=="Unpaid leave"?"Unpaid":"Paid"};
+  var protection=new ComboBox{ItemsSource=new[]{"Protected","Not protected"},SelectedItem=request.ProtectionReview};
+  var note=new TextBox{MaxLength=1000,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Height=75};
+  Field(p,"Confirm pay treatment",pay);Field(p,"Legal protection",protection);Field(p,"Review comments (no medical details)",note);
+  SaveAction(w,p,"Approve request",()=>service.ReviewAndApproveEmployeeLeave(employee.Id,request.Id,request.State,request.ReviewRevision,revision,(string)pay.SelectedItem,(string)protection.SelectedItem,note.Text));
+  if(w.ShowDialog()==true){Refresh();status.Text="Time off approved; employee timesheet updated automatically.";}
+
  }
 
 }
