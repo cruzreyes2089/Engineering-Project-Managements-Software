@@ -267,6 +267,7 @@ internal static class ProductionStorageBoundaryTests
    check(managed!=null&&firstReopen.Service.ReadManagedBackupHistory().Count==1,"due managed backup saves original digest in protected history");
    check(firstReopen.Service.CreateManagedBackupIfDue()==null,"daily backup avoids duplicate copy within interval");
    var managedRestore=firstReopen.Service.VerifyManagedBackup(managed!.FileName);
+   check(managed.WorkflowSha256!=null&&managedRestore.WorkflowPreferencesPath!=null&&File.Exists(managedRestore.WorkflowPreferencesPath),"managed restore includes verified workflow settings bundle even with no custom preferences");
    check(managedRestore.Sha256==managed.Sha256&&managedRestore.Projects==0,"managed restore retrieves original digest without manual entry");
    var managedSource=Path.Combine(startupBackups,managed.FileName);
    File.Move(managedSource,managedSource+".offline");
@@ -307,6 +308,24 @@ internal static class ProductionStorageBoundaryTests
    check(readLibrary.Phases.SequenceEqual(new[]{"Design","Permitting"})&&readLibrary.Activities.SequenceEqual(new[]{"Calculations","Custom review"}),"configured activity choices are read back exactly");
    var revisedPreferences=folderService.SaveConfiguredFolderPreferences(2,true,customFolderTemplate);
    check(revisedPreferences.Activities!.SequenceEqual(readLibrary.Activities),"folder change preserves customized activity library");
+   var customManaged=folderService.CreateManagedBackup();
+   var customBundlePath=Path.Combine(startupBackups,customManaged.FileName)+".workflow.json";
+   check(customManaged.WorkflowSha256!=null&&File.Exists(customBundlePath),"managed backup includes customized workflow preferences");
+   var customRestore=folderService.VerifyManagedBackup(customManaged.FileName);
+   check(customRestore.WorkflowPreferencesPath!=null&&File.ReadAllBytes(customRestore.WorkflowPreferencesPath).SequenceEqual(File.ReadAllBytes(customBundlePath)),"isolated restored companion preserves original preference bytes");
+   using(var bundle=System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(customBundlePath)))
+   {
+    var records=bundle.RootElement.GetProperty("Records").EnumerateArray().Select(x=>x.GetBytesFromBase64()).ToArray();
+    check(records.Length==3&&records[0].SequenceEqual(preferenceBytes),"companion contains exact historical settings revisions");
+   }
+   var originalBundle=File.ReadAllBytes(customBundlePath);
+   File.AppendAllText(customBundlePath," ");
+   Refuse(()=>folderService.VerifyManagedBackup(customManaged.FileName),"modified companion rejected before recovery");
+   File.WriteAllBytes(customBundlePath,originalBundle);
+   File.Move(customBundlePath,customBundlePath+".offline");
+   Refuse(()=>folderService.VerifyManagedBackup(customManaged.FileName),"missing companion rejected before recovery");
+   File.Move(customBundlePath+".offline",customBundlePath);
+   check(folderService.ReadConfiguredFolderPreferences().Revision==3,"recovery never changes current company settings");
 
 
 
@@ -316,7 +335,7 @@ internal static class ProductionStorageBoundaryTests
    check(ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Identity==firstRun.Identity,"offline backup does not redirect or recreate workspace");
    var historyReopen=ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Service;
    try{historyReopen.ReadManagedBackupHistory();throw new Exception("FAIL: unauthenticated backup history");}catch(UnauthorizedAccessException){check(true,"managed backup history requires authorization");}
-   check(historyReopen.Login("owner",pw)&&historyReopen.ReadManagedBackupHistory().Single()==managed,"managed original digest survives restart and offline backup media");
+   check(historyReopen.Login("owner",pw)&&historyReopen.ReadManagedBackupHistory().Count==2&&historyReopen.ReadManagedBackupHistory().Contains(managed)&&historyReopen.ReadManagedBackupHistory().Contains(customManaged),"managed original digest survives restart and offline backup media");
    historyReopen.Logout();
 
    check(!Directory.Exists(startupBackups),"offline backup path is not recreated");
