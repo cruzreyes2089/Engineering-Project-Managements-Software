@@ -1,0 +1,33 @@
+using PracticeManager.Core;
+internal static class TimesheetWeekTests
+{
+ public static void Run(Action<bool,string> check)
+ {
+  var monday=new DateOnly(2026,11,23);
+  void Invalid(Action action,string name){try{action();}catch(ArgumentException){check(true,name);return;}throw new Exception("FAIL: "+name);}
+  var standard=RecurringWorkSchedule.Standard(monday);
+  check(standard.ScheduledWeekMinutes(monday)==2400&&standard.ScheduledMinutes(monday.AddDays(5))==0,"5/8 schedule 40 hours and weekend off");
+  var four=RecurringWorkSchedule.FourTen(monday);
+  check(four.ScheduledWeekMinutes(monday)==2400&&four.ScheduledMinutes(monday)==600&&four.ScheduledMinutes(monday.AddDays(4))==0,"4/10 schedule 40 hours and Friday off");
+  var other=RecurringWorkSchedule.FourTen(monday,DayOfWeek.Monday);
+  check(other.ScheduledMinutes(monday)==0&&other.ScheduledMinutes(monday.AddDays(4))==600,"4/10 supports alternate weekday off");
+  var nine=RecurringWorkSchedule.NineEighty(monday);
+  check(nine.ScheduledWeekMinutes(monday)==2640&&nine.ScheduledWeekMinutes(monday.AddDays(7))==2160&&nine.ScheduledWeekMinutes(monday.AddDays(14))==2640,"9/80 calendar weeks alternate 44 and 36 hours without asserting payroll overtime");
+  check(nine.ScheduledMinutes(monday.AddDays(-3))==0&&nine.ScheduledMinutes(monday.AddDays(-10))==480,"9/80 anchor repeats correctly before and after cycle");
+  check(nine.ScheduledMinutes(monday.AddDays(4))==480&&nine.ScheduledMinutes(monday.AddDays(11))==0,"9/80 leave planning uses working and nonworking Fridays");
+  Invalid(()=>RecurringWorkSchedule.FourTen(monday,DayOfWeek.Sunday),"4/10 rejects weekend as weekday off");
+  Invalid(()=>new RecurringWorkSchedule(monday.AddDays(1),new int[7]),"schedule requires Monday cycle anchor");
+  Invalid(()=>new RecurringWorkSchedule(monday,new[]{0,0,0,0,0,0,1441}),"schedule rejects more than 24 hours per day");
+  var custom=new[]{300,0,300,0,300,0,0};var part=new RecurringWorkSchedule(monday,custom);custom[0]=999;
+  check(part.ScheduledWeekMinutes(monday)==900,"custom part-time schedule is copied and retains 15 hours");
+  check(TimesheetWeekSummary.MondayOf(monday.AddDays(6))==monday,"Sunday belongs to correct display week");
+  OwnWorkSubmission Time(long id,int minutes,string state,DateOnly date,long? replacement=null)=>new(id,"26-0001","Design","Time",date,minutes,null,null,"Synthetic",state,ReplacementId:replacement);
+  var actual=new[]{Time(1,150,"Approved",monday),Time(2,90,"Submitted",monday.AddDays(1)),Time(3,60,"Rejected",monday,4),Time(4,45,"Approved",monday),Time(5,15,"Invalidated",monday),Time(6,60,"Approved",monday.AddDays(7)),new OwnWorkSubmission(7,"26-0001","Design","Expense",monday,null,150m,"Travel","Synthetic","Approved")};
+  var office=new[]{new OwnOverheadTime(1,monday,30,"Administration","Synthetic","Approved"),new OwnOverheadTime(2,monday.AddDays(1),60,"Training","Synthetic","Submitted"),new OwnOverheadTime(3,monday,120,"Administration","Synthetic","Rejected")};
+  var week=TimesheetWeekSummary.Create(monday,actual,office);
+  check(week.ActualMinutes==375&&week.ApprovedMinutes==225&&week.PendingMinutes==150,"weekly actual totals exclude expenses, rejected, invalidated and out-of-week facts");
+  check(week.Days[0].ProjectMinutes==195&&week.Days[0].OfficeMinutes==30&&week.Days[1].ActualMinutes==150&&week.Rows.Sum(r=>r.TotalMinutes)==375,"weekly project and office totals reconcile at minute precision");
+  Invalid(()=>TimesheetWeekSummary.Create(monday,new[]{actual[0],actual[0]},office),"duplicate project facts cannot inflate weekly totals");
+  check(TimesheetWeekSummary.Create(monday,Array.Empty<OwnWorkSubmission>(),Array.Empty<OwnOverheadTime>()).ActualMinutes==0,"empty timesheet week has zero actual minutes");
+ }
+}
