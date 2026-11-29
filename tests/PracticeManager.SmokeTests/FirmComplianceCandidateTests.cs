@@ -21,8 +21,9 @@ internal static class FirmComplianceCandidateTests
   var agreement=standard.RecordSignedAgreement(project,hash,"test.pdf","%PDF-1.7\nSynthetic\n%%EOF"u8.ToArray(),"Reviewed",true);
   string Start()=>standard.AuthorizeProjectStart(project,hash,agreement.Id,agreement.PdfHash,true,"Synthetic start");
   check(Start()=="ConflictReviewRequired","standard does not silently start without project review");
-  var review=standard.RecordConflictReview(project,null,input,true);
-  check(review.Disposition=="Clear"&&Start()=="Active","standard project confirmation and agreement permit start");
+  var quick=standard.ReadInitialScreeningConfirmation(project)!;check(quick!=null&&quick.PolicyEventId==null,"standard carries forward prior screening without artificial policy event");
+  check(standard.ConfirmInitialProjectScreening(project,quick!,true)=="Clear"&&Start()=="Active","standard project confirmation and agreement permit start");
+  var review=standard.ReadConflictHistory(project).First();
   var policy=standard.RecordJurisdictionPolicy("Test City",null,"Restricted","Synthetic restriction",true);
   check(standard.ReadProjectConflictStatus(project)=="Hold","new jurisdiction restriction invalidates standard clearance");
   var blocked=standard.RecordConflictReview(project,review.Id,input,true);

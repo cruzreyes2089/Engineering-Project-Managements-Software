@@ -28,9 +28,11 @@ internal sealed class ConflictReviewPanel:UserControl
  JurisdictionPolicyEvent? currentPolicy;
  string? reviewedPolicyLabel;
  bool policyLoaded;
+ readonly bool standard;
+ readonly ComboBox standardDecision=new(){ItemsSource=new[]{"Undetermined","No known conflict","Potential conflict — hold"},SelectedIndex=0};
  public ConflictReviewPanel(LocalPractice service,long project,int? proposalRevision,Action done,Action changed)
  {
-  this.service=service;this.project=project;this.proposalRevision=proposalRevision;this.done=done;this.changed=changed;
+  this.service=service;this.project=project;this.proposalRevision=proposalRevision;this.done=done;this.changed=changed;standard=service.ReadFirmComplianceMode()=="Standard";
   var p=new StackPanel{Margin=new Thickness(16)};
   p.Children.Add(new TextBlock{Text=proposalRevision.HasValue?"Conflict screening — proposal":"Conflict screening — project",FontSize=21,FontWeight=FontWeights.SemiBold});
   p.Children.Add(status);
@@ -42,12 +44,23 @@ internal sealed class ConflictReviewPanel:UserControl
   var policyBar=new WrapPanel();WorkWindowFields.Button(policyBar,"Save jurisdiction policy",()=>Run(SavePolicy));advanced.Children.Add(policyBar);policyEditor.Content=advanced;
   policyEditor.Visibility=service.Can("Administration.Manage")&&service.Can("Compliance.Policy")?Visibility.Visible:Visibility.Collapsed;p.Children.Add(policyEditor);
   p.Children.Add(new TextBlock{Text="2. Review project facts",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,3)});
-  p.Children.Add(new TextBlock{Text="If any answer is Yes or Unknown, record the review and resolve the hold. Do not enter confidential public-employer information.",TextWrapping=TextWrapping.Wrap});
+  p.Children.Add(new TextBlock{Text=standard?"Select No known conflict only after checking applicable restrictions, public-employer involvement or resources, and other potential conflicts. Any uncertainty or concern must be held.":"If any answer is Yes or Unknown, record the review and resolve the hold. Do not enter confidential public-employer information.",TextWrapping=TextWrapping.Wrap});
   var labels=new[]{"Restricted public-employer jurisdiction?","Public duty, review, decision or employer involvement?","Use of public resources, time or nonpublic information?","Other unresolved actual or potential conflict?"};
   var quick=new Button{Content="All four answers are No — I have checked each question",HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,4,0,4)};
-  quick.Click+=(_,_)=>{foreach(var a in answers)a.SelectedItem="No";confirm.IsChecked=false;};p.Children.Add(quick);
-  for(int i=0;i<answers.Length;i++){p.Children.Add(new TextBlock{Text=labels[i],TextWrapping=TextWrapping.Wrap});p.Children.Add(answers[i]);answers[i].SelectionChanged+=(_,_)=>confirm.IsChecked=false;}
-  p.Children.Add(new TextBlock{Text="Review evidence / reason"});p.Children.Add(evidence);p.Children.Add(confirm);
+  quick.Click+=(_,_)=>{foreach(var a in answers)a.SelectedItem="No";confirm.IsChecked=false;};
+  if(standard){
+   p.Children.Add(standardDecision);standardDecision.SelectionChanged+=(_,_)=>{
+    var decision=standardDecision.SelectedIndex;
+    foreach(var a in answers)a.SelectedItem=decision==1?"No":"Unknown";
+    if(decision==2)answers[3].SelectedItem="Yes";
+    confirm.IsChecked=false;
+   };
+   confirm.Content="I reviewed the current facts, applicable restrictions and known participants.";
+  }else{
+   p.Children.Add(quick);
+   for(int i=0;i<answers.Length;i++){p.Children.Add(new TextBlock{Text=labels[i],TextWrapping=TextWrapping.Wrap});p.Children.Add(answers[i]);answers[i].SelectionChanged+=(_,_)=>confirm.IsChecked=false;}
+  }
+  p.Children.Add(new TextBlock{Text=standard?"Notes (optional if no known conflict; required for a hold)":"Review evidence / reason"});p.Children.Add(evidence);p.Children.Add(confirm);
   var bar=new WrapPanel();WorkWindowFields.Button(bar,"Save screening",()=>Run(Save));continueButton.Content=proposalRevision.HasValue?"Done — return to proposal":"Done — return to project";continueButton.Click+=(_,_)=>done();bar.Children.Add(continueButton);WorkWindowFields.Button(bar,"Back",()=>done());p.Children.Add(bar);p.Children.Add(feedback);
   grid.Height=180;WorkWindowFields.Columns(grid,("Review","Id"),("Jurisdiction","Jurisdiction"),("Restricted","RestrictedJurisdiction"),("Duty overlap","PublicDutyOverlap"),("Resources","PublicResources"),("Other","OtherConflict"),("Historical screening only","Disposition"),("Policy event","JurisdictionPolicyEventId"),("Reviewer ID","ReviewerId"),("Party revision","PartyEvidenceRevision"),("Evidence","Evidence"),("UTC","ReviewedUtc"));
   p.Children.Add(new Expander{Header="Review history (optional)",Content=grid,IsExpanded=false});
@@ -56,7 +69,7 @@ internal sealed class ConflictReviewPanel:UserControl
   jurisdiction.LostFocus+=(_,_)=>Run(LoadPolicy);
   Run(()=>{Refresh();if(grid.ItemsSource is IEnumerable<ConflictReview> history&&history.FirstOrDefault() is ConflictReview latest)jurisdiction.Text=latest.Jurisdiction;
    else if(!proposalRevision.HasValue&&service.ReadAcceptedProposalScreening(project) is ConflictReviewInput prior){
-    jurisdiction.Text=prior.Jurisdiction;var values=new[]{prior.RestrictedJurisdiction,prior.PublicDutyOverlap,prior.PublicResources,prior.OtherConflict};for(int i=0;i<answers.Length;i++)answers[i].SelectedItem=values[i];
+    jurisdiction.Text=prior.Jurisdiction;var values=new[]{prior.RestrictedJurisdiction,prior.PublicDutyOverlap,prior.PublicResources,prior.OtherConflict};for(int i=0;i<answers.Length;i++)answers[i].SelectedItem=values[i];if(standard)standardDecision.SelectedIndex=1;
     feedback.Text="Previous proposal screening prefilled. Confirm current project facts and participants; add a brief note, then Save screening.";
    }LoadPolicy();});
  }
@@ -67,8 +80,8 @@ internal sealed class ConflictReviewPanel:UserControl
   if(name.Length==0){policyStatus.Text="Enter the permitting jurisdiction.";return;}
   currentPolicy=service.ReadJurisdictionPolicy().SingleOrDefault(x=>string.Equals(x.Jurisdiction,name,StringComparison.OrdinalIgnoreCase));
   reviewedPolicyLabel=name;policyLoaded=true;
-  policyStatus.Text=currentPolicy==null?"No firm policy for this jurisdiction. Authorized managers can record one below.":currentPolicy.Decision=="EligibleForScreening"?"Jurisdiction policy: eligible for screening.":"Jurisdiction policy: "+currentPolicy.Decision+". Screening cannot clear while held.";
-  if(currentPolicy==null&&policyEditor.Visibility==Visibility.Visible)policyEditor.IsExpanded=true;
+  policyStatus.Text=currentPolicy==null?(standard?"No separate jurisdiction registration required under Standard policy.":"No firm policy for this jurisdiction. Authorized managers can record one below."):currentPolicy.Decision=="EligibleForScreening"?"Jurisdiction policy: eligible for screening.":"Jurisdiction policy: "+currentPolicy.Decision+". Screening cannot clear while held.";
+  if(!standard&&currentPolicy==null&&policyEditor.Visibility==Visibility.Visible)policyEditor.IsExpanded=true;
  }
  string Refresh()
  {
@@ -89,15 +102,15 @@ internal sealed class ConflictReviewPanel:UserControl
  {
   if(!service.Can("Compliance.Record"))throw new UnauthorizedAccessException();
   if(string.IsNullOrWhiteSpace(jurisdiction.Text))throw new ArgumentException("Enter the permitting jurisdiction.");
-  if(string.IsNullOrWhiteSpace(evidence.Text))throw new ArgumentException("Enter the review evidence or reason.");
+  if(string.IsNullOrWhiteSpace(evidence.Text)&&(!standard||standardDecision.SelectedIndex!=1))throw new ArgumentException("Enter the review evidence or reason.");
   if(confirm.IsChecked!=true)throw new ArgumentException("Confirm that you reviewed the current facts.");
   LoadPolicy();
-  var input=new ConflictReviewInput(jurisdiction.Text,(string)answers[0].SelectedItem,(string)answers[1].SelectedItem,(string)answers[2].SelectedItem,(string)answers[3].SelectedItem,evidence.Text);
+  var input=new ConflictReviewInput(jurisdiction.Text,(string)answers[0].SelectedItem,(string)answers[1].SelectedItem,(string)answers[2].SelectedItem,(string)answers[3].SelectedItem,string.IsNullOrWhiteSpace(evidence.Text)&&standard?"Manager explicitly confirmed no known conflict after reviewing current facts, restrictions and known participants.":evidence.Text);
   if(proposalRevision.HasValue)service.RecordProposalConflictReview(project,proposalRevision.Value,expected,input,true);else service.RecordConflictReview(project,expected,input,true,partyRevision);
   var effective=Refresh();confirm.IsChecked=false;changed();
   if(effective=="Clear"){feedback.Text="Screening saved — Clear. Select Done to continue.";return;}
   var reasons=new List<string>();if(answers.Any(a=>(string?)a.SelectedItem!="No"))reasons.Add("One or more questions are Yes or Unknown.");
-  if(currentPolicy==null)reasons.Add("No matching jurisdiction policy.");else if(currentPolicy.Decision!="EligibleForScreening")reasons.Add("Jurisdiction policy is "+currentPolicy.Decision+".");
+  if(currentPolicy==null&&!standard)reasons.Add("No matching jurisdiction policy.");else if(currentPolicy!=null&&currentPolicy.Decision!="EligibleForScreening")reasons.Add("Jurisdiction policy is "+currentPolicy.Decision+".");
   if(!proposalRevision.HasValue)reasons.Add("Check current participant declarations and project facts.");
   feedback.Text="Screening saved — HOLD. "+(reasons.Count==0?"Refresh and review current policy and facts.":string.Join(" ",reasons));
  }
