@@ -46,7 +46,7 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);Require(c,t,"Administration.RecoveryCopy");
   Audit(c,t,actor,(completed?RetirementCompleted:RetirementRequested)+RetirementKey(receipt),"Firm",1);t.Commit();
  }
- void RetainManagedAutomaticBackups(ManagedBackupReceipt replacement)
+ internal void RetainManagedAutomaticBackups(ManagedBackupReceipt replacement)
  {
   if(!replacement.Automatic||replacement.WorkflowSha256==null||replacement.RetirementState!="Active")throw new ArgumentException("New verified automatic backup required.");
   if(!Can("Administration.Manage"))return; // Recovery-only users never delete copies.
