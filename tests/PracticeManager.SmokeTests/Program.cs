@@ -155,6 +155,7 @@ try{
  await SyntheticWireDraftTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"wire-draft.db"),pw,Check);
  await SyntheticWireAttemptTests.Run(Path.GetDirectoryName(path)!,pw,Check);
  await EngagementTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"engagement.db"),pw,Check);
+ ProposalIntakeCandidateTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"proposal-intake-candidate.db"),pw,Check);
  await ProjectHandoffTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"project-handoff.db"),pw,Check);
  StaffAdministrationTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"staff.db"),pw,Check);
  CredentialSessionTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"credential-session.db"),pw,Check);
