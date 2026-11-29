@@ -30,7 +30,7 @@ internal sealed class CollectionsReviewWindow:Window
    if(closed||ct.IsCancellationRequested)return;
    if(result.Outcome!="ObservedForReview"){status.Text="Blocked: "+result.Outcome;return;}
    var day=DateOnly.FromDateTime(DateTime.Today);var report=CollectionAging.Calculate(result,day);
-   grid.ItemsSource=report.Rows;status.Text=$"Observed UTC: {result.ObservedUtc:u}; age date: {day:yyyy-MM-dd}. Not a historical snapshot.";
+   grid.ItemsSource=report.Rows;status.Text=$"Observed (local): {LocalTimestampConverter.Display(result.ObservedUtc)}; age date: {day:yyyy-MM-dd}. Not a historical snapshot.";
    summary.Text=$"Outstanding USD {report.Outstanding:0.00} | Future {report.FutureDated:0.00} | 0–30 {report.Age0To30:0.00} | 31–60 {report.Age31To60:0.00} | 61–90 {report.Age61To90:0.00} | 91+ {report.AgeOver90:0.00}";
   }catch(UnauthorizedAccessException){if(!closed)status.Text="Access denied.";}catch(Exception){if(!closed){grid.ItemsSource=null;summary.Text="";status.Text="Review unavailable.";}}
   finally{pending=null;if(!closed)run.IsEnabled=true;}
