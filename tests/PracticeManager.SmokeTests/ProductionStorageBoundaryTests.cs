@@ -125,6 +125,16 @@ internal static class ProductionStorageBoundaryTests
    var proposal=service.CreateProposal(new(client,"Synthetic","Site","Scope",100m));
    var issued=ConflictReviewTests.Issue(service,proposal,1);
    var projectId=service.RecordProposalDecision(proposal,issued,true,"Synthetic").ProjectId!.Value;
+   Refuse(()=>service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults),"pending project cannot create engineering folders manually");
+   Refuse(()=>service.ProvisionConfiguredFoldersAfterStart(projectId),"pending project cannot trigger automatic provisioning");
+   check(service.ReadConfiguredProjectFolder(projectId)==null,"pending project has no engineering directory");
+   void AuthorizeFolderProject(long id,string hash)
+   {
+    var agreement=service.RecordSignedAgreement(id,hash,"test.pdf","%PDF-1.7\nSynthetic folder fixture\n%%EOF"u8.ToArray(),"Synthetic reviewed",true);
+    ConflictReviewTests.Clear(service,id);
+    check(service.AuthorizeProjectStart(id,hash,agreement.Id,agreement.PdfHash,true,"Synthetic start")=="Active","folder fixture explicitly authorized before engineering creation");
+   }
+   AuthorizeFolderProject(projectId,issued);
    var setup=service.SetupProductionFixtureFolders(projectId,ProjectFolderTemplate.Defaults);
    check(service.ReadConfiguredProjectFolder(projectId)==setup.ProjectDirectory,"authorized folder lookup returns exact marked project path");
    check(Path.GetFileName(Path.GetDirectoryName(setup.ProjectDirectory))==DateTime.Today.ToString("yyyy",System.Globalization.CultureInfo.InvariantCulture),"default layout creates the assigned numbering year directory");
@@ -136,7 +146,6 @@ internal static class ProductionStorageBoundaryTests
    var savedPreferences=service.SaveConfiguredFolderPreferences(initialPreferences.Revision,true,preferred);
    check(savedPreferences.Revision==1&&savedPreferences.Automatic&&savedPreferences.Template.SequenceEqual(preferred),"administrator saves preferred folder names and automatic option");
    Refuse(()=>service.SaveConfiguredFolderPreferences(0,true,preferred),"stale folder preferences cannot overwrite current selection");
-   Refuse(()=>service.ProvisionConfiguredFoldersAfterStart(projectId),"pending project cannot trigger automatic provisioning");
    check(service.ReadConfiguredProjectFolder(projectId)==setup.ProjectDirectory&&!Directory.Exists(Path.Combine(setup.ProjectDirectory,"Custom Design Files")),"preference save never moves or alters existing folders");
    var reopenedPreferences=LocalPractice.OpenProductionFixture(workflow,workflowId);check(reopenedPreferences.Login("admin",pw)&&reopenedPreferences.ReadConfiguredFolderPreferences().Template.SequenceEqual(preferred),"custom folder preferences persist across workspace reopen");reopenedPreferences.Logout();
 
@@ -144,6 +153,7 @@ internal static class ProductionStorageBoundaryTests
    var oldProposal=service.CreateProposal(new(client,"Synthetic legacy flat folder","Site","Scope",100m));
    var oldIssued=ConflictReviewTests.Issue(service,oldProposal,1);
    var oldProject=service.RecordProposalDecision(oldProposal,oldIssued,true,"Synthetic").ProjectId!.Value;
+   AuthorizeFolderProject(oldProject,oldIssued);
    var oldNumber=service.SearchPendingProjects().Single(x=>x.Id==oldProject).Number;
    var legacyFolder=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(workflow,workflowId,oldNumber,ProjectFolderTemplate.Defaults);
    check(service.ReadConfiguredProjectFolder(oldProject)==legacyFolder.ProjectDirectory,"old verified flat folder is discovered without moving it");
@@ -153,6 +163,7 @@ internal static class ProductionStorageBoundaryTests
    var flatProposal=service.CreateProposal(new(client,"Synthetic new flat folder","Site","Scope",100m));
    var flatIssued=ConflictReviewTests.Issue(service,flatProposal,1);
    var flatProject=service.RecordProposalDecision(flatProposal,flatIssued,true,"Synthetic").ProjectId!.Value;
+   AuthorizeFolderProject(flatProject,flatIssued);
    var flatSetup=service.SetupProductionFixtureFolders(flatProject,ProjectFolderTemplate.Defaults);
    check(Path.GetDirectoryName(flatSetup.ProjectDirectory)==workflowProjects,"new project uses selected flat layout");
    var yearSettings=service.SaveConfiguredFolderPreferences(flatSettings.Revision,true,preferred,true);
