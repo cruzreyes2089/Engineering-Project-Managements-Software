@@ -64,7 +64,8 @@ public sealed partial class LocalPractice
   if(preview.Days.Any(x=>!x.RequestedMinutes.HasValue))throw new ArgumentException("Schedule unavailable for some dates. Record actual leave individually or resolve the schedule. This does not deny leave.");
   var days=preview.Days.Select(x=>new ApprovedLeaveDay(x.Date,request.PayReview=="Paid"?x.RequestedMinutes!.Value:0,request.PayReview=="Unpaid"?x.RequestedMinutes!.Value:0)).ToArray();
   var actual=ReadLeaveUsage(c,t,employee);
-  var otherDates=plans.Values.Where(x=>x.RequestId!=requestId).SelectMany(x=>x.Days.Where(d=>d.PaidMinutes+d.UnpaidMinutes>0).Select(d=>d.Date)).Concat(actual.Where(x=>x.Input.RequestId!=requestId&&x.TotalMinutes>0).Select(x=>x.Input.Date)).ToHashSet();
+  var corrected=actual.Select(x=>(x.Input.RequestId,x.Input.Date)).ToHashSet();
+  var otherDates=plans.Values.Where(x=>x.RequestId!=requestId).SelectMany(x=>x.Days.Where(d=>d.PaidMinutes+d.UnpaidMinutes>0&&!corrected.Contains((x.RequestId,d.Date))).Select(d=>d.Date)).Concat(actual.Where(x=>x.Input.RequestId!=requestId&&x.TotalMinutes>0).Select(x=>x.Input.Date)).ToHashSet();
   if(days.Any(x=>x.PaidMinutes+x.UnpaidMinutes>0&&otherDates.Contains(x.Date)))throw new ArgumentException("Overlapping leave requires individual review. No automatic duplicate leave added.");
   var plan=new ApprovedLeavePlan(requestId,expectedPlanRevision+1,expectedReview,days);
   Audit(c,t,actor,LeavePlanPrefix+JsonSerializer.Serialize(plan),"Employee",employee);return plan;
