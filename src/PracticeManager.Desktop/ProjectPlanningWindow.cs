@@ -80,17 +80,22 @@ internal sealed class ProjectPlanningWindow:Window
   var evidence=service.ReadTaskDiscontinuation(project,x.Id)??throw new ArgumentException("No discontinuation recorded.");
   MessageBox.Show(this,$"Task: {x.Title}\nRevision: {evidence.TaskRevision}\nStop date: {evidence.StoppedOn:yyyy-MM-dd}\nRecorded by ID: {evidence.ActorId}\nUTC: {evidence.RecordedUtc}\nReason: {evidence.Reason}","Discontinuation evidence");
  }
+ ComboBox SuggestedName(StackPanel p,string label,string value,IReadOnlyList<string> suggestions)
+ {
+  p.Children.Add(new TextBlock{Text=label+" — select or type your own"});
+  var box=new ComboBox{IsEditable=true,IsTextSearchEnabled=false,ItemsSource=suggestions,Text=value};p.Children.Add(box);return box;
+ }
  void EditPhase(ProjectPhase? x)
  {
-  var p=new StackPanel{Margin=new Thickness(18)};var name=Field(p,"Phase",x?.Name??"");var today=DateOnly.FromDateTime(DateTime.Today);var s=DateField(p,"Start",x?.Start??today);var e=DateField(p,"End",x?.End??today);Editor("Phase",p,()=>{if(x==null)service.CreateProjectPhase(project,name.Text,Day(s),Day(e));else service.EditProjectPhase(project,x.Id,x.Revision,name.Text,Day(s),Day(e));});
+  var p=new StackPanel{Margin=new Thickness(18)};var name=SuggestedName(p,"Phase",x?.Name??"",PlanningSuggestions.Phases);var today=DateOnly.FromDateTime(DateTime.Today);var s=DateField(p,"Start",x?.Start??today);var e=DateField(p,"End",x?.End??today);Editor("Phase",p,()=>{if(x==null)service.CreateProjectPhase(project,name.Text,Day(s),Day(e));else service.EditProjectPhase(project,x.Id,x.Revision,name.Text,Day(s),Day(e));});
  }
  void EditTask(ProjectTask? x)
  {
   if(x!=null&&x.State!="Planned")throw new ArgumentException("Select an unstarted planned task.");
   var p=new StackPanel{Margin=new Thickness(18)};var phase=new ComboBox{ItemsSource=service.ReadProjectPhases(project),DisplayMemberPath="Name",SelectedValuePath="Id",IsEnabled=x==null};phase.SelectedValue=x?.PhaseId??(phases.SelectedItem as ProjectPhase)?.Id;if(x==null&&phase.SelectedItem==null&&phase.Items.Count==1)phase.SelectedIndex=0;p.Children.Add(new TextBlock{Text="Phase"});p.Children.Add(phase);
-  var staff=new ComboBox{ItemsSource=service.ReadEmployees().Where(e=>e.Active).ToArray(),DisplayMemberPath="Name",SelectedValuePath="Id"};if(x!=null)staff.SelectedValue=x.EmployeeId;p.Children.Add(new TextBlock{Text="Assigned employee"});p.Children.Add(staff);
+  var staff=new ComboBox{ItemsSource=service.ReadEmployees().Where(e=>e.Active).ToArray(),DisplayMemberPath="Name",SelectedValuePath="Id"};if(x!=null)staff.SelectedValue=x.EmployeeId;else if(staff.Items.Count==1)staff.SelectedIndex=0;p.Children.Add(new TextBlock{Text="Assigned employee"});p.Children.Add(staff);
   var options=service.ReadTaskScopeOptions(project);var scope=new ComboBox{ItemsSource=options,DisplayMemberPath="Label",IsEnabled=x==null};scope.SelectedItem=options.FirstOrDefault(o=>o.Id==x?.ScopeChangeId);p.Children.Add(new TextBlock{Text="Authorized base scope or additional scope request"});p.Children.Add(scope);
-  var name=Field(p,"Task",x?.Title??"");var today=DateOnly.FromDateTime(DateTime.Today);var s=DateField(p,"Start",x?.Start??today);var e=DateField(p,"End",x?.End??today);var estimate=Field(p,"Estimated hours (decimal)",x==null?"1":(x.EstimateMinutes/60m).ToString("0.######",CultureInfo.InvariantCulture));
+  var name=SuggestedName(p,"Task",x?.Title??"",PlanningSuggestions.Activities);var today=DateOnly.FromDateTime(DateTime.Today);var s=DateField(p,"Start",x?.Start??today);var e=DateField(p,"End",x?.End??today);var estimate=Field(p,"Estimated hours (decimal)",x==null?"1":(x.EstimateMinutes/60m).ToString("0.######",CultureInfo.InvariantCulture));
   var range=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(range);
   void ShowPhaseRange(bool reset)
   {
