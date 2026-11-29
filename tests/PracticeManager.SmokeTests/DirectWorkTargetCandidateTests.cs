@@ -253,6 +253,36 @@ internal static class DirectWorkTargetCandidateTests
   Denied(()=>worker.ReadMyTimesheetWeek(displayMonday),"signed-out employee cannot read weekly snapshot");
   check(worker.Login("direct-worker","Synthetic-direct-password-0001"),"employee session restored for remaining fixture checks");
   check(worker.ReadMyScheduleAssignments().Count==2,"employee schedule history persists after sign-out and sign-in");
+  check(admin.Login("admin",pw),"administrator request review session");
+  var requestedSchedule=new ScheduleRequestInput(Guid.NewGuid(),day.AddDays(14),scheduleMonday.AddDays(14),RecurringWorkSchedule.FourTen(scheduleMonday.AddDays(14),DayOfWeek.Monday).DailyMinutes.ToArray());
+  var scheduleRequest=worker.RequestMyScheduleChange(requestedSchedule);
+  check(worker.RequestMyScheduleChange(requestedSchedule)==scheduleRequest&&worker.ReadMyScheduleAssignments().Count==2,"exact schedule request retry does not assign or duplicate");
+  Invalid(()=>worker.RequestMyScheduleChange(requestedSchedule with{Key=Guid.NewGuid()}),"only one pending schedule request allowed");
+  Denied(()=>worker.DecideEmployeeScheduleRequest(employee,scheduleRequest,true,"Unauthorized"),"employee cannot approve own schedule request");
+  Denied(()=>worker.ReadEmployeeScheduleRequests(employee),"employee cannot read administrator request register");
+  check(admin.ReadEmployeeScheduleRequests(employee).Single().State=="Pending","administrator sees pending schedule request");
+  admin.DecideEmployeeScheduleRequest(employee,scheduleRequest,true,"Synthetic schedule approval");
+  check(worker.ReadMyScheduleRequests().Single().State=="Approved"&&worker.ReadMyScheduleAssignments().Count==3&&worker.ReadMyScheduleAssignments().Last().DailyMinutes.SequenceEqual(requestedSchedule.DailyMinutes),"schedule approval applies exact requested availability");
+  Invalid(()=>admin.DecideEmployeeScheduleRequest(employee,scheduleRequest,true,"Duplicate"),"schedule request cannot be approved twice");
+  var withdrawSchedule=worker.RequestMyScheduleChange(requestedSchedule with{Key=Guid.NewGuid(),EffectiveOn=day.AddDays(21)});
+  worker.WithdrawMyScheduleRequest(withdrawSchedule);
+  check(worker.ReadMyScheduleRequests().Any(x=>x.Id==withdrawSchedule&&x.State=="Withdrawn"),"employee may withdraw own pending schedule request");
+  var sickNotice=new LeaveRequestInput(Guid.NewGuid(),"Sick leave",day.AddDays(-1),day.AddDays(-1),null);
+  var sickId=worker.RequestMyLeave(sickNotice);
+  check(worker.RequestMyLeave(sickNotice)==sickId&&worker.ReadMyLeaveRequests().Single().EstimatedMinutes==null,"past sick leave notice recorded with unknown schedule and exact retry");
+  Denied(()=>worker.AcknowledgeEmployeeLeave(employee,sickId,"Unauthorized"),"employee cannot acknowledge own leave as administrator");
+  Denied(()=>worker.ReadEmployeeLeaveRequests(employee),"employee cannot read administrator leave register");
+  admin.AcknowledgeEmployeeLeave(employee,sickId,"Synthetic receipt acknowledged");
+  check(worker.ReadMyLeaveRequests().Single().State=="Acknowledged","employee sees leave acknowledgment");
+  Invalid(()=>admin.AcknowledgeEmployeeLeave(employee,sickId,"Duplicate"),"duplicate leave decision refused");
+  var partialLeave=new LeaveRequestInput(Guid.NewGuid(),"Vacation",day.AddDays(15),day.AddDays(15),180);
+  var partialLeaveId=worker.RequestMyLeave(partialLeave);
+  check(worker.ReadMyLeaveRequests().Any(x=>x.Id==partialLeaveId&&x.EstimatedMinutes==180),"partial leave preserves requested minutes");
+  worker.WithdrawMyLeaveRequest(partialLeaveId);
+  check(worker.ReadMyLeaveRequests().Any(x=>x.Id==partialLeaveId&&x.State=="Withdrawn"),"employee leave withdrawal retains history");
+  Invalid(()=>worker.RequestMyLeave(partialLeave with{Key=Guid.NewGuid(),End=partialLeave.End.AddDays(1)}),"multi-date partial leave requires explicit per-day request");
+  admin.Logout();
+
 
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject unqualified common ledger");}catch(InvalidOperationException){check(true,"ordinary startup rejects isolated common ledger");}
