@@ -8,6 +8,7 @@ public sealed partial class LocalPractice
  const string AdminRootPrefix="AdministrativeStorageRoot:";
  const string AdminPlacementPrefix="AdministrativeFolderPlacement:";
  const string AdminCompleted="AdministrativeFolderCompleted";
+ const string AdminFlatPlacement="AdministrativeFolderFlatLayoutV2";
  static IReadOnlyList<string> AdministrativeRootHistory(SqliteConnection c,SqliteTransaction t)
  {
   using var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action LIKE 'AdministrativeStorageRoot:%' ORDER BY id");
@@ -45,6 +46,12 @@ public sealed partial class LocalPractice
   using var q=Command(c,t,"SELECT action FROM audit_events WHERE entity=$e AND entity_id=$i AND action LIKE 'AdministrativeFolderPlacement:%' ORDER BY id",("$e",kind),("$i",id));
   using var rows=q.ExecuteReader();if(!rows.Read())return null;var root=rows.GetString(0)[AdminPlacementPrefix.Length..];if(rows.Read())throw new ArgumentException("Administrative folder placement history requires review.");return root;
  }
+ static bool UsesLegacyAdminLayout(SqliteConnection c,SqliteTransaction t,string kind,long id)
+ {
+  var count=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity=$e AND entity_id=$i AND action=$a",("$e",kind),("$i",id),("$a",AdminFlatPlacement)));
+  if(count>1)throw new ArgumentException("Administrative layout history requires review.");
+  return count==0;
+ }
  static bool AdminExists(string path)
  {
   try{_=File.GetAttributes(path);return true;}catch(FileNotFoundException){return false;}catch(DirectoryNotFoundException){return false;}
@@ -71,7 +78,8 @@ public sealed partial class LocalPractice
   var history=AdministrativeRootHistory(c,t);
   if(!history.Contains(root,StringComparer.Ordinal))throw new ArgumentException("Unapproved administrative storage root.");
   if(AdministrativeFolderPolicy.ReviewRoot(layout,root)!=root)throw new ArgumentException("Administrative storage root changed.");
-  var relative=AdministrativeFolderPolicy.RelativeDirectory(kind,number);
+  var legacyLayout=UsesLegacyAdminLayout(c,t,kind,id);
+  var relative=AdministrativeFolderPolicy.RelativeDirectory(kind,number,legacyLayout);
   var target=ProjectFolderPolicy.ResolveReference(root,relative);
   var marker=Encoding.UTF8.GetBytes("CRC-ADMIN-V1:"+productionFixtureIdentity+":"+kind+":"+id.ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+number);
   var completed=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity=$e AND entity_id=$i AND action=$a",("$e",kind),("$i",id),("$a",AdminCompleted)))>0;
@@ -92,7 +100,7 @@ public sealed partial class LocalPractice
   }
   if(create&&kind=="Project")
   {
-   var children=AdministrativeFolderPolicy.ProjectSubfolders.Select(x=>ProjectFolderPolicy.ResolveReference(target,x)).ToArray();
+   var children=(legacyLayout?AdministrativeFolderPolicy.LegacyProjectSubfolders:AdministrativeFolderPolicy.ProjectSubfolders).Select(x=>ProjectFolderPolicy.ResolveReference(target,x)).ToArray();
    foreach(var child in children)if(AdminExists(child))VerifyAdminDirectory(child);
    foreach(var child in children){VerifyAdminMarker(target,marker);if(!AdminExists(child))WorkspaceConfidentiality.EnsureWorkspaceDirectory(child);VerifyAdminDirectory(child);}
   }
@@ -123,8 +131,10 @@ public sealed partial class LocalPractice
    if(bound==null)
    {
     var destination=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory(kind,number));
-    if(AdminExists(destination))throw new ArgumentException("Unregistered administrative folder already exists. Review before adopting any contents.");
+    var previous=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory(kind,number,true));
+    if(AdminExists(destination)||AdminExists(previous))throw new ArgumentException("Unregistered administrative folder already exists. Review before adopting any contents.");
     Audit(c,t,actor,AdminPlacementPrefix+root,kind,id);
+    Audit(c,t,actor,AdminFlatPlacement,kind,id);
    }
    t.Commit();
   }
