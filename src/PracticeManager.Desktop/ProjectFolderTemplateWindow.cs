@@ -12,7 +12,7 @@ internal sealed class ProjectFolderTemplateWindow:Window
  readonly List<CheckBox> choices=new();
  readonly LocalPractice? service;readonly long project;readonly string projectLabel;
  bool ready;
- FolderConfiguration? configuration;FolderRegisterEntry? reference;
+ FolderConfiguration? configuration;FolderRegisterEntry? reference;ConfiguredFolderPreferences? preferences;
  readonly Button create=new(){Content="Create selected folders (test)",IsEnabled=false};
  public ProjectFolderTemplateWindow(LocalPractice? service=null,long project=0,string? projectLabel=null)
  {
@@ -34,13 +34,14 @@ internal sealed class ProjectFolderTemplateWindow:Window
   var box=new CheckBox{Content=item.Name,IsChecked=item.IncludedByDefault,Margin=new Thickness(0,4,0,4)};
   box.Checked+=(_,_)=>Preview();box.Unchecked+=(_,_)=>Preview();choices.Add(box);rows.Children.Add(box);
  }
- void Reset(){if(service!=null&&!ready)return;choices.Clear();rows.Children.Clear();custom.Clear();foreach(var item in configuration?.Template??ProjectFolderTemplate.Defaults)AddRow(item);Preview();}
+ void Reset(){if(service!=null&&!ready)return;choices.Clear();rows.Children.Clear();custom.Clear();foreach(var item in preferences?.Template??configuration?.Template??ProjectFolderTemplate.Defaults)AddRow(item);Preview();}
  bool Load()
  {
   ready=false;create.IsEnabled=false;configuration=null;reference=null;choices.Clear();rows.Children.Clear();
   try{
    if(service?.IsProductionAcceptance==true){
     if(!service.Can("Projects.Setup")||!service.Can("Projects.View")||!service.Can("Clients.View"))throw new UnauthorizedAccessException();
+    preferences=service.ReadConfiguredFolderPreferences();
    }else if(service!=null){
     var currentConfiguration=service.ReviewAcceptanceFolderConfigurations().LastOrDefault();
     var currentReference=service.ReviewAcceptanceProjectFolders(project).LastOrDefault();
