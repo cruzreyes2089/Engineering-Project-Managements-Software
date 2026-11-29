@@ -15,7 +15,7 @@ internal sealed class TimesheetWeekPage:UserControl
  readonly TextBlock period=new(){TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold};
  readonly TextBlock totals=new(){TextWrapping=TextWrapping.Wrap};
  readonly ComboBox entryDay=new(){MinWidth=150,DisplayMemberPath="Label"};
- readonly Button projectEntry=new(){Content="Add project time"},officeEntry=new(){Content="Add office time"};
+ readonly Button projectEntry=new(){Content="Add project time"},officeEntry=new(){Content="Add office time"},weeklyEntry=new(){Content="Enter weekly hours",IsEnabled=false};
  DateOnly monday=TimesheetWeekSummary.MondayOf(DateOnly.FromDateTime(DateTime.Today));
  public TimesheetWeekPage(LocalPractice service,Action<DateOnly> addProject,Action<DateOnly> addOffice)
  {
@@ -29,12 +29,13 @@ internal sealed class TimesheetWeekPage:UserControl
   top.Children.Add(navigation);top.Children.Add(period);
   var actions=new WrapPanel();
   actions.Children.Add(new TextBlock{Text="Entry date",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(2)});actions.Children.Add(entryDay);
-  actions.Children.Add(projectEntry);actions.Children.Add(officeEntry);
+  actions.Children.Add(weeklyEntry);actions.Children.Add(projectEntry);actions.Children.Add(officeEntry);
+  weeklyEntry.Click+=(_,_)=>{try{new WeeklyTimeEntryWindow(service,monday){Owner=Window.GetWindow(this)}.ShowDialog();Refresh();}catch(Exception){Clear("Weekly entry unavailable. Refresh saved records before retrying.");}};
   projectEntry.Click+=(_,_)=>{if(entryDay.SelectedItem is EntryDate selected){addProject(selected.Day);Refresh();}};
   officeEntry.Click+=(_,_)=>{if(entryDay.SelectedItem is EntryDate selected){addOffice(selected.Day);Refresh();}};
   entryDay.SelectionChanged+=(_,_)=>projectEntry.IsEnabled=officeEntry.IsEnabled=entryDay.SelectedItem is EntryDate;
   top.Children.Add(actions);
-  top.Children.Add(new TextBlock{Text="Weekly overview of saved project and office work. Edit rejected records in the detail tabs. Individual saves still submit records for review; this is not a payroll or leave report.",TextWrapping=TextWrapping.Wrap});
+  top.Children.Add(new TextBlock{Text="Use Enter weekly hours to collect and submit project and office time together. Previously saved records remain separate. Corrections are in the detail tabs.",TextWrapping=TextWrapping.Wrap});
   top.Children.Add(totals);
   DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
   WorkWindowFields.Columns(grid,("Project","Project"),("Activity","Activity"),("Review","Review"));
@@ -47,7 +48,7 @@ internal sealed class TimesheetWeekPage:UserControl
   try{monday=monday.AddDays(days);Refresh();}
   catch(ArgumentOutOfRangeException){Clear("Week outside supported dates.");}
  }
- public void Clear(string message){grid.ItemsSource=null;totals.Text=message;projectEntry.IsEnabled=officeEntry.IsEnabled=false;}
+ public void Clear(string message){grid.ItemsSource=null;totals.Text=message;projectEntry.IsEnabled=officeEntry.IsEnabled=weeklyEntry.IsEnabled=false;}
  public void Refresh()
  {
   Clear("Loading weekly records.");
@@ -61,7 +62,7 @@ internal sealed class TimesheetWeekPage:UserControl
    var days=Enumerable.Range(0,7).Select(i=>monday.AddDays(i)).Where(x=>x<=today).Select(x=>new EntryDate(x)).ToArray();
    entryDay.ItemsSource=days;
    entryDay.SelectedItem=days.FirstOrDefault(x=>x.Day==prior)??days.FirstOrDefault(x=>x.Day==today)??days.FirstOrDefault();
-   projectEntry.IsEnabled=officeEntry.IsEnabled=entryDay.SelectedItem is EntryDate;
+   projectEntry.IsEnabled=officeEntry.IsEnabled=weeklyEntry.IsEnabled=entryDay.SelectedItem is EntryDate;
    var items=week.Rows.Select(x=>new DisplayRow(x.Project,x.Activity,x.ReviewState,x.DailyMinutes,x.TotalMinutes)).ToList();
    items.Add(new DisplayRow("Total","Actual worked","",week.Days.Select(x=>x.ActualMinutes).ToArray(),week.ActualMinutes));
    grid.ItemsSource=items;
