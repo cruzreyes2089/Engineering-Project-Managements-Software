@@ -78,7 +78,7 @@ public static class InstalledVersionSelectionCandidate
   RegisterUnderLease(boundary,expectedVersion,expectedUninstallerHash,parent,shortcutDirectory);
  }
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
- static void RegisterUnderLease(InstalledProgramBoundary boundary,string expectedVersion,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory)
+ static void RegisterUnderLease(InstalledProgramBoundary boundary,string expectedVersion,string expectedUninstallerHash,Microsoft.Win32.RegistryKey parent,string shortcutDirectory,Action? beforeClear=null)
  {
   var receiptPath=LocalStoragePath.FilePath(ReceiptPath(boundary),mustExist:false,mustBeNew:true,rejectSidecars:true);
   var receipt=WindowsRegistrationCandidate.RegisterFresh(boundary,expectedVersion,expectedUninstallerHash,parent,shortcutDirectory);
@@ -89,6 +89,7 @@ public static class InstalledVersionSelectionCandidate
   WindowsRegistrationCandidate.VerifyOwnedRegistration(boundary,parent,shortcutDirectory,receipt);
   if(Read(boundary,"registration-pending.txt")!=expectedVersion||Current(boundary)!=expectedVersion)
    throw new ArgumentException("Registration outcome requires review.");
+  beforeClear?.Invoke();
   File.Delete(Path.Combine(boundary.ProgramRoot,"registration-pending.txt"));
  }
  // Fresh registered installation handoff. The caller supplies independently
@@ -294,6 +295,7 @@ public static class InstalledVersionSelectionCandidate
   if(ReadRegistration(boundary,candidate)!=replacement)throw new ArgumentException("Registration receipt changed.");
   WindowsRegistrationCandidate.VerifyOwnedRegistration(boundary,parent,shortcutDirectory,replacement);
   if(Current(boundary)!=candidate||Read(boundary,"registration-pending.txt")!=candidate)throw new ArgumentException("Upgrade registration requires review.");
+  if(workspaceReview is IInstallerWorkspaceCommit databaseUpgrade)databaseUpgrade.PromoteAndVerify();
   File.Delete(Path.Combine(boundary.ProgramRoot,"registration-pending.txt"));
  }
  [System.Runtime.Versioning.SupportedOSPlatform("windows")]
@@ -443,7 +445,7 @@ public static class InstalledVersionSelectionCandidate
   // receipt before that transition, while interruption still blocks startup.
   if(ReadReceiptFile(ready)!=receipt)throw new ArgumentException("Reinstall receipt changed.");
   File.Delete(ready);
-  RegisterUnderLease(boundary,candidate,expectedUninstallerHash,parent,shortcutDirectory);
+  RegisterUnderLease(boundary,candidate,expectedUninstallerHash,parent,shortcutDirectory,recovery is IInstallerWorkspaceCommit databaseUpgrade?databaseUpgrade.PromoteAndVerify:null);
  }
  public static string? ReviewCurrent(InstalledProgramBoundary boundary)
  {

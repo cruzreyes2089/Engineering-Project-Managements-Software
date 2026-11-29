@@ -34,8 +34,7 @@ internal static class InstallerRecoveryBindingCandidate
   Require(now.ToUnixTimeSeconds()>=release.NotBeforeUnix&&now.ToUnixTimeSeconds()<release.ExpiresUnix);
   Require(Hex(independentlyRetained.Commit,40)&&independentlyRetained.Commit==release.Commit&&
    independentlyRetained.PreviousInventory==release.Plan.PreviousVersion&&independentlyRetained.Inventory==release.Plan.Version);
-  Require(independentlyRetained.SourceSchema is >=47 and <=49&&
-   independentlyRetained.TargetSchema>=independentlyRetained.SourceSchema&&independentlyRetained.TargetSchema<=49&&
+  Require(((independentlyRetained.SourceSchema is >=47 and <=49&&independentlyRetained.TargetSchema>=independentlyRetained.SourceSchema&&independentlyRetained.TargetSchema<=49)||(independentlyRetained.SourceSchema is 47 or 50&&independentlyRetained.TargetSchema==53))&&
    Hex(independentlyRetained.SourceSha256,64)&&Hex(independentlyRetained.RehearsalSha256,64));
   var source=LocalStoragePath.FilePath(syntheticSource,mustExist:true,rejectSidecars:true);
   var rehearsal=LocalStoragePath.FilePath(syntheticRehearsal,mustExist:true,rejectSidecars:true);
