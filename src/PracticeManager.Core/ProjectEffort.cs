@@ -14,28 +14,34 @@ public sealed record TaskEffort(long TaskId,string Phase,string Title,string Sta
  public decimal RejectedHours=>RejectedMinutes/60m;
  public decimal InvalidatedHours=>InvalidatedMinutes/60m;
 }
+public sealed record DirectActivityEffort(long ActivityId,string Activity,long ApprovedMinutes,long PendingMinutes,long RejectedMinutes,long InvalidatedMinutes);
 public sealed record ProjectEffortReview(string ProjectNumber,IReadOnlyList<TaskEffort> Tasks)
 {
  public long ProjectId{get;init;}
+ public IReadOnlyList<DirectActivityEffort> DirectActivities{get;init;}=Array.Empty<DirectActivityEffort>();
+ public bool HasDirectAccess{get;init;}
+ public bool NeedsDirectEstimate=>HasDirectAccess||DirectActivities.Count!=0;
+ public long DirectApprovedMinutes=>DirectActivities.Sum(x=>x.ApprovedMinutes);
+ public long DirectPendingMinutes=>DirectActivities.Sum(x=>x.PendingMinutes);
  // Digest of the underlying project plan and time evidence, not a signature.
  public string? SourceEvidenceHash{get;init;}
  public long CurrentPlanMinutes=>Tasks.Where(t=>!t.Historical).Sum(t=>(long)t.EstimateMinutes);
- public long CurrentApprovedMinutes=>Tasks.Where(t=>!t.Historical).Sum(t=>t.ApprovedMinutes);
- public long CurrentPendingMinutes=>Tasks.Where(t=>!t.Historical).Sum(t=>t.PendingMinutes);
+ public long CurrentApprovedMinutes=>Tasks.Where(t=>!t.Historical).Sum(t=>t.ApprovedMinutes)+DirectApprovedMinutes;
+ public long CurrentPendingMinutes=>Tasks.Where(t=>!t.Historical).Sum(t=>t.PendingMinutes)+DirectPendingMinutes;
  public long HistoricalApprovedMinutes=>Tasks.Where(t=>t.Historical).Sum(t=>t.ApprovedMinutes);
  public long HistoricalPendingMinutes=>Tasks.Where(t=>t.Historical).Sum(t=>t.PendingMinutes);
- public long RejectedMinutes=>Tasks.Sum(t=>t.RejectedMinutes);
- public long InvalidatedMinutes=>Tasks.Sum(t=>t.InvalidatedMinutes);
+ public long RejectedMinutes=>Tasks.Sum(t=>t.RejectedMinutes)+DirectActivities.Sum(t=>t.RejectedMinutes);
+ public long InvalidatedMinutes=>Tasks.Sum(t=>t.InvalidatedMinutes)+DirectActivities.Sum(t=>t.InvalidatedMinutes);
  public int OpenTasks=>Tasks.Count(t=>t.Open);
 }
 public sealed record TaskRemainingInput(long TaskId,int Minutes);
 public sealed record ProjectEffortForecast(int MissingOpenTasks,long EnteredRemainingMinutes,long? CurrentForecastMinutes,
- long? CurrentForecastVarianceMinutes,long? TotalProjectForecastMinutes);
+ long? CurrentForecastVarianceMinutes,long? TotalProjectForecastMinutes,bool MissingDirectEstimate=false);
 public static class ProjectEffort
 {
  // Entire current snapshot, not a reconstructed baseline. Explicit ETC excludes all submitted time.
  // Forecast assumes pending submissions are accepted, not that they are already approved.
- public static ProjectEffortForecast Forecast(ProjectEffortReview review,IReadOnlyList<TaskRemainingInput> inputs)
+ public static ProjectEffortForecast Forecast(ProjectEffortReview review,IReadOnlyList<TaskRemainingInput> inputs,int? directRemainingMinutes=null)
  {
   if(review.Tasks.Count>500||inputs.Count>500||review.Tasks.Select(t=>t.TaskId).Distinct().Count()!=review.Tasks.Count)
    throw new ArgumentException("Invalid task forecast register.");
@@ -47,9 +53,18 @@ public static class ProjectEffort
     throw new ArgumentException("Enter one remaining estimate (0–600000 minutes) per current open task; no closed or unknown tasks.");
    remaining+=input.Minutes;
   }
+  if(directRemainingMinutes is <0 or >600000||(!review.NeedsDirectEstimate&&directRemainingMinutes.HasValue))
+   throw new ArgumentException("Enter a separate direct-work remaining estimate only when applicable.");
+  if(review.DirectActivities.Count>500||review.DirectActivities.Select(x=>x.ActivityId).Distinct().Count()!=review.DirectActivities.Count||
+     review.DirectActivities.Any(x=>x.ActivityId<=0||x.ApprovedMinutes<0||x.PendingMinutes<0||x.RejectedMinutes<0||x.InvalidatedMinutes<0))
+   throw new ArgumentException("Invalid direct effort register.");
+  bool missingDirect=review.NeedsDirectEstimate&&!directRemainingMinutes.HasValue;
+  remaining+=directRemainingMinutes??0;
   int missing=open.Count-seen.Count;
-  long? current=missing==0?review.CurrentApprovedMinutes+review.CurrentPendingMinutes+remaining:null;
-  return new(missing,remaining,current,current-review.CurrentPlanMinutes,current+review.HistoricalApprovedMinutes+review.HistoricalPendingMinutes);
+  long? current=missing==0&&!missingDirect?review.CurrentApprovedMinutes+review.CurrentPendingMinutes+remaining:null;
+  // Direct activity has no task estimate baseline. Do not present a mixed
+  // variance against the scheduled-task estimate as though it were complete.
+  return new(missing,remaining,current,review.NeedsDirectEstimate?null:current-review.CurrentPlanMinutes,current+review.HistoricalApprovedMinutes+review.HistoricalPendingMinutes,missingDirect);
  }
  public static IReadOnlyList<TaskRemainingInput> ParseRemaining(string text)
  {
