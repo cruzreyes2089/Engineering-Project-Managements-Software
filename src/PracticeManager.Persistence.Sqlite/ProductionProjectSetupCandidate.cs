@@ -4,6 +4,15 @@ namespace PracticeManager.Persistence;
 public sealed partial class LocalPractice
 {
  public bool IsProductionAcceptance=>productionFixtureLayout!=null;
+ public string? ReadConfiguredProjectFolder(long project)
+ {
+  var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);
+  RequireProjectView(c,t);
+  var p=ProjectRow(c,t,project);
+  return ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,productionFixtureIdentity!,p.Number);
+ }
+
  public (string ProjectDirectory,int Created,int Existing) SetupProductionAcceptanceFolders(long project,IReadOnlyList<ProjectFolderTemplateItem> selection)
   =>SetupProductionFixtureFolders(project,selection);
  // Explicit synthetic acceptance route only. The fixture opener fixes the reviewed root and workspace
