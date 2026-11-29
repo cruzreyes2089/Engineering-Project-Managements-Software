@@ -9,7 +9,7 @@ internal sealed class WeeklyReviewWindow:Window
  readonly LocalPractice service;
  readonly DatePicker date=new(){SelectedDate=DateTime.Today};
  readonly ComboBox employees=new(){DisplayMemberPath="Label",MinWidth=240};
- readonly DataGrid grid=WorkWindowFields.Grid();
+ readonly DataGrid grid=WorkWindowFields.Grid(),leaveGrid=WorkWindowFields.Grid();
  readonly TextBlock period=new(){TextWrapping=TextWrapping.Wrap};
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
  readonly TextBox note=new(){MaxLength=1000,TextWrapping=TextWrapping.Wrap,Height=55,AcceptsReturn=true};
@@ -26,12 +26,16 @@ internal sealed class WeeklyReviewWindow:Window
   var bottom=new StackPanel();bottom.Children.Add(new TextBlock{Text="Review comments (required)"});bottom.Children.Add(note);
   var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};actions.Children.Add(approve);actions.Children.Add(reject);var close=new Button{Content="Close",IsCancel=true};actions.Children.Add(close);bottom.Children.Add(actions);DockPanel.SetDock(bottom,Dock.Bottom);root.Children.Add(bottom);
   WorkWindowFields.Columns(grid,("Date","Date"),("Project","Project"),("Activity","Activity"),("Hours","Hours"),("Description","Description"));
-  root.Children.Add(grid);Content=root;
+  WorkWindowFields.Columns(leaveGrid,("Date","Date"),("Scheduled","ScheduledHours"),("Worked","WorkedHours"),("Paid leave","PaidHours"),("Unpaid leave","UnpaidHours"),("Status","Status"));
+  var tabs=new TabControl();
+  tabs.Items.Add(new TabItem{Header="Pending work",Content=grid});
+  tabs.Items.Add(new TabItem{Header="Work and leave check",Content=leaveGrid});
+  root.Children.Add(tabs);Content=root;
   date.SelectedDateChanged+=(_,_)=>LoadEmployees();employees.SelectionChanged+=(_,_)=>LoadRows();
   approve.Click+=(_,_)=>Decide(true);reject.Click+=(_,_)=>Decide(false);LoadEmployees();
  }
  DateOnly Monday()=>TimesheetWeekSummary.MondayOf(WorkWindowFields.Day(date));
- void Clear(){snapshot=null;grid.ItemsSource=null;approve.IsEnabled=reject.IsEnabled=false;}
+ void Clear(){snapshot=null;grid.ItemsSource=leaveGrid.ItemsSource=null;approve.IsEnabled=reject.IsEnabled=false;}
  void LoadEmployees()
  {
   Clear();var selected=(employees.SelectedItem as WeeklyReviewEmployee)?.Id;
@@ -52,7 +56,9 @@ internal sealed class WeeklyReviewWindow:Window
   {
    snapshot=service.ReadWeeklyPendingTime(employee.Id,Monday());grid.ItemsSource=snapshot.Rows;
    approve.IsEnabled=reject.IsEnabled=snapshot.Rows.Count>0;
-   status.Text=$"{snapshot.Rows.Count} pending entries — {snapshot.Hours:0.00} hours";
+   var checks=service.ReadWeeklyLeaveChecks(employee.Id,Monday());leaveGrid.ItemsSource=checks;
+   var count=checks.Count(x=>x.ReviewRequired);
+   status.Text=$"{snapshot.Rows.Count} pending entries — {snapshot.Hours:0.00} hours"+(count>0?$" | {count} day(s) require leave reconciliation; see Work and leave check.":"");
   }
   catch(Exception){Clear();status.Text="Unable to load pending entries. Refresh before review.";}
  }
@@ -60,6 +66,7 @@ internal sealed class WeeklyReviewWindow:Window
  {
   if(snapshot==null)return;
   if(string.IsNullOrWhiteSpace(note.Text)){status.Text="Enter review comments.";return;}
+  if(accepted&&leaveGrid.Items.OfType<WeeklyLeaveCheck>().Any(x=>x.ReviewRequired)&&MessageBox.Show(this,"Leave requires separate reconciliation. Approve actual work entries only? This does not finalize leave or payroll.","Leave review outstanding",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
   if(MessageBox.Show(this,$"{(accepted?"Approve":"Return")} all {snapshot.Rows.Count} displayed pending entries ({snapshot.Hours:0.00} hours)?","Confirm weekly review",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
   try
   {
