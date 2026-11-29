@@ -7,6 +7,15 @@ using PracticeManager.Persistence;
 namespace PracticeManager.Desktop;
 internal sealed class StaffWindow:Window
 {
+ public StaffWindow(LocalPractice service)
+ {
+  Title="Staff";Width=1050;Height=680;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Content=new StaffPage(service,this);
+ }
+}
+internal sealed class StaffPage:UserControl
+{
+ readonly Window owner;
  readonly LocalPractice service;
  readonly DataGrid accounts=Grid(),grants=Grid(),employees=Grid(),licenses=Grid();
  readonly ComboBox roles=new(){DisplayMemberPath="Name"};
@@ -15,9 +24,9 @@ internal sealed class StaffWindow:Window
  readonly TextBlock policyStatus=new(){TextWrapping=TextWrapping.Wrap};
  static DataGrid Grid()=>new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
  static void Col(DataGrid g,string title,string property)=>g.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(property),Width=DataGridLength.Auto});
- public StaffWindow(LocalPractice service)
+ public StaffPage(LocalPractice service,Window owner)
  {
-  this.service=service;Title="Staff";Width=1050;Height=680;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  this.service=service;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Staff",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Manage employees, licenses and sign-in access.",TextWrapping=TextWrapping.Wrap});head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);root.Children.Add(tabs);Content=root;
   if(service.Can("Employees.View"))BuildEmployees();
   if(service.Can("Administration.Manage"))BuildAdmin();
@@ -33,14 +42,14 @@ internal sealed class StaffWindow:Window
   Col(grants,"Permission","Permission");Col(grants,"Allowed","Allowed");
   tabs.Items.Add(new TabItem{Header="Accounts",Content=Page(accounts,Btn("Create account",()=>AccountEditor(null)),Btn("Edit account",()=>AccountEditor(accounts.SelectedItem as StaffAccount??throw new ArgumentException("Select an account."))),Btn("Reset temporary password",Reset),Btn("Refresh",RefreshAccounts))});
   tabs.Items.Add(new TabItem{Header="Role permissions",Content=Page(grants,roles,Btn("Grant selected",()=>SetGrant(true)),Btn("Revoke selected",()=>SetGrant(false)))});
-  var policyPanel=new StackPanel{Margin=new Thickness(16)};policyPanel.Children.Add(new TextBlock{Text="Single-owner approval exception. Explicit opt-in only; automatically suspended when another active account receives an approval grant. Every owner self-approval requires a separate confirmation and justification.",TextWrapping=TextWrapping.Wrap});policyPanel.Children.Add(policyStatus);void RefreshPolicy(){policyStatus.Text="";var p=service.ReadOwnerApprovalPolicy();policyStatus.Text=$"Enabled: {p.Enabled} • Eligible: {p.Eligible}\n{p.Reason}";}void ChangePolicy(bool enable){var p=service.ReadOwnerApprovalPolicy();var note=WorkWindowFields.Note(this,enable?"Enable single-owner exception":"Disable single-owner exception");if(note==null)return;service.SetOwnerApprovalPolicy(enable,p.EventId,note);AfterSave(RefreshPolicy,"Owner policy recorded.");}policyPanel.Children.Add(Btn("Enable exception",()=>ChangePolicy(true)));policyPanel.Children.Add(Btn("Disable exception",()=>ChangePolicy(false)));policyPanel.Children.Add(Btn("Refresh policy",RefreshPolicy));policyPanel.Children.Add(Btn("View approval audit",()=>new OwnerApprovalHistoryWindow(service){Owner=this}.ShowDialog()));tabs.Items.Add(new TabItem{Header="Owner approval policy",Content=policyPanel});Run(RefreshPolicy);
-  if(service.Can("Compliance.View"))tabs.Items.Add(new TabItem{Header="Jurisdiction policy",Content=Btn("Open jurisdiction register",()=>new JurisdictionPolicyWindow(service){Owner=this}.ShowDialog())});
+  var policyPanel=new StackPanel{Margin=new Thickness(16)};policyPanel.Children.Add(new TextBlock{Text="Single-owner approval exception. Explicit opt-in only; automatically suspended when another active account receives an approval grant. Every owner self-approval requires a separate confirmation and justification.",TextWrapping=TextWrapping.Wrap});policyPanel.Children.Add(policyStatus);void RefreshPolicy(){policyStatus.Text="";var p=service.ReadOwnerApprovalPolicy();policyStatus.Text=$"Enabled: {p.Enabled} • Eligible: {p.Eligible}\n{p.Reason}";}void ChangePolicy(bool enable){var p=service.ReadOwnerApprovalPolicy();var note=WorkWindowFields.Note(owner,enable?"Enable single-owner exception":"Disable single-owner exception");if(note==null)return;service.SetOwnerApprovalPolicy(enable,p.EventId,note);AfterSave(RefreshPolicy,"Owner policy recorded.");}policyPanel.Children.Add(Btn("Enable exception",()=>ChangePolicy(true)));policyPanel.Children.Add(Btn("Disable exception",()=>ChangePolicy(false)));policyPanel.Children.Add(Btn("Refresh policy",RefreshPolicy));policyPanel.Children.Add(Btn("View approval audit",()=>new OwnerApprovalHistoryWindow(service){Owner=owner}.ShowDialog()));tabs.Items.Add(new TabItem{Header="Owner approval policy",Content=policyPanel});Run(RefreshPolicy);
+  if(service.Can("Compliance.View"))tabs.Items.Add(new TabItem{Header="Jurisdiction policy",Content=Btn("Open jurisdiction register",()=>new JurisdictionPolicyWindow(service){Owner=owner}.ShowDialog())});
   roles.ItemsSource=service.ReadStaffRoles();roles.SelectionChanged+=(_,_)=>Run(RefreshGrants);RefreshAccounts();
  }
  void RefreshAccounts(){accounts.ItemsSource=null;accounts.ItemsSource=service.ReadStaffAccounts();}
  void RefreshGrants(){grants.ItemsSource=null;if(roles.SelectedItem is StaffRole r)grants.ItemsSource=service.ReadStaffGrants(r.Id);}
- void SetGrant(bool value){if(roles.SelectedItem is not StaffRole role||grants.SelectedItem is not StaffGrant grant)throw new ArgumentException("Select role and grant.");if(MessageBox.Show(this,$"{(value?"Grant":"Revoke")} {grant.Permission} for {role.Name}?","Permission change",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;service.SetStaffGrant(role.Id,grant.Permission,value,grant.Allowed);policyStatus.Text="";AfterSave(RefreshGrants,"Permission change recorded. Refresh policy to review current eligibility.");}
- Window Editor(string title,StackPanel panel)=>new(){Owner=this,Title=title,Width=520,Height=470,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new ScrollViewer{Content=panel}};
+ void SetGrant(bool value){if(roles.SelectedItem is not StaffRole role||grants.SelectedItem is not StaffGrant grant)throw new ArgumentException("Select role and grant.");if(MessageBox.Show(owner,$"{(value?"Grant":"Revoke")} {grant.Permission} for {role.Name}?","Permission change",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;service.SetStaffGrant(role.Id,grant.Permission,value,grant.Allowed);policyStatus.Text="";AfterSave(RefreshGrants,"Permission change recorded. Refresh policy to review current eligibility.");}
+ Window Editor(string title,StackPanel panel)=>new(){Owner=owner,Title=title,Width=520,Height=470,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new ScrollViewer{Content=panel}};
  TextBox Field(StackPanel p,string label,string value=""){p.Children.Add(new TextBlock{Text=label});var b=new TextBox{Text=value,MaxLength=200};p.Children.Add(b);return b;}
  void SaveButton(Window w,StackPanel p,Action save){var b=new Button{Content="Save"};p.Children.Add(b);b.Click+=(_,_)=>{try{save();w.DialogResult=true;}catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Save failed; refresh before retrying.");}};}
  void AccountEditor(StaffAccount? a)
@@ -56,7 +65,7 @@ internal sealed class StaffWindow:Window
  {
   foreach(var (label,prop) in new[]{("Number","Number"),("Name","Name"),("Email","Email"),("Title","Title"),("Active","Active")})Col(employees,label,prop);
   foreach(var (label,prop) in new[]{("Jurisdiction","Jurisdiction"),("Type","Type"),("Number","Number"),("Expires","Expires"),("Status","Status")})Col(licenses,label,prop);
-  var p=new DockPanel();var top=new WrapPanel();if(service.Can("Employees.Edit")){top.Children.Add(Btn("New employee",()=>EmployeeEditor(null)));top.Children.Add(Btn("Edit employee",()=>EmployeeEditor(SelectedEmployee())));top.Children.Add(Btn("New license",()=>LicenseEditor(null)));top.Children.Add(Btn("Renew selected license",()=>LicenseEditor((licenses.SelectedItem as LicenseDisplay)?.License??throw new ArgumentException("Select a license."))));}top.Children.Add(Btn("Refresh",RefreshEmployees));top.Children.Add(Btn("License expiry review",()=>new LicenseExpiryWindow(service){Owner=this}.ShowDialog()));DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);
+  var p=new DockPanel();var top=new WrapPanel();if(service.Can("Employees.Edit")){top.Children.Add(Btn("New employee",()=>EmployeeEditor(null)));top.Children.Add(Btn("Edit employee",()=>EmployeeEditor(SelectedEmployee())));top.Children.Add(Btn("New license",()=>LicenseEditor(null)));top.Children.Add(Btn("Renew selected license",()=>LicenseEditor((licenses.SelectedItem as LicenseDisplay)?.License??throw new ArgumentException("Select a license."))));}top.Children.Add(Btn("Refresh",RefreshEmployees));top.Children.Add(Btn("License expiry review",()=>new LicenseExpiryWindow(service){Owner=owner}.ShowDialog()));DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);
   var split=new System.Windows.Controls.Grid();split.RowDefinitions.Add(new RowDefinition());split.RowDefinitions.Add(new RowDefinition());System.Windows.Controls.Grid.SetRow(employees,0);System.Windows.Controls.Grid.SetRow(licenses,1);split.Children.Add(employees);split.Children.Add(licenses);p.Children.Add(split);tabs.Items.Add(new TabItem{Header="Employees & licenses",Content=p});employees.SelectionChanged+=(_,_)=>Run(RefreshLicenses);RefreshEmployees();
  }
  EmployeeRecord SelectedEmployee()=>employees.SelectedItem as EmployeeRecord??throw new ArgumentException("Select an employee.");
