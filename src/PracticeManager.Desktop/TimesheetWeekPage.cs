@@ -14,8 +14,10 @@ internal sealed class TimesheetWeekPage:UserControl
  readonly DataGrid grid=WorkWindowFields.Grid();
  readonly TextBlock period=new(){TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold};
  readonly TextBlock totals=new(){TextWrapping=TextWrapping.Wrap};
+ readonly ComboBox entryDay=new(){MinWidth=150,DisplayMemberPath="Label"};
+ readonly Button projectEntry=new(){Content="Add project time"},officeEntry=new(){Content="Add office time"};
  DateOnly monday=TimesheetWeekSummary.MondayOf(DateOnly.FromDateTime(DateTime.Today));
- public TimesheetWeekPage(LocalPractice service,Action addProject,Action addOffice)
+ public TimesheetWeekPage(LocalPractice service,Action<DateOnly> addProject,Action<DateOnly> addOffice)
  {
   this.service=service;
   var root=new DockPanel();var top=new StackPanel();
@@ -26,8 +28,11 @@ internal sealed class TimesheetWeekPage:UserControl
   WorkWindowFields.Button(navigation,"Refresh",Refresh);
   top.Children.Add(navigation);top.Children.Add(period);
   var actions=new WrapPanel();
-  WorkWindowFields.Button(actions,"Add project time",()=>{addProject();Refresh();});
-  WorkWindowFields.Button(actions,"Add office time",()=>{addOffice();Refresh();});
+  actions.Children.Add(new TextBlock{Text="Entry date",VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(2)});actions.Children.Add(entryDay);
+  actions.Children.Add(projectEntry);actions.Children.Add(officeEntry);
+  projectEntry.Click+=(_,_)=>{if(entryDay.SelectedItem is EntryDate selected){addProject(selected.Day);Refresh();}};
+  officeEntry.Click+=(_,_)=>{if(entryDay.SelectedItem is EntryDate selected){addOffice(selected.Day);Refresh();}};
+  entryDay.SelectionChanged+=(_,_)=>projectEntry.IsEnabled=officeEntry.IsEnabled=entryDay.SelectedItem is EntryDate;
   top.Children.Add(actions);
   top.Children.Add(new TextBlock{Text="Weekly overview of saved project and office work. Edit rejected records in the detail tabs. Individual saves still submit records for review; this is not a payroll or leave report.",TextWrapping=TextWrapping.Wrap});
   top.Children.Add(totals);
@@ -42,7 +47,7 @@ internal sealed class TimesheetWeekPage:UserControl
   try{monday=monday.AddDays(days);Refresh();}
   catch(ArgumentOutOfRangeException){Clear("Week outside supported dates.");}
  }
- public void Clear(string message){grid.ItemsSource=null;totals.Text=message;}
+ public void Clear(string message){grid.ItemsSource=null;totals.Text=message;projectEntry.IsEnabled=officeEntry.IsEnabled=false;}
  public void Refresh()
  {
   Clear("Loading weekly records.");
@@ -51,6 +56,12 @@ internal sealed class TimesheetWeekPage:UserControl
    var sunday=monday.AddDays(6);
    period.Text=$"{monday:MMM d, yyyy} – {sunday:MMM d, yyyy}";
    var week=service.ReadMyTimesheetWeek(monday);
+   var prior=(entryDay.SelectedItem as EntryDate)?.Day;
+   var today=DateOnly.FromDateTime(DateTime.Today);
+   var days=Enumerable.Range(0,7).Select(i=>monday.AddDays(i)).Where(x=>x<=today).Select(x=>new EntryDate(x)).ToArray();
+   entryDay.ItemsSource=days;
+   entryDay.SelectedItem=days.FirstOrDefault(x=>x.Day==prior)??days.FirstOrDefault(x=>x.Day==today)??days.FirstOrDefault();
+   projectEntry.IsEnabled=officeEntry.IsEnabled=entryDay.SelectedItem is EntryDate;
    var items=week.Rows.Select(x=>new DisplayRow(x.Project,x.Activity,x.ReviewState,x.DailyMinutes,x.TotalMinutes)).ToList();
    items.Add(new DisplayRow("Total","Actual worked","",week.Days.Select(x=>x.ActualMinutes).ToArray(),week.ActualMinutes));
    grid.ItemsSource=items;
@@ -61,6 +72,7 @@ internal sealed class TimesheetWeekPage:UserControl
   catch(ArgumentException ex){Clear(ex.Message);}
   catch(Exception){Clear("Weekly records unavailable. Refresh before relying on totals.");}
  }
+ sealed record EntryDate(DateOnly Day){public string Label=>Day.ToString("ddd, MMM d",CultureInfo.CurrentCulture);}
  sealed class DisplayRow
  {
   public string Project{get;} public string Activity{get;} public string Review{get;}
