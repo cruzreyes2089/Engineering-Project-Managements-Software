@@ -104,6 +104,29 @@ internal static class InstalledSchema53Tests
   check(restored.Projects==1&&restored.Clients==1&&restored.Documents>=2&&restored.WorkflowPreferencesPath!=null,"qualified schema-53 managed backup and isolated restoration retain documents and preferences");
   check(upgraded.RetrieveExternalProposalPdf(proposal,document.Id,document.Sha256).SequenceEqual(pdf)&&upgraded.ReadWorkReview(day,day,false).Any(x=>x.Id==actual),"qualified recovery does not alter active documents or time ledger");
   upgraded.Logout();
+  var source53=Hash(layout.DatabasePath);
+  using(var held=program.AcquireExistingLease())
+  {
+   try{ProductionWorkspaceStartupCandidate.PrepareClosedSchema54Rehearsal(profile,source53);throw new Exception("FAIL: rehearsal during held program lease");}
+   catch(IOException){check(Hash(layout.DatabasePath)==source53,"schema-54 rehearsal refuses concurrent program lease");}
+  }
+  Refuse(()=>ProductionWorkspaceStartupCandidate.PrepareClosedSchema54Rehearsal(profile,new string('0',64)),"schema-54 rehearsal refuses mismatched closed source hash");
+  var detached=ProductionWorkspaceStartupCandidate.PrepareClosedSchema54Rehearsal(profile,source53);
+  check(detached.SourceSchema==53&&detached.TargetSchema==54&&detached.Workspace==opened.Identity&&Hash(detached.RollbackPath)==source53&&Hash(layout.DatabasePath)==source53&&Hash(detached.StagedPath)==detached.TargetHash,"closed schema-54 rehearsal preserves active database and exact rollback");
+  using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=detached.StagedPath,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,ForeignKeys=true,Pooling=false}.ToString()))
+  {
+   db.Open();using var tx=db.BeginTransaction(deferred:true);
+   DirectExpenseMigrationCandidate.Verify(db,tx,ProductionWorkspaceIdentityCandidate.RecoveryApplicationId);
+   Refuse(()=>DirectExpenseMigrationCandidate.Verify(db,tx),"detached recovery identity cannot use disposable service verification");
+   using var q=db.CreateCommand();q.Transaction=tx;q.CommandText="SELECT count(*) FROM direct_work_common_ledger WHERE submission_id="+actual+" AND minutes=90 AND review_state='Approved'";
+   check(Convert.ToInt64(q.ExecuteScalar())==1,"detached schema-54 preserves original approved direct time");
+   q.CommandText="SELECT count(*) FROM weekly_time_drafts";check(Convert.ToInt64(q.ExecuteScalar())==0,"detached schema-54 initializes empty private draft storage");
+  }
+  Refuse(()=>ProductionWorkspaceStartupCandidate.PromoteClosedUpgradeFixture(profile,detached),"legacy promotion cannot install detached schema-54 rehearsal");
+  check(Hash(layout.DatabasePath)==source53&&Hash(detached.RollbackPath)==source53,"refused promotion leaves both source and rollback intact");
+  var unchanged=LocalPractice.OpenQualifiedUpgradeFixture(layout,opened.Identity);
+  check(unchanged.Login("owner",pw)&&unchanged.ReadWorkReview(day,day,false).Any(x=>x.Id==actual)&&unchanged.ReadConfiguredProjectFolder(project)==originalFolder,"original schema-53 remains usable with project and work history");
+  unchanged.Logout();
   check(Hash(prepared.RollbackPath)==before,"original exact rollback remains unchanged after qualified runtime use");
   foreach(var mode in new[]{"Standard","Enhanced"})
   {
