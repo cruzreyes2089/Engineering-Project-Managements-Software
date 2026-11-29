@@ -50,7 +50,7 @@ internal sealed class TimesheetWeekPage:UserControl
   {
    var sunday=monday.AddDays(6);
    period.Text=$"{monday:MMM d, yyyy} – {sunday:MMM d, yyyy}";
-   var week=TimesheetWeekSummary.Create(monday,service.ReadMySubmissions(monday,sunday),service.ReadMyOverheadTime(monday,sunday));
+   var week=service.ReadMyTimesheetWeek(monday);
    var items=week.Rows.Select(x=>new DisplayRow(x.Project,x.Activity,x.ReviewState,x.DailyMinutes,x.TotalMinutes)).ToList();
    items.Add(new DisplayRow("Total","Actual worked","",week.Days.Select(x=>x.ActualMinutes).ToArray(),week.ActualMinutes));
    grid.ItemsSource=items;
