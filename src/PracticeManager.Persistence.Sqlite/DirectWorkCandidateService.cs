@@ -3,12 +3,26 @@ using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 
 // Internal synthetic schema-52 service; no installed or public UI entry point.
-internal sealed record DirectWorkChoice(long AccessId,long ProjectId,string ProjectNumber,long? ScopeChangeId,DateOnly From,DateOnly? Through);
-internal sealed record DirectTimeInput(Guid OperationKey,long AccessId,string Activity,DateOnly Date,int Minutes,string Description);
+public sealed record DirectWorkChoice(long AccessId,long ProjectId,string ProjectNumber,long? ScopeChangeId,DateOnly From,DateOnly? Through)
+{
+ public string ProjectTitle{get;init;}="";
+ public string Label=>ProjectNumber+" — "+ProjectTitle+(ScopeChangeId.HasValue?" (additional scope #"+ScopeChangeId.Value+")":"");
+}
+public sealed record DirectTimeInput(Guid OperationKey,long AccessId,string Activity,DateOnly Date,int Minutes,string Description);
 internal sealed record DirectTimeRow(long SubmissionId,long ProjectId,string Activity,DateOnly Date,int Minutes,string ReviewState);
 internal sealed record DirectReviewRow(long SubmissionId,string ProjectNumber,string Employee,string Activity,DateOnly Date,int Minutes,string Description,string ReviewState,string? Classification);
 public sealed partial class LocalPractice
 {
+ public bool SupportsDirectWork
+ {
+  get
+  {
+   using var c=Open();using var t=c.BeginTransaction(deferred:true);
+   var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
+   if(productionFixtureLayout!=null||schema is not (DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version))return false;
+   RequireDirectLedgerCandidate(c,t);return true;
+  }
+ }
  void RequireDirectLedgerCandidate(SqliteConnection c,SqliteTransaction t)
  {
   if(productionFixtureLayout!=null)throw new UnauthorizedAccessException("Disposable direct work candidate required.");
@@ -31,17 +45,17 @@ public sealed partial class LocalPractice
   catch(SqliteException ex) when(ex.SqliteErrorCode==19){throw new ArgumentException("Access grant missing or already revoked.",ex);}
   Audit(c,t,actor,"RevokeDirectWork","DirectWorkAccess",access);t.Commit();
  }
- internal IReadOnlyList<DirectWorkChoice> ReadOwnDirectWorkChoicesCandidate(DateOnly date)
+ public IReadOnlyList<DirectWorkChoice> ReadOwnDirectWorkChoicesCandidate(DateOnly date)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireDirectLedgerCandidate(c,t);var employee=OwnEmployee(c,t);
   if(date==DateOnly.MinValue||date>DateOnly.FromDateTime(DateTime.Today))throw new ArgumentException("Valid work date required.");
-  using var q=Command(c,t,@"SELECT g.id,g.project_id,p.project_no,g.scope_change_id,g.valid_from,g.valid_until FROM direct_work_access_current g JOIN projects p ON p.id=g.project_id WHERE g.employee_id=$e AND $d BETWEEN g.valid_from AND coalesce(g.valid_until,'9999-12-31') AND date('now','localtime') BETWEEN g.valid_from AND coalesce(g.valid_until,'9999-12-31') ORDER BY p.project_no,g.id LIMIT 501",("$e",employee),("$d",PlanDate(date)));
+  using var q=Command(c,t,@"SELECT g.id,g.project_id,p.project_no,g.scope_change_id,g.valid_from,g.valid_until,s.title FROM direct_work_access_current g JOIN projects p ON p.id=g.project_id JOIN engagements e ON e.id=p.engagement_id JOIN proposals s ON s.id=e.proposal_id WHERE g.employee_id=$e AND $d BETWEEN g.valid_from AND coalesce(g.valid_until,'9999-12-31') AND date('now','localtime') BETWEEN g.valid_from AND coalesce(g.valid_until,'9999-12-31') ORDER BY p.project_no,g.id LIMIT 501",("$e",employee),("$d",PlanDate(date)));
   using var r=q.ExecuteReader();var rows=new List<DirectWorkChoice>();
-  while(r.Read()){if(rows.Count==500)throw new ArgumentException("Too many accessible projects.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),ReadOptionalId(r,3),ReadPlanDate(r.GetString(4)),r.IsDBNull(5)?null:ReadPlanDate(r.GetString(5))));}
+  while(r.Read()){if(rows.Count==500)throw new ArgumentException("Too many accessible projects.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),ReadOptionalId(r,3),ReadPlanDate(r.GetString(4)),r.IsDBNull(5)?null:ReadPlanDate(r.GetString(5))){ProjectTitle=r.GetString(6)});}
   return rows.AsReadOnly();
  }
- internal long SubmitDirectTimeCandidate(DirectTimeInput input)=>SubmitDirectTimeCandidateCore(input,null);
- internal long ReplaceDirectTimeCandidate(long original,DirectTimeInput input)
+ public long SubmitDirectTimeCandidate(DirectTimeInput input)=>SubmitDirectTimeCandidateCore(input,null);
+ public long ReplaceDirectTimeCandidate(long original,DirectTimeInput input)
  {
   if(original<=0)throw new ArgumentException("Select original direct work.");
   return SubmitDirectTimeCandidateCore(input,original);

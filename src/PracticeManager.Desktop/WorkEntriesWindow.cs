@@ -29,7 +29,7 @@ internal sealed class WorkEntriesPage:UserControl
 {
  readonly Window owner;
  readonly TabControl tabs=new();
- public void OpenEntry(string kind){tabs.SelectedIndex=kind=="office"?1:0;Run(()=>{if(kind=="office")SubmitOverhead();else Submit(false);});}
+ public void OpenEntry(string kind){tabs.SelectedIndex=kind=="office"?1:0;Run(()=>{if(kind=="office")SubmitOverhead();else if(service.SupportsDirectWork)SubmitDirect();else Submit(false);});}
  public void RefreshPage()=>Run(Refresh);
  readonly LocalPractice service;readonly DataGrid entries=WorkWindowFields.Grid(),attendance=WorkWindowFields.Grid(),overhead=WorkWindowFields.Grid();
  readonly DatePicker start=new(){SelectedDate=DateTime.Today.AddDays(-30)},end=new(){SelectedDate=DateTime.Today};
@@ -39,12 +39,12 @@ internal sealed class WorkEntriesPage:UserControl
  {
   this.service=service;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="My time, expenses and attendance",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Enter your actual work and expenses. Use office time for non-project work. Clock in and out separately.",TextWrapping=TextWrapping.Wrap});var bar=new WrapPanel();bar.Children.Add(start);bar.Children.Add(end);WorkWindowFields.Button(bar,"Refresh",()=>Run(Refresh));head.Children.Add(bar);var clocks=new WrapPanel();clocks.Children.Add(clockIn);clocks.Children.Add(clockOut);clockIn.Click+=(_,_)=>Run(()=>RefreshAfterSave(service.ClockIn()));clockOut.Click+=(_,_)=>Run(()=>{var open=service.ReadMyOpenAttendance();if(open==null)throw new ArgumentException("No open attendance session.");RefreshAfterSave(service.ClockOut(open.Id));});head.Children.Add(clocks);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
-  WorkWindowFields.Columns(entries,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Current closure","CurrentClosureId"),("Entry closure","ClosureId"),("Historical evidence","HistoricalReason"),("Project","ProjectNumber"),("Task","Task"),("Kind","Kind"),("Date","Date"),("Minutes","Minutes"),("Expense USD","Amount"),("Category","Category"),("Description","Description"),("Review","ReviewState"));
+  WorkWindowFields.Columns(entries,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Current closure","CurrentClosureId"),("Entry closure","ClosureId"),("Historical evidence","HistoricalReason"),("Project","ProjectNumber"),("Activity / task","Task"),("Kind","Kind"),("Date","Date"),("Minutes","Minutes"),("Expense USD","Amount"),("Category","Category"),("Description","Description"),("Review","ReviewState"));
   WorkWindowFields.Columns(overhead,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Date","Date"),("Minutes","Minutes"),("Category","Category"),("Description","Description"),("Review","ReviewState"));
   WorkWindowFields.Columns(attendance,("Session ID","Id"),("Source","EntrySource"),("State","State"),("Clock in (local)","ClockIn"),("Clock out (local)","ClockOut"),("Correction ID","CorrectionId"));
   DockPanel Page(DataGrid data,Action<WrapPanel> controls){var p=new DockPanel();var top=new WrapPanel();controls(top);DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);p.Children.Add(data);return p;}
   tabs.Items.Add(new TabItem{Header="Project time & expenses",Content=Page(entries,top=>{
-   WorkWindowFields.Button(top,"Add time",()=>Run(()=>Submit(false)));WorkWindowFields.Button(top,"Add expense",()=>Run(()=>Submit(true)));
+   WorkWindowFields.Button(top,"Add time",()=>Run(()=>{if(service.SupportsDirectWork)SubmitDirect();else Submit(false);}));if(service.SupportsDirectWork)WorkWindowFields.Button(top,"Scheduled task time",()=>Run(()=>Submit(false)));WorkWindowFields.Button(top,"Add expense",()=>Run(()=>Submit(true)));
    WorkWindowFields.Button(top,"Correct selected",()=>Run(ReplaceRejected));
    var extra=new WrapPanel();WorkWindowFields.Button(extra,"Late time",()=>Run(()=>Submit(false,null,true)));WorkWindowFields.Button(extra,"Late expense",()=>Run(()=>Submit(true,null,true)));
    top.Children.Add(new Expander{Header="Closed projects",Content=extra,IsExpanded=false});
@@ -81,7 +81,26 @@ internal sealed class WorkEntriesPage:UserControl
  void ReplaceRejected()
  {
   if(entries.SelectedItem is not OwnWorkSubmission x||(x.ReviewState!="Rejected"&&x.ReviewState!="Invalidated")||x.ReplacementId.HasValue)throw new ArgumentException("Select an unreplaced rejected or invalidated project record.");
+  if(x.IsDirectActivity){if(x.CurrentClosureId.HasValue)throw new ArgumentException("Closed-project direct time correction requires a reviewed procedure.");SubmitDirect(x);return;}
   Submit(x.Kind=="Expense",x,x.CurrentClosureId.HasValue);
+ }
+ void SubmitDirect(OwnWorkSubmission? original=null)
+ {
+  var w=new Window{Owner=owner,Title=original==null?"Add project time":"Correct project time",Width=570,Height=520,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+  var panel=new StackPanel{Margin=new Thickness(16)};
+  var day=new DatePicker{SelectedDate=original?.Date.ToDateTime(TimeOnly.MinValue)??DateTime.Today,IsEnabled=original==null};
+  var project=new ComboBox{DisplayMemberPath="Label",IsEnabled=original==null};
+  var activity=new ComboBox{IsEditable=original==null,ItemsSource=PlanningSuggestions.Activities,Text=original?.Task??""};
+  var hours=new TextBox{MaxLength=12,Text=original?.Minutes is int m?(m/60m).ToString("0.########",CultureInfo.InvariantCulture):""};
+  var note=new TextBox{MaxLength=1000,Height=85,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Text=original?.Description??""};
+  var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content=original==null?"Save time":"Save correction"};
+  void Add(string label,Control field){panel.Children.Add(new TextBlock{Text=label});panel.Children.Add(field);}
+  Add("Date",day);Add("Project",project);Add("Activity",activity);Add("Hours (decimal, e.g. 1.5)",hours);Add("Description",note);panel.Children.Add(feedback);panel.Children.Add(save);
+  void LoadProjects(){try{var rows=service.ReadOwnDirectWorkChoicesCandidate(WorkWindowFields.Day(day));project.ItemsSource=rows;project.SelectedItem=original==null?(rows.Count==1?rows[0]:null):rows.SingleOrDefault(x=>x.AccessId==original.DirectAccessId);feedback.Text=rows.Count==0?"No eligible projects. Ask your manager for project access.":"";save.IsEnabled=rows.Count!=0&&(original==null||project.SelectedItem!=null);}catch(Exception){project.ItemsSource=null;save.IsEnabled=false;feedback.Text="Project access unavailable for this date.";}}
+  day.SelectedDateChanged+=(_,_)=>LoadProjects();LoadProjects();w.Content=new ScrollViewer{Content=panel};
+  var key=Guid.NewGuid();
+  save.Click+=(_,_)=>{try{if(project.SelectedItem is not DirectWorkChoice selected)throw new ArgumentException("Select an authorized project.");if(!decimal.TryParse(hours.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var h)||h<=0||h>24)throw new ArgumentException("Enter decimal hours greater than zero and at most 24.");var minutes=checked((int)decimal.Round(h*60m,0,MidpointRounding.AwayFromZero));if(minutes<1)throw new ArgumentException("Enter at least one minute of actual work.");var input=new DirectTimeInput(key,selected.AccessId,original?.Task??activity.Text,WorkWindowFields.Day(day),minutes,note.Text);if(original==null)service.SubmitDirectTimeCandidate(input);else service.ReplaceDirectTimeCandidate(original.Id,input);w.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}catch(Exception){feedback.Text="Save not confirmed. Check history before retrying.";save.IsEnabled=false;}};
+  if(w.ShowDialog()==true)RefreshAfterSave("Project time saved.");
  }
  void Submit(bool expense,OwnWorkSubmission? original=null,bool historical=false)
  {
@@ -123,7 +142,7 @@ internal sealed class WorkReviewPage:UserControl
   this.service=service;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Review time and expenses",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Approve actual time and expenses first, then decide which approved work is billable. Approval does not issue an invoice or payment.",TextWrapping=TextWrapping.Wrap});var filters=new WrapPanel();filters.Children.Add(start);filters.Children.Add(end);filters.Children.Add(pending);WorkWindowFields.Button(filters,"Refresh",()=>Run(Refresh));if(service.Can("Work.Review")&&service.Can("Work.Correct"))WorkWindowFields.Button(filters,"Attendance corrections (UTC)",()=>Run(()=>new AttendanceCorrectionWindow(service){Owner=owner}.ShowDialog()));head.Children.Add(filters);head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   var tabs=new TabControl();DockPanel Page(DataGrid g,params (string Label,Action Action)[] buttons){var p=new DockPanel();var top=new StackPanel();var bar=new WrapPanel();var advanced=new WrapPanel();foreach(var (label,action) in buttons)WorkWindowFields.Button(label is "Approve" or "Reject" or "Billable" or "Nonbillable"?bar:advanced,label,()=>Run(action));top.Children.Add(bar);if(advanced.Children.Count>0)top.Children.Add(new Expander{Header="Corrections and history",Content=advanced,IsExpanded=false});DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);p.Children.Add(g);return p;}
-  foreach(var g in new[]{reviews,billing})WorkWindowFields.Columns(g,("Employee","Employee"),("Project","ProjectNumber"),("Task","Task"),("Kind","Kind"),("Date","Date"),("Minutes","Minutes"),("Expense USD","Amount"),("Category","Category"),("Description","Description"));
+  foreach(var g in new[]{reviews,billing})WorkWindowFields.Columns(g,("Employee","Employee"),("Project","ProjectNumber"),("Activity / task","Task"),("Kind","Kind"),("Date","Date"),("Minutes","Minutes"),("Expense USD","Amount"),("Category","Category"),("Description","Description"));
   WorkWindowFields.Columns(reviews,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Current closure","CurrentClosureId"),("Entry closure","ClosureId"),("Historical evidence","HistoricalReason"),("Review","ReviewState"));WorkWindowFields.Columns(billing,("Classification","Classification"));
   WorkWindowFields.Columns(overheadReviews,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Employee","Employee"),("Date","Date"),("Minutes","Minutes"),("Category","Category"),("Description","Description"),("Review","ReviewState"));
   if(service.Can("Work.Review")){var actions=new List<(string Label,Action Action)>{("Approve",()=>Review(true)),("Reject",()=>Review(false))};if(service.Can("Work.Correct")){actions.Add(("Invalidate erroneous approved fact",InvalidateApproved));actions.Add(("Invalidation evidence",ViewInvalidation));if(service.Can("Billing.Invoices.View")&&service.Can("Billing.Invoices.Edit"))actions.Add(("Reconcile cancelled allocations",ReconcileAllocations));}tabs.Items.Add(new TabItem{Header="Project time & expenses",Content=Page(reviews,actions.ToArray())});var overheadActions=new List<(string Label,Action Action)>{("Approve",()=>ReviewOverhead(true)),("Reject",()=>ReviewOverhead(false))};if(service.Can("Work.Correct")){overheadActions.Add(("Invalidate erroneous approved overhead",InvalidateOverhead));overheadActions.Add(("Invalidation evidence",ViewOverheadInvalidation));}tabs.Items.Add(new TabItem{Header="Office time",Content=Page(overheadReviews,overheadActions.ToArray())});}
