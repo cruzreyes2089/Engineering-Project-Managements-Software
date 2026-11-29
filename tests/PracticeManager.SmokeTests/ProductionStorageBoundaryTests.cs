@@ -350,6 +350,15 @@ internal static class ProductionStorageBoundaryTests
 
 
 
+   var proposedRoot=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"new-project-root"));
+   var rootReview=folderService.ReviewNewProjectStorageRoot(proposedRoot);
+   check(rootReview.CurrentRoot==startupProjects&&rootReview.ProposedRoot==proposedRoot&&rootReview.ProjectRecords==1,"administrator can preflight a separate proposed local project root");
+   check(folderService.ReadConfiguredProjectRoot()==startupProjects&&folderService.ReadConfiguredProjectFolder(folderProject)==folderPath&&!Directory.EnumerateFileSystemEntries(proposedRoot).Any(),"location preflight never changes current or existing project path");
+   Refuse(()=>folderService.ReviewNewProjectStorageRoot(startupProjects),"preflight rejects existing project root");
+   Refuse(()=>folderService.ReviewNewProjectStorageRoot(startupBackups),"preflight rejects backup root overlap");
+   File.WriteAllText(Path.Combine(proposedRoot,"existing.txt"),"preserve");
+   Refuse(()=>folderService.ReviewNewProjectStorageRoot(proposedRoot),"preflight refuses adoption of nonempty directory");
+   check(File.ReadAllText(Path.Combine(proposedRoot,"existing.txt"))=="preserve","preflight leaves existing proposed root content intact");
    var inherited=folderService.ReadProjectFolderPreferences(folderProject);
    check(inherited.InheritsCompany&&inherited.Automatic&&inherited.Template.SequenceEqual(customFolderTemplate),"project inherits company preferences by default");
    var specialTemplate=new[]{new ProjectFolderTemplateItem("Special Project Documents",true)};
