@@ -162,6 +162,7 @@ try{
  CredentialSessionTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"credential-session.db"),pw,Check);
  WorkPlanningTests.Run(Path.Combine(Path.GetDirectoryName(path)!,"work-planning.db"),pw,Check);
  StaffWorkloadTests.Run(Check);
+ TimesheetWeekTests.Run(Check);
  ProjectEffortTests.Run(Check);
  ProjectBudgetTests.Run(Check);
  ProjectCostScenarioTests.Run(Check);
