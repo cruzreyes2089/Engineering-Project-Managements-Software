@@ -447,6 +447,9 @@ internal static class ProductionStorageBoundaryTests
    var assigned=folderService.SearchPendingProjects().Single(x=>x.Id==awardProject);
    var originalNumber=folderService.SearchProposals().Single(x=>x.Id==awardProposal).Number;
    check(assigned.Number!=originalNumber&&folderService.ProvisionAdministrativeFolder("Project",awardProject)==awardPath,"independent mismatched project number resolves original proposal folder");
+   check(assigned.ProposalNumber==originalNumber&&folderService.SearchPendingProjects(originalNumber).Any(x=>x.Id==awardProject),"project register exposes and searches original proposal number");
+   check(folderService.ReadConfiguredProjectFolder(awardProject)==null,"acceptance alone does not create engineering folders");
+   Refuse(()=>folderService.SetupProductionAcceptanceFolders(awardProject,folderService.ReadProjectFolderPreferences(awardProject).Template),"pending award cannot create engineering folder before authorization");
    check(Directory.EnumerateDirectories(secondAdminRoot,"*",SearchOption.AllDirectories).OrderBy(x=>x,StringComparer.Ordinal).SequenceEqual(beforeAwardFolders),"award creates no additional administrative project directory");
    check(ProjectFolderPolicy.Overlaps(manualAdmin,secondAdminRoot)&&!ProjectFolderPolicy.Overlaps(manualAdmin,adminRoot),"new record uses new administrative default");
    Directory.Move(adminProjectPath,adminProjectPath+"-offline");
