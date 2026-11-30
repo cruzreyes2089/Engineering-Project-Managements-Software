@@ -525,7 +525,16 @@ internal static class ProductionStorageBoundaryTests
    var newProject=folderService.RecordProposalDecision(newProposal,newHash,true,"Synthetic accepted").ProjectId!.Value;
    var newAgreement=folderService.RecordSignedAgreement(newProject,newHash,"test.pdf","%PDF-1.7\nSynthetic new project\n%%EOF"u8.ToArray(),"Synthetic reviewed",true);
    ConflictReviewTests.Clear(folderService,newProject);
+   var pendingNumber=folderService.SearchPendingProjects().Single(x=>x.Id==newProject).Number;
+   var unmarked=ProjectFolderPolicy.ResolveReference(newEngineeringRoot,ProductionProjectFolderPolicy.RelativeProjectDirectory(pendingNumber,true));
+   WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.GetDirectoryName(unmarked)!);
+   WorkspaceConfidentiality.EnsureWorkspaceDirectory(unmarked);
+   var unrelated=Path.Combine(unmarked,"unrelated.txt");File.WriteAllText(unrelated,"retain");
+   Refuse(()=>folderService.AuthorizeProjectStart(newProject,newHash,newAgreement.Id,newAgreement.PdfHash,true,"Synthetic start"),"automatic folder preflight refuses an unmarked target before authorization");
+   check(folderService.ReadProjectHandoff(newProject).State=="Pending"&&!folderService.ReadProjectHandoff(newProject).HasAuthorization&&File.ReadAllText(unrelated)=="retain","failed start preflight retains pending state and unrelated content");
+   File.Delete(unrelated);Directory.Delete(unmarked); // disposable fixture only
    check(folderService.AuthorizeProjectStart(newProject,newHash,newAgreement.Id,newAgreement.PdfHash,true,"Synthetic start")=="Active","new project authorized");
+   check(!Directory.Exists(unmarked),"successful start preflight does not create the engineering folder");
    var newPath=folderService.SetupProductionAcceptanceFolders(newProject,folderService.ReadProjectFolderPreferences(newProject).Template).ProjectDirectory;
    check(ProjectFolderPolicy.Overlaps(newPath,newEngineeringRoot)&&!ProjectFolderPolicy.Overlaps(newPath,startupProjects),"new project provisions under new approved root");
    check(folderService.ReadConfiguredProjectFolder(newProject)==newPath&&folderService.ReadConfiguredProjectFolder(folderProject)==folderPath,"new and original project roots resolved independently");
