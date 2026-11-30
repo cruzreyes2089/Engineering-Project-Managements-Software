@@ -5,6 +5,7 @@ public sealed record OwnWorkSubmission(long Id,string ProjectNumber,string Task,
 {
  public decimal? Hours=>Minutes.HasValue?Minutes.Value/60m:null;
  public long? DirectAccessId{get;init;}
+ public decimal? MileageMiles{get;init;}
  public bool IsDirectActivity=>DirectAccessId.HasValue;
  public string? ExpenseDisplayCategory=>Kind=="Expense"&&IsDirectActivity&&string.Equals(Task,"Mileage",StringComparison.OrdinalIgnoreCase)?"Mileage":Category;
  public decimal? ExpenseDisplayAmount=>ExpenseDisplayCategory=="Mileage"?null:Amount;

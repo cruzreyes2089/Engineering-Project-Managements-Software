@@ -8,7 +8,12 @@ internal static class StaffAdministrationTests
   void Denied(Action a,string label){try{a();}catch(UnauthorizedAccessException){check(true,label);return;}throw new Exception("FAIL: "+label);}
   void Invalid(Action a,string label){try{a();}catch(ArgumentException){check(true,label);return;}throw new Exception("FAIL: "+label);}
   var role=s.ReadStaffRoles().Single(r=>r.Name=="Engineer");var admin=s.ReadStaffRoles().Single(r=>r.Name=="Administrator");
-  check(s.ReadStaffGrants(role.Id).All(g=>!g.Allowed),"new non-admin role denies all grants by default");
+  check(s.ReadStaffGrants(role.Id).All(g=>!g.Allowed),"legacy fixture role denies all grants until explicit preset review");
+  var suggested=s.ReadSuggestedRoleGrants(role.Id);check(suggested.SequenceEqual(new[]{"Work.Own"}),"Engineer preset proposes only own work");
+  Invalid(()=>s.ApplySuggestedRoleGrants(role.Id,Array.Empty<string>()),"stale role preset rejected");
+  check(s.ApplySuggestedRoleGrants(role.Id,suggested)==1&&s.ReadSuggestedRoleGrants(role.Id).Count==0,"explicit role preset applies once");
+  check(!s.ReadStaffGrants(role.Id).Any(g=>g.Allowed&&g.Permission!="Work.Own"),"Engineer preset does not broaden access");
+  s.SetStaffGrant(role.Id,"Work.Own",false,true);
   Invalid(()=>s.SetStaffGrant(role.Id,"Administration.Manage",true,false),"administration grant protected");
   Invalid(()=>s.SetStaffGrant(admin.Id,"Clients.View",false,true),"administrator grants protected");
   Denied(()=>new LocalPractice(path).FirmName(),"unauthenticated firm identity denied");

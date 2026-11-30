@@ -32,6 +32,50 @@ public sealed partial class LocalPractice
   if(Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) is not string name)throw new ArgumentException("Role unavailable.");
   using var q=Command(c,t,"SELECT p.code,coalesce(rp.allowed,0) FROM permissions p LEFT JOIN role_permissions rp ON rp.permission_code=p.code AND rp.role_id=$r ORDER BY p.code",("$r",role));using var r=q.ExecuteReader();var rows=new List<StaffGrant>();while(r.Read())rows.Add(new(r.GetString(0),r.GetInt64(1)==1));if(name!="Administrator"&&!rows.Any(x=>x.Permission==EmployeeTimeReportGrant))rows.Add(new(EmployeeTimeReportGrant,false));return rows.OrderBy(x=>x.Permission,StringComparer.Ordinal).ToArray();
  }
+ // Suggested equivalents of the legacy role responsibilities; no system administration, restricted documents,
+ // rates, external posting or financial approval is implicitly assigned. Own work remains project-access scoped.
+ static string[] SuggestedRoleGrants(string name)=>name switch
+ {
+  "Engineer"=>["Work.Own"],
+  "Project Manager"=>["Work.Own","Clients.View","Projects.View","Employees.View","Projects.Plan","Projects.Setup","Work.Review","QA.View","QA.Edit","QA.Close","Reports.Operations"],
+  "Administrative"=>["Work.Own","Clients.View","Clients.Edit","Contacts.View","Contacts.Edit","Projects.View","Engagements.View","Engagements.Edit","Employees.View","Reports.EmployeeTime"],
+  "Financial / Accounting"=>["Work.Own","Clients.View","Projects.View","Employees.View","Billing.Invoices.View","Billing.Invoices.Edit","Billing.Classify","Reports.Financial","Reports.EmployeeTime"],
+  _=>throw new ArgumentException("Select a supported non-administrator role.")
+ };
+ static void SeedSuggestedRoles(SqliteConnection c,SqliteTransaction t,long actor)
+ {
+  foreach(var name in new[]{"Engineer","Project Manager","Administrative","Financial / Accounting"})
+  {
+   var role=Convert.ToInt64(Scalar(c,t,"SELECT id FROM roles WHERE name=$n",("$n",name)));
+   foreach(var grant in SuggestedRoleGrants(name))
+   {
+    Exec(c,t,"INSERT OR IGNORE INTO permissions(code) VALUES($p)",("$p",grant));
+    Exec(c,t,"INSERT INTO role_permissions(role_id,permission_code,allowed) VALUES($r,$p,1)",("$r",role),("$p",grant));
+   }
+   Audit(c,t,actor,"InitializeSuggestedRoleGrants","Role",role);
+  }
+ }
+ public IReadOnlyList<string> ReadSuggestedRoleGrants(long role)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);
+  var name=Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) as string??throw new ArgumentException("Role unavailable.");
+  return SuggestedRoleGrants(name).Where(g=>Convert.ToInt64(Scalar(c,t,"SELECT coalesce((SELECT allowed FROM role_permissions WHERE role_id=$r AND permission_code=$p),0)",("$r",role),("$p",g)))==0).OrderBy(g=>g,StringComparer.Ordinal).ToArray();
+ }
+ public int ApplySuggestedRoleGrants(long role,IReadOnlyList<string> expectedAdditions)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
+  var name=Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) as string??throw new ArgumentException("Role unavailable.");
+  var additions=SuggestedRoleGrants(name).Where(g=>Convert.ToInt64(Scalar(c,t,"SELECT coalesce((SELECT allowed FROM role_permissions WHERE role_id=$r AND permission_code=$p),0)",("$r",role),("$p",g)))==0).OrderBy(g=>g,StringComparer.Ordinal).ToArray();
+  if(!additions.SequenceEqual(expectedAdditions,StringComparer.Ordinal))throw new ArgumentException("Role permissions changed. Review again.");
+  foreach(var grant in additions)
+  {
+   Exec(c,t,"INSERT OR IGNORE INTO permissions(code) VALUES($p)",("$p",grant));
+   Exec(c,t,"INSERT INTO role_permissions(role_id,permission_code,allowed) VALUES($r,$p,1) ON CONFLICT(role_id,permission_code) DO UPDATE SET allowed=1",("$r",role),("$p",grant));
+   Audit(c,t,actor,"Grant:"+grant,"Role",role);
+  }
+  if(additions.Length>0)Audit(c,t,actor,"ApplySuggestedRoleGrants","Role",role);
+  t.Commit();return additions.Length;
+ }
  public void SetStaffGrant(long role,string permission,bool allowed,bool expected)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);

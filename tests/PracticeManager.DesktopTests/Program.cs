@@ -161,7 +161,7 @@ internal static class Program
    // Record time and expense before any planned phase/task exists.
    var today=DateOnly.FromDateTime(DateTime.Today);
    var staffRole=service.ReadStaffRoles().Single(x=>x.Name=="Engineer");
-   service.SetStaffGrant(staffRole.Id,"Work.Own",true,service.ReadStaffGrants(staffRole.Id).Single(x=>x.Permission=="Work.Own").Allowed);
+   Check(service.ReadStaffGrants(staffRole.Id).Where(x=>x.Allowed).Select(x=>x.Permission).SequenceEqual(new[]{"Work.Own"}),"new schema54 Engineer has safe default own-work permission without manual setup");
    var employee=service.CreateEmployeeWithAccount(new("Synthetic","Worker","","",true),"desktop-worker",staffRole.Id,"Synthetic-desktop-temp-54");
    var account=service.ReadStaffAccounts().Single(a=>a.Username=="desktop-worker");
    Check(account.PasswordChangeRequired&&service.ReadEmployees().Single(e=>e.Id==employee).UserId==account.Id,"combined employee/account operation links new account and requires password change");
@@ -217,13 +217,15 @@ internal static class Program
    host.Content=mileagePage;Click(ButtonNamed(mileagePage,"Add expense"));
    if(mileageFailure!=null)throw new InvalidOperationException("Mileage form failed.",mileageFailure);
    var mileage=worker.ReadMySubmissions(today,today).Single(x=>x.Kind=="Expense"&&x.Id!=expense);
-   Check(mileage.Amount==null&&worker.ReadMyMileageDetails(mileage.Id)?.Miles==10m&&!worker.Can("Billing.Rates"),"ordinary employee mileage record retains miles but not calculated amount or financial-rate permission");
+   var ownGrid=Descendants<DataGrid>(mileagePage).Single(g=>g.ItemsSource is IEnumerable<OwnWorkSubmission>);Check(ownGrid.Columns.Any(c=>Equals(c.Header,"Business miles"))&&ownGrid.Items.OfType<OwnWorkSubmission>().Single(x=>x.Id==mileage.Id).MileageMiles==10m,"ordinary employee table displays submitted business miles directly");
+   Check(mileage.MileageMiles==10m&&mileage.Amount==null&&worker.ReadMyMileageDetails(mileage.Id)?.Miles==10m&&!worker.Can("Billing.Rates"),"ordinary employee mileage record retains miles but not calculated amount or financial-rate permission");
    Check(service.ReadMileageFinancialDetails(mileage.Id)?.Reimbursement==6m,"authorized financial reviewer sees correct mileage reimbursement");
    var review=new WorkReviewPage(service,host,_=>"Synthetic reviewed evidence",_=>true);host.Content=review;
    var reviewGrid=Descendants<DataGrid>(review).Single(g=>g.ItemsSource is IEnumerable<WorkReviewRow>);
    var reviewTabs=Descendants<TabControl>(review).Single();
    var projectReviewTab=reviewTabs.Items.Cast<TabItem>().Single(x=>Equals(x.Header,"Review project work"));
    Check(Equals(reviewGrid.Columns[0].Header,"Client billable")&&reviewGrid.Columns[0] is DataGridTemplateColumn,"review table exposes leading three-state client billing checkbox");
+   var legend=Descendants<CheckBox>(projectReviewTab).Where(x=>!x.IsHitTestVisible&&x.IsThreeState).ToArray();Check(legend.Length==3&&legend.Any(x=>Equals(x.Content,"Billable")&&x.IsChecked==true)&&legend.Any(x=>Equals(x.Content,"Nonbillable")&&x.IsChecked==false)&&legend.Any(x=>Equals(x.Content,"Not classified")&&x.IsChecked==null),"review table legend shows three actual noninteractive checkbox states");
    foreach(var id in new[]{time,expense})
    {
     reviewTabs.SelectedItem=projectReviewTab;
