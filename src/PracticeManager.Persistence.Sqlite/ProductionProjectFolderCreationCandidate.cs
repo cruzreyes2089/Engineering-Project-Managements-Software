@@ -32,10 +32,10 @@ internal static class ProductionProjectFolderCreationCandidate
   if(!actual.SequenceEqual(expected))throw new ArgumentException("Project directory identity requires review.");
  }
  // Read-only lookup: never create or adopt an unmarked directory.
- internal static string? ReadVerifiedFolder(ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,bool byYear=false,string? approvedRoot=null,bool qualified=false)
+ internal static string? ReadVerifiedFolder(ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,bool byYear=false,string? approvedRoot=null,bool qualified=false,bool schema54=false)
  {
   var current=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,layout.ProjectRoot,layout.BackupRoot);
-  if(current.DatabasePath!=layout.DatabasePath||ProductionWorkspaceIdentityCandidate.VerifyExisting(current,qualified)!=expectedWorkspaceId)
+  if(current.DatabasePath!=layout.DatabasePath||ProductionWorkspaceIdentityCandidate.VerifyExisting(current,qualified,schema54)!=expectedWorkspaceId)
    throw new ArgumentException("Workspace identity changed; folder lookup stopped.");
   var storage=approvedRoot==null?layout:ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,approvedRoot,layout.BackupRoot);
   VerifyDirectory(storage.ProjectRoot);
@@ -46,7 +46,7 @@ internal static class ProductionProjectFolderCreationCandidate
  }
  internal static (string ProjectDirectory,int Created,int Existing) CreateFixtureFolders(
   ProductionStorageBoundary layout,string expectedWorkspaceId,string projectNumber,
-  IReadOnlyList<ProjectFolderTemplateItem> selection,IReadOnlyList<ProjectFolderTemplateItem>? approvedTemplate=null,bool byYear=false,string? approvedRoot=null,bool qualified=false)
+  IReadOnlyList<ProjectFolderTemplateItem> selection,IReadOnlyList<ProjectFolderTemplateItem>? approvedTemplate=null,bool byYear=false,string? approvedRoot=null,bool qualified=false,bool schema54=false)
  {
   var frozen=selection.ToArray();
   var allowed=(approvedTemplate??ProjectFolderTemplate.Defaults).Select(x=>x.Name).ToHashSet(StringComparer.Ordinal);
@@ -55,7 +55,7 @@ internal static class ProductionProjectFolderCreationCandidate
   {
    var current=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,layout.ProjectRoot,layout.BackupRoot);
    if(current.DatabasePath!=layout.DatabasePath||
-      ProductionWorkspaceIdentityCandidate.VerifyExisting(current,qualified)!=expectedWorkspaceId)
+      ProductionWorkspaceIdentityCandidate.VerifyExisting(current,qualified,schema54)!=expectedWorkspaceId)
     throw new ArgumentException("Workspace identity changed; folder setup stopped.");
   }
   VerifyWorkspace();
