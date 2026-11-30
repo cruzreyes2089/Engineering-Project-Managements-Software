@@ -44,6 +44,7 @@ try{
  using(var db=new SqliteConnection($"Data Source={path}")){db.Open(); using var version=db.CreateCommand(); version.CommandText="SELECT sqlite_version()"; var native=Version.Parse(Convert.ToString(version.ExecuteScalar())!); Console.WriteLine($"SQLite runtime: {native}"); Check(native>=new Version(3,50,2),"native SQLite meets GHSA-2m69-gcr7-jv3q fixed-version floor");}
   const string pw="Synthetic-test-passphrase-0001";
  InstalledSchema53Tests.Run(Path.GetDirectoryName(path)!,pw,Check);
+ IntegratedAcceptanceStartupTests.Run(Path.GetDirectoryName(path)!,pw,Check);
  Check(!s.IsInitialized(),"empty first run");
  Check(!s.CanTestAccountingConnection(),"unauthenticated accounting diagnostic denied");
  Denied(()=>s.SearchClients(""),"unauthenticated list denied");
