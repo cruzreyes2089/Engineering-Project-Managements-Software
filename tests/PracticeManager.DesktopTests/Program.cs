@@ -92,14 +92,14 @@ internal static class Program
    Click(ButtonNamed(screening,"Save jurisdiction policy"));
    Check(done.IsEnabled,"optional policy validation does not disable previously saved screening");
    Click(done);
-   Check(ButtonNamed(page,"Record issued").IsEnabled,"clear screening enables issue action");
+   Check(ButtonNamed(page,"Issue proposal").IsEnabled,"clear screening enables issue action");
    // Only native confirmation dialog is bypassed here; use the same checked service operation.
    var hash=service.RecordProposalIssued(proposal.Id,proposal.Revision);page.RefreshPage();
    var proposalGrid=Descendants<DataGrid>(page).Single(g=>g.ItemsSource is IEnumerable<ProposalSummary>);
    proposalGrid.SelectedItem=service.SearchProposals("").Single();
    // Grid items must use the current collection object; selection by record equality is supported.
    if(proposalGrid.SelectedItem==null)proposalGrid.SelectedIndex=0;
-   Click(ButtonNamed(page,"Record accepted / create project"));
+   Click(ButtonNamed(page,"Accept proposal"));
    var accept=ButtonNamed(page,"Confirm acceptance and create project");
    Click(accept);
    Check(service.SearchPendingProjects().Count==0,"actual acceptance action refuses missing signed evidence");
@@ -130,11 +130,20 @@ internal static class Program
    service.SetStaffGrant(staffRole.Id,"Work.Own",true,service.ReadStaffGrants(staffRole.Id).Single(x=>x.Permission=="Work.Own").Allowed);
    var staffUser=service.CreateStaffAccount("desktop-worker",staffRole.Id,"Synthetic-desktop-temp-54");
    var employee=service.CreateEmployee(new("Synthetic","Worker","","",true),staffUser);
-   var access=service.GrantDirectWorkCandidate(pending.Id,employee,null,today,null,"Synthetic project access");
    var worker=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-session",session.SessionId}).Service;
    Check(worker.ChangeRequiredPassword("desktop-worker","Synthetic-desktop-temp-54","Synthetic-desktop-worker-54")&&worker.Login("desktop-worker","Synthetic-desktop-worker-54"),"desktop work fixture signs in as ordinary employee");
+   var access=service.GrantDirectWorkCandidate(pending.Id,employee,null,today,null,"Synthetic project access");
    var time=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),access,"Structural design",today,WorkWindowFields.DecimalMinutes("2.5"),"Synthetic work"));
-   var expense=worker.SubmitDirectExpenseRehearsal(new(Guid.NewGuid(),access,"Project expense",today,150m,"Travel","Synthetic receipt"));
+   var expensePage=new WorkEntriesPage(worker,host,form=>{
+    var projectChoice=Descendants<ComboBox>(form).Single(x=>x.ItemsSource is IEnumerable<DirectWorkChoice>);
+    Check(projectChoice.Items.Count==1&&projectChoice.SelectedItem is DirectWorkChoice,"actual expense form offers authorized project without task");
+    Descendants<ComboBox>(form).Single(x=>x.Items.Cast<object>().Contains("Travel")).SelectedItem="Travel";
+    Descendants<TextBox>(form).Single(x=>x.MaxLength==20).Text="150";
+    Descendants<TextBox>(form).Single(x=>x.MaxLength==1000).Text="Synthetic receipt";
+    Click(ButtonNamed(form,"Save expense"));
+   });host.Content=expensePage;
+   Click(ButtonNamed(expensePage,"Add expense"));
+   var expense=worker.ReadMySubmissions(today,today).Single(x=>x.Kind=="Expense").Id;
    Check(service.ReadProjectPhases(pending.Id).Count==0&&worker.ReadMySubmissions(today,today).Any(x=>x.Id==expense&&x.Amount==150m),"task-free expense and time persist before optional planning");
    var review=new WorkReviewPage(service,host,_=>"Synthetic reviewed evidence",_=>true);host.Content=review;
    var reviewGrid=Descendants<DataGrid>(review).Single(g=>g.ItemsSource is IEnumerable<WorkReviewRow>);

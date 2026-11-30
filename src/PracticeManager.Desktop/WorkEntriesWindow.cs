@@ -43,9 +43,10 @@ internal sealed class WorkEntriesPage:UserControl
  readonly DatePicker start=new(){SelectedDate=DateTime.Today.AddDays(-30)},end=new(){SelectedDate=DateTime.Today};
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
  readonly Button clockIn=new(){Content="Clock in"},clockOut=new(){Content="Clock out"};
- public WorkEntriesPage(LocalPractice service,Window owner)
+ readonly Action<Window>? exerciseExpenseForm;
+ public WorkEntriesPage(LocalPractice service,Window owner,Action<Window>? exerciseExpenseForm=null)
  {
-  this.service=service;this.owner=owner;
+  this.service=service;this.owner=owner;this.exerciseExpenseForm=exerciseExpenseForm;
   week=new TimesheetWeekPage(service,day=>Run(()=>{if(service.SupportsDirectWork)SubmitDirect(entryDay:day);else Submit(false,entryDay:day);}),day=>Run(()=>SubmitOverhead(entryDay:day)));
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="My Timesheet",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Review your weekly project and office hours. Use the record tabs for expenses, corrections and attendance.",TextWrapping=TextWrapping.Wrap});var bar=new WrapPanel();bar.Children.Add(start);bar.Children.Add(end);WorkWindowFields.Button(bar,"Refresh",()=>Run(Refresh));head.Children.Add(bar);var clocks=new WrapPanel();clocks.Children.Add(clockIn);clocks.Children.Add(clockOut);clockIn.Click+=(_,_)=>Run(()=>RefreshAfterSave(service.ClockIn()));clockOut.Click+=(_,_)=>Run(()=>{var open=service.ReadMyOpenAttendance();if(open==null)throw new ArgumentException("No open attendance session.");RefreshAfterSave(service.ClockOut(open.Id));});head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   WorkWindowFields.Columns(entries,("Record ID","Id"),("Replaces","ReplacesId"),("Replacement","ReplacementId"),("Current closure","CurrentClosureId"),("Entry closure","ClosureId"),("Historical evidence","HistoricalReason"),("Project","ProjectNumber"),("Activity / task","Task"),("Kind","Kind"),("Date","Date"),("Hours","Hours"),("Expense USD","ExpenseDisplayAmount"),("Category","ExpenseDisplayCategory"),("Description","Description"),("Review","ReviewState"));
@@ -169,23 +170,24 @@ internal sealed class WorkEntriesPage:UserControl
    }
    catch(Exception){feedback.Text="Project access unavailable for this date.";}
   }
-  date.SelectedDateChanged+=(_,_)=>Load();Load();var key=Guid.NewGuid();
+  date.SelectedDateChanged+=(_,_)=>Load();Load();var key=Guid.NewGuid();bool committed=false;
   save.Click+=(_,_)=>{
    try
    {
+    if(committed)return;
     if(project.SelectedItem is not DirectWorkChoice selected||category.SelectedItem is not string cat)throw new ArgumentException("Select a project and category.");
     if(!decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new ArgumentException(cat=="Mileage"?"Enter business miles.":"Enter a valid USD amount.");
     if(original!=null&&confirm.IsChecked!=true)throw new ArgumentException("Confirm corrected expense.");
     // Category is descriptive; use a stable activity for the direct target.
     if(cat=="Mileage")service.SubmitMileageCandidate(new(key,selected.AccessId,WorkWindowFields.Day(date),value,note.Text),original?.Id);
     else service.SubmitDirectExpenseRehearsal(new(key,selected.AccessId,original?.Task??"Project expense",WorkWindowFields.Day(date),value,cat,note.Text),original?.Id);
-    w.DialogResult=true;
+    committed=true;if(exerciseExpenseForm==null)w.DialogResult=true;
    }
    catch(ArgumentException ex){feedback.Text=ex.Message;}
    catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}
    catch(Exception){feedback.Text="Save not confirmed. Close and check expense history before retrying.";save.IsEnabled=false;}
   };
-  if(w.ShowDialog()==true)RefreshAfterSave("Project expense saved for review.");
+  if(exerciseExpenseForm==null){if(w.ShowDialog()==true)RefreshAfterSave("Project expense saved for review.");}else{exerciseExpenseForm(w);if(committed)RefreshAfterSave("Project expense saved for review.");}
  }
  void Submit(bool expense,OwnWorkSubmission? original=null,bool historical=false,DateOnly? entryDay=null)
  {

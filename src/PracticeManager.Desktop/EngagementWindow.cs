@@ -32,7 +32,7 @@ internal sealed class EngagementPage:UserControl
  readonly ContentControl proposalBody=new();
  readonly StackPanel proposalTools=new();
  TabItem? projectTab;
- readonly Button edit=new(){Content="Edit draft"},issue=new(){Content="Record issued"},accept=new(){Content="Record accepted / create project"},reject=new(){Content="Record rejected"},snapshot=new(){Content="View issued proposal"};
+ readonly Button edit=new(){Content="Edit draft"},issue=new(){Content="Issue proposal"},accept=new(){Content="Accept proposal"},reject=new(){Content="Reject proposal"},snapshot=new(){Content="View issued proposal"};
  public EngagementPage(LocalPractice service,Window owner,Func<string?>? selectAcceptancePdf=null)
  {
   this.service=service;this.owner=owner;this.selectAcceptancePdf=selectAcceptancePdf;
@@ -47,11 +47,11 @@ internal sealed class EngagementPage:UserControl
   var pp=new DockPanel();var buttons=new WrapPanel();
   var create=new Button{Content="New proposal",IsEnabled=service.Can("Engagements.Edit")&&service.Can("Engagements.View")&&service.Can("Clients.View")};
   var refresh=new Button{Content="Refresh"};create.Click+=(_,_)=>Run(()=>Edit(null));edit.Click+=(_,_)=>Run(()=>Edit(Selected()));issue.Click+=(_,_)=>Run(Issue);accept.Click+=(_,_)=>Run(()=>Decision(true));reject.Click+=(_,_)=>Run(()=>Decision(false));snapshot.Click+=(_,_)=>Run(()=>ShowSnapshot(Selected()));refresh.Click+=(_,_)=>Refresh();
-  var compliance=new Button{Content="Conflict review",IsEnabled=service.Can("Compliance.View")};compliance.Click+=(_,_)=>Run(()=>{var d=Selected();if(d.State!="Draft")throw new ArgumentException("Select draft.");ShowProposalTask(new ConflictReviewPanel(service,d.Id,d.Revision,ReturnToProposals,()=>Run(UpdateButtons)));});
+  var compliance=new Button{Content="Conflict review",IsEnabled=service.Can("Compliance.View")};compliance.Click+=(_,_)=>Run(()=>{var d=Selected();if(d.State!="Draft")throw new ArgumentException("Select draft.");if(service.SupportsProposalIntake&&(string.IsNullOrWhiteSpace(d.Site)||!d.Fee.HasValue)){Edit(d,true);return;}ShowProposalTask(new ConflictReviewPanel(service,d.Id,d.Revision,ReturnToProposals,()=>Run(UpdateButtons)));});
   var reviewDoc=new Button{Content="Save review copy",IsEnabled=service.Can("Engagements.Export")};reviewDoc.Click+=(_,_)=>Run(()=>{var x=Selected();ReviewDocumentSave.Save(owner,"proposal-review.docx",()=>service.PrepareProposalReviewDocx(x.Id,x.Revision,x.SnapshotHash));});
   var history=new Button{Content="Review document history",IsEnabled=service.Can("Engagements.Export")};history.Click+=(_,_)=>Run(()=>{var x=Selected();new ReviewDocumentHistoryWindow(()=>service.ReadProposalReviewDocuments(x.Id),d=>service.RetrieveProposalReviewDocument(x.Id,d.Id,d.Sha256)){Owner=owner}.ShowDialog();});
   foreach(var b in new[]{create,edit,compliance,issue,accept,reject,refresh}){b.Margin=new Thickness(2);buttons.Children.Add(b);}
-  var negotiate=new Button{Content="Revise issued proposal",IsEnabled=false};negotiate.Click+=(_,_)=>Run(BeginNegotiation);
+  var negotiate=new Button{Content="Revise proposal",IsEnabled=false};negotiate.Click+=(_,_)=>Run(BeginNegotiation);
   var revisions=new Button{Content="Issued revision history",IsEnabled=false};revisions.Click+=(_,_)=>Run(ShowNegotiationHistory);
   if(service.SupportsProposalIntake)buttons.Children.Add(negotiate);
   var proposalExtra=new WrapPanel();if(service.SupportsProposalIntake){proposalExtra.Children.Add(revisions);WorkWindowFields.Button(proposalExtra,"Register issued PDF",()=>Run(RegisterIssuedPdf));WorkWindowFields.Button(proposalExtra,"Registered proposal PDFs",()=>Run(ShowExternalProposalPdfs));}foreach(var b in new[]{reviewDoc,history,snapshot}){b.Margin=new Thickness(2);proposalExtra.Children.Add(b);}
@@ -156,13 +156,14 @@ internal sealed class EngagementPage:UserControl
   };
   if(x?.State=="Draft"&&service.Can("Compliance.View"))
   {
+   if(service.SupportsProposalIntake&&(string.IsNullOrWhiteSpace(x.Site)||!x.Fee.HasValue)){nextStep.Text="Complete the project address and proposed fee before conflict screening or issue.";return;}
    var screening=service.ReadProposalConflictStatus(x.Id,x.Revision);
    issue.IsEnabled=screening=="Clear"&&service.Can("Engagements.Issue");
    nextStep.Text=screening=="Clear"?(issue.IsEnabled?"Conflict screening: Clear. Next: record issue of the separately prepared proposal.":"Conflict screening: Clear. Await an authorized user to record issue."):
     "Conflict screening: "+screening+". Select Conflict review to complete screening here; resolve any hold before recording issue.";
   }
  }
- void Edit(ProposalSummary? x)
+ void Edit(ProposalSummary? x,bool screeningRequired=false)
  {
   var panel=new StackPanel{Margin=new Thickness(16),MaxWidth=650,HorizontalAlignment=HorizontalAlignment.Left};
   panel.Children.Add(new TextBlock{Text=x==null?"New proposal":"Edit proposal",FontSize=22,FontWeight=FontWeights.SemiBold});
@@ -178,6 +179,7 @@ internal sealed class EngagementPage:UserControl
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content="Save draft"};var bar=new WrapPanel();bar.Children.Add(save);WorkWindowFields.Button(bar,"Cancel",ReturnToProposals);panel.Children.Add(bar);panel.Children.Add(feedback);
   save.Click+=(_,_)=>{try{var cid=x?.ClientId??(client.SelectedItem as Client)?.Id??throw new ArgumentException("Select an active client.");decimal? amount=null;if(!string.IsNullOrWhiteSpace(fee.Text)){if(!decimal.TryParse(fee.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var parsed))throw new ArgumentException("Enter fee as 1200.00.");amount=parsed;}if(optionalIntake){var input=new ProposalIntakeInput(cid,title.Text,site.Text,x?.Scope,amount);if(x==null)savedId=service.CreateProposalIntakeCandidate(input);else service.EditProposalIntakeCandidate(x.Id,x.Revision,input);}else{if(!amount.HasValue)throw new ArgumentException("Enter fee as 1200.00.");var input=new ProposalInput(cid,title.Text,site.Text,x?.Scope??externalScope,amount.Value);if(x==null)savedId=service.CreateProposal(input);else service.EditProposal(x.Id,x.Revision,input);}ReturnToProposals();proposals.SelectedItem=(proposals.ItemsSource as IEnumerable<ProposalSummary>)?.FirstOrDefault(row=>row.Id==savedId);if(x==null&&savedId.HasValue)status.Text+=AutomaticAdministrativeFolder("Proposal",savedId.Value);}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed; no success assumed.";}};
   ShowProposalTask(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+  if(screeningRequired){feedback.Text="Enter the project address and proposed fee, save the draft, then complete conflict screening.";if(string.IsNullOrWhiteSpace(site.Text)){site.BorderBrush=System.Windows.Media.Brushes.Firebrick;site.Focus();}if(!x!.Fee.HasValue){fee.BorderBrush=System.Windows.Media.Brushes.Firebrick;if(!string.IsNullOrWhiteSpace(site.Text))fee.Focus();}}
  }
  void RegisterIssuedPdf()
  {
