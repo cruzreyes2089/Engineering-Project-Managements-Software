@@ -324,6 +324,11 @@ public partial class MainWindow : Window
    {
     p.Children.Add(new TextBlock{Text="Choose when to back up and how many recent automatic backups to keep. Backups currently require an authorized idle signed-in session; the application checks about every 15 minutes. Manual backups are kept separately. Database backups do not include external project and administrative files.",TextWrapping=TextWrapping.Wrap});
     var backupLocation=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,2)};p.Children.Add(backupLocation);
+    var backupRootInput=new TextBox{TextWrapping=TextWrapping.Wrap,IsReadOnly=!admin};var backupRootActions=new WrapPanel();
+    BackupDestinationSettings? destinationSettings=null;
+    if(admin){p.Children.Add(backupRootInput);p.Children.Add(backupRootActions);
+     var browse=new Button{Content="Browse..."};browse.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFolderDialog{Title="Select backup directory"};if(picker.ShowDialog(this)==true)backupRootInput.Text=picker.FolderName;};backupRootActions.Children.Add(browse);}
+
     var backupTiming=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,8)};p.Children.Add(backupTiming);
     var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
     var history=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,Height=210,SelectionMode=DataGridSelectionMode.Single};
@@ -331,17 +336,18 @@ public partial class MainWindow : Window
     history.Columns.Add(new DataGridTextColumn{Header="Backup file",Binding=new System.Windows.Data.Binding("FileName"),Width=new DataGridLength(1,DataGridLengthUnitType.Star),MinWidth=200});
     history.Columns.Add(new DataGridCheckBoxColumn{Header="Automatic",Binding=new System.Windows.Data.Binding("Automatic"),Width=85});
     history.Columns.Add(new DataGridTextColumn{Header="Status",Binding=new System.Windows.Data.Binding("RetirementState"),Width=145});
+    history.Columns.Add(new DataGridTextColumn{Header="Original location",Binding=new System.Windows.Data.Binding("DestinationRoot"){TargetNullValue="Original configured location"},Width=200});
     var bar=new WrapPanel();var restore=new Button{Content="Verify selected backup",IsEnabled=false};
     void LoadHistory()
     {
      history.ItemsSource=null;restore.IsEnabled=false;backupLocation.Text="Backup location unavailable.";backupTiming.Text="Backup timing unavailable.";
-     try{backupLocation.Text="Backup location: "+S.ReadManagedBackupDestination();}catch(Exception){backupLocation.Text="Backup location unavailable or requires permission/storage review.";}
+     destinationSettings=null;try{destinationSettings=S.ReadBackupDestinationSettings();backupRootInput.Text=destinationSettings.Root;backupLocation.Text="Backup location: "+S.ReadManagedBackupDestination();}catch(Exception){backupLocation.Text="Backup location unavailable or requires permission/storage review. An administrator can select a new location.";}
      try
      {
       var records=S.ReadManagedBackupHistory();history.ItemsSource=records;
-      var latest=records.FirstOrDefault(x=>x.RetirementState=="Active");
+      var latest=records.FirstOrDefault(x=>x.RetirementState=="Active"&&destinationSettings!=null&&(x.DestinationRoot==destinationSettings.Root||x.DestinationRoot==null&&destinationSettings.Revision==0));
       var policy=S.ReadManagedBackupSchedule();var now=DateTimeOffset.UtcNow;
-      var lastText=latest==null?"No active backup recorded.":"Last backup recorded: "+LocalTimestampConverter.Display(latest.CreatedUtc);
+      var lastText=latest==null?"No active backup recorded at current location.":"Last backup recorded at current location: "+LocalTimestampConverter.Display(latest.CreatedUtc);
       if(policy.Revision==0)
        backupTiming.Text=lastText+"\nExisting daily backup policy remains active until new settings are saved.";
       else if(!policy.Schedule.Enabled)backupTiming.Text=lastText+"\nAutomatic backups are off.";
@@ -354,6 +360,13 @@ public partial class MainWindow : Window
       }
      }catch(Exception){feedback.Text="Backup history unavailable; review storage or access.";}
     }
+    if(admin){var saveLocation=new Button{Content="Save backup location"};
+     saveLocation.Click+=(_,_)=>Run(()=>{try{
+      if(destinationSettings==null)throw new ArgumentException("Reload backup settings first.");
+      if(string.Equals(destinationSettings.Root,backupRootInput.Text.Trim(),StringComparison.OrdinalIgnoreCase)){feedback.Text="Backup location unchanged.";return;}
+      if(MessageBox.Show(this,"Use this new location for future backups? Previous backups remain at their original locations and are excluded from automatic cleanup at the new location.","Change backup storage",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+      S.ChangeManagedBackupDestination(destinationSettings.Revision,backupRootInput.Text.Trim(),true);LoadHistory();feedback.Text="Backup location saved. Use Backup now to create a copy in the new location.";
+     }catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Backup location change not confirmed. Reload history before retrying.";}});backupRootActions.Children.Add(saveLocation);}
     var backup=new Button{Content="Backup now"};backup.Click+=(_,_)=>Run(()=>{try{var saved=S.CreateManagedBackup();feedback.Text="Backup saved and verified: "+saved.FileName;BackupHealth.Text="Backup verified "+LocalTimestampConverter.Display(saved.CreatedUtc);BackupHealth.Visibility=Visibility.Visible;LoadHistory();}catch(Exception){feedback.Text="Backup not confirmed. Check storage and history before retrying.";BackupHealth.Text="Backup needs attention";BackupHealth.Visibility=Visibility.Visible;}});bar.Children.Add(backup);
     var refresh=new Button{Content="Refresh history"};refresh.Click+=(_,_)=>Run(LoadHistory);bar.Children.Add(refresh);
     if(admin){var schedule=new Button{Content="Backup settings"};schedule.Click+=(_,_)=>Run(()=>{new BackupScheduleWindow(S){Owner=this}.ShowDialog();LoadHistory();});bar.Children.Add(schedule);}
