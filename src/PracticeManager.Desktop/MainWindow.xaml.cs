@@ -81,6 +81,7 @@ public partial class MainWindow : Window
  void CompleteWorkspaceSetup_Click(object sender,RoutedEventArgs e)
  {
   if((!IsProduction&&preparedWorkspace==null)||service!=null)return;
+  var checks=new List<(Control Field,bool Valid,string Message)>{(SetupProjectsPath,RequiredFields.Present(SetupProjectsPath),"Enter project files location."),(SetupBackupsPath,RequiredFields.Present(SetupBackupsPath),"Enter backup location.")};if(IsProduction)checks.Add((SetupAdministrationPath,RequiredFields.Present(SetupAdministrationPath),"Enter administrative documents location."));foreach(var field in new[]{SetupProjectsPath,SetupBackupsPath,SetupAdministrationPath})RequiredFields.Register(field,()=>RequiredFields.Present(field),"Enter storage location.");if(!RequiredFields.Check(WorkspaceSetupMessage,checks.ToArray()))return;
   CompleteWorkspaceSetup.IsEnabled=false;
   try
   {
@@ -376,8 +377,8 @@ public partial class MainWindow : Window
   var open=new Microsoft.Win32.OpenFileDialog{Title="Select trusted recovery copy",Filter="Recovery copy (*.db)|*.db",CheckFileExists=true};if(open.ShowDialog(owner)!=true)return;
   var w=new Window{Owner=owner,Title="Restore to separate file",Width=570,Height=300,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(16)};
   p.Children.Add(new TextBlock{Text="Enter the SHA-256 recorded when this recovery copy was made, from a trusted separate record. This never replaces the active database. Accounting credentials remain absent and posting held.",TextWrapping=TextWrapping.Wrap});
-  p.Children.Add(new TextBlock{Text="Original verification hash (SHA-256)"});var hash=new TextBox{MaxLength=64};p.Children.Add(hash);var b=new Button{Content="Choose new destination and verify"};p.Children.Add(b);w.Content=p;
-  b.Click+=(_,_)=>{try{var save=new Microsoft.Win32.SaveFileDialog{Title="New isolated restored database",Filter="SQLite database (*.db)|*.db",DefaultExt=".db",FileName="CRC-isolated-restore.db",AddExtension=true,OverwritePrompt=true};if(!S.IsProductionAcceptance&&save.ShowDialog(w)!=true)return;
+  var hash=new TextBox{MaxLength=64};RequiredFields.Add(p,"Original verification hash (SHA-256)",hash,true,()=>hash.Text.Trim().Length==64&&hash.Text.Trim().All(Uri.IsHexDigit));var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var b=new Button{Content="Choose new destination and verify"};p.Children.Add(b);w.Content=p;
+  b.Click+=(_,_)=>{try{if(!RequiredFields.CheckRegistered(feedback,p))return;var save=new Microsoft.Win32.SaveFileDialog{Title="New isolated restored database",Filter="SQLite database (*.db)|*.db",DefaultExt=".db",FileName="CRC-isolated-restore.db",AddExtension=true,OverwritePrompt=true};if(!S.IsProductionAcceptance&&save.ShowDialog(w)!=true)return;
    var result=S.IsProductionAcceptance?S.VerifyConfiguredAcceptanceBackup(open.FileName,hash.Text.Trim()):S.RestoreRecoveryCopyToNewFile(open.FileName,hash.Text.Trim(),save.FileName);
    MessageBox.Show(w,$"Isolated restore verified.\nClients: {result.Clients}; projects: {result.Projects}; historical projects: {result.HistoricalProjects}; document copies: {result.Documents}\nSHA-256: {result.Sha256}\nCurrent database remains unchanged.","Recovery",MessageBoxButton.OK,MessageBoxImage.Information);w.DialogResult=true;
   }catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Restore failed; no success assumed.");}};

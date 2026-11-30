@@ -35,9 +35,9 @@ internal sealed class AccountingWireHistoryWindow:Window
  {
   var w=new Window{Owner=this,Title="Synthetic witness comparison — read only",Width=640,Height=330,WindowStartupLocation=WindowStartupLocation.CenterOwner};
   var p=new StackPanel{Margin=new Thickness(16)};p.Children.Add(new TextBlock{Text="Select the original retained synthetic witness directory and enter its independently recorded store identifier. This is comparison only; it cannot establish a trusted store binding, release a hold, or authorize posting.",TextWrapping=TextWrapping.Wrap});
-  p.Children.Add(new TextBlock{Text="Original witness store GUID"});var key=new TextBox{MaxLength=36};p.Children.Add(key);
+  var key=new TextBox{MaxLength=36};RequiredFields.Add(p,"Original witness store GUID",key,true,()=>Guid.TryParseExact(key.Text.Trim(),"D",out var value)&&value!=Guid.Empty);
   var result=new TextBlock{TextWrapping=TextWrapping.Wrap};var b=new Button{Content="Select existing directory and compare"};p.Children.Add(b);p.Children.Add(result);w.Content=p;
-  b.Click+=(_,_)=>{result.Text="";try{if(!Guid.TryParseExact(key.Text.Trim(),"D",out var id)||id==Guid.Empty)throw new ArgumentException("Enter the original store GUID.");
+  b.Click+=(_,_)=>{result.Text="";try{if(!RequiredFields.CheckRegistered(result,p))return;if(!Guid.TryParseExact(key.Text.Trim(),"D",out var id)||id==Guid.Empty)throw new ArgumentException("Enter the original store GUID.");
    var picker=new Microsoft.Win32.OpenFolderDialog{Title="Original retained synthetic witness directory",Multiselect=false};if(picker.ShowDialog(w)!=true)return;
    var r=service.CompareSyntheticAttemptWitness(picker.FolderName,id);result.Text=$"{r.Outcome}\nExpected: {r.Expected}; exact: {r.Exact}; missing: {r.Missing}\nConflicting: {r.Conflicting}; unexpected: {r.Orphaned}; unresolved: {r.Unresolved}\nCounts on blocked inspections may be incomplete. No send or hold-release authority.";
   }catch(UnauthorizedAccessException){result.Text="Access denied.";}catch(ArgumentException e){result.Text=e.Message;}catch(Exception){result.Text="Witness comparison unavailable.";}};w.ShowDialog();

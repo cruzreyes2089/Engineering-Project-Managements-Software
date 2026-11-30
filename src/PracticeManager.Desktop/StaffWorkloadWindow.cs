@@ -25,8 +25,8 @@ internal sealed class StaffWorkloadWindow:Window
   var root=new DockPanel{Margin=new Thickness(18)};var head=new StackPanel();
   head.Children.Add(new TextBlock{Text=Title,FontSize=24,FontWeight=FontWeights.SemiBold});
   head.Children.Add(new TextBlock{Text="Original open-task estimates spread evenly across scheduled weekdays, not remaining effort or actual time. Held work is separate. Enter optional common capacity or individual calendars below. Calendar exceptions reduce capacity, not task estimates. Weekend-only estimates remain unallocated full task estimates. No authorization inferred.",TextWrapping=TextWrapping.Wrap});
-  var bar=new WrapPanel();bar.Children.Add(new TextBlock{Text="From"});bar.Children.Add(start);bar.Children.Add(new TextBlock{Text="Through"});bar.Children.Add(end);
-  bar.Children.Add(new TextBlock{Text="Scenario minutes/weekday (optional)"});bar.Children.Add(capacity);
+  var bar=new WrapPanel();RequiredFields.Add(bar,"From",start);RequiredFields.Add(bar,"Through",end,true,()=>start.SelectedDate.HasValue&&end.SelectedDate.HasValue&&end.SelectedDate.Value>=start.SelectedDate.Value);start.SelectedDateChanged+=(_,_)=>RequiredFields.Recheck(end);
+  RequiredFields.Add(bar,"Scenario minutes/weekday (optional)",capacity,false,()=>string.IsNullOrWhiteSpace(capacity.Text)||int.TryParse(capacity.Text,NumberStyles.None,CultureInfo.InvariantCulture,out var v)&&v is >=1 and <=1440);
   var refresh=new Button{Content="Refresh workload"};refresh.Click+=(_,_)=>Refresh();bar.Children.Add(refresh);head.Children.Add(bar);
   var calendarPanel=new StackPanel{Margin=new Thickness(0,4,0,4)};
   calendarPanel.Children.Add(new TextBlock{Text="Temporary scenario only; no employee policy or leave record is saved. Use exact employee numbers from the report. Individual weeks override common capacity. Firm closures take precedence; exceptions must be inside the review range.",TextWrapping=TextWrapping.Wrap});
@@ -80,6 +80,7 @@ internal sealed class StaffWorkloadWindow:Window
   Clear();
   try
   {
+   if(!RequiredFields.Check(status,(start,start.SelectedDate.HasValue,"Select beginning date."),(end,start.SelectedDate.HasValue&&end.SelectedDate.HasValue&&end.SelectedDate.Value>=start.SelectedDate.Value,"Select an ending date on or after the beginning."),(capacity,string.IsNullOrWhiteSpace(capacity.Text)||int.TryParse(capacity.Text,NumberStyles.None,CultureInfo.InvariantCulture,out var v)&&v is >=1 and <=1440,"Enter 1–1440 minutes per weekday or leave blank.")))return;
    if(start.SelectedDate is not DateTime a||end.SelectedDate is not DateTime b)throw new ArgumentException("Select both dates.");
    int? minutes=null;
    if(!string.IsNullOrWhiteSpace(capacity.Text))
