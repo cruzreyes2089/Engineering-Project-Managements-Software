@@ -147,12 +147,14 @@ public sealed partial class LocalPractice
  }
  const string EngineeringRootPrefix="EngineeringStorageRoot:";
  const string EngineeringBindingPrefix="EngineeringFolderRoot:";
+ const string InitialEngineeringCorrectionPrefix="EngineeringInitialRootCorrection:";
  IReadOnlyList<string> EngineeringRootHistory(SqliteConnection c,SqliteTransaction t)
  {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
   var roots=new List<string>{layout.ProjectRoot};
+  var initialCorrection=Scalar(c,t,"SELECT action FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action LIKE 'EngineeringInitialRootCorrection:%' ORDER BY id LIMIT 1") as string;
   using var q=Command(c,t,"SELECT action FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action LIKE 'EngineeringStorageRoot:%' ORDER BY id");
-  using var rows=q.ExecuteReader();while(rows.Read()){if(roots.Count>=1000)throw new ArgumentException("Engineering root history requires review.");var root=rows.GetString(0)[EngineeringRootPrefix.Length..];if(string.IsNullOrWhiteSpace(root)||roots.Any(x=>ProjectFolderPolicy.Overlaps(x,root)))throw new ArgumentException("Engineering root history requires review.");roots.Add(root);}return roots.AsReadOnly();
+  using var rows=q.ExecuteReader();while(rows.Read()){if(roots.Count>=1000)throw new ArgumentException("Engineering root history requires review.");var root=rows.GetString(0)[EngineeringRootPrefix.Length..];if(string.IsNullOrWhiteSpace(root)||roots.Any(x=>ProjectFolderPolicy.Overlaps(x,root))&&!(roots.Count==1&&root!=roots[0]&&!string.Equals(root,roots[0],StringComparison.OrdinalIgnoreCase)&&initialCorrection==InitialEngineeringCorrectionPrefix+root))throw new ArgumentException("Engineering root history requires review.");roots.Add(root);}return roots.AsReadOnly();
  }
  string CurrentEngineeringRoot(SqliteConnection c,SqliteTransaction t,ConfiguredFolderPreferences settings)
  {
@@ -161,15 +163,51 @@ public sealed partial class LocalPractice
   if(roots[^1]!=selected)throw new ArgumentException("Engineering root history does not match current settings.");
   return selected;
  }
- string ReviewEngineeringRootChange(SqliteConnection c,SqliteTransaction t,string proposed)
+ // Only an unused original root can be corrected to a parent or child.
+ // Verify that the two directories contain no content other than their connecting
+ // empty directory chain. No adoption, deletion, move or ACL changes.
+ static bool EmptyConnectingDirectoryChain(string first,string second)
+ {
+  var outer=first.Length<second.Length?first:second;var inner=first.Length<second.Length?second:first;
+  var current=outer;
+  while(true)
+  {
+   if(!Directory.Exists(current))return true;
+   LocalStoragePath.DirectoryPath(current);
+   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(current))return false;
+   var entries=Directory.EnumerateFileSystemEntries(current).Take(2).ToArray();
+   if(string.Equals(current,inner,StringComparison.OrdinalIgnoreCase))return entries.Length==0;
+   var rest=Path.GetRelativePath(current,inner);
+   var next=Path.Combine(current,rest.Split(Path.DirectorySeparatorChar)[0]);
+   if(entries.Length==0)return !Directory.Exists(next);
+   if(entries.Length!=1||!string.Equals(entries[0],next,StringComparison.OrdinalIgnoreCase)||!Directory.Exists(next))return false;
+   current=next;
+  }
+ }
+ bool IsUnusedInitialEngineeringCorrection(SqliteConnection c,SqliteTransaction t,IReadOnlyList<string> roots,string proposed)
+ {
+  return roots.Count==1&&!string.Equals(roots[0],proposed,StringComparison.OrdinalIgnoreCase)&&ProjectFolderPolicy.Overlaps(roots[0],proposed)&&
+   Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM projects"))==0&&Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity='Project' AND action LIKE 'EngineeringFolderRoot:%'"))==0&&EmptyConnectingDirectoryChain(roots[0],proposed);
+ }
+ string ReviewEngineeringRootChange(SqliteConnection c,SqliteTransaction t,string proposed,bool create=false)
  {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
-  var candidate=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,proposed,layout.BackupRoot);
-  foreach(var root in AdministrativeRootHistory(c,t).Concat(EngineeringRootHistory(c,t)))
-   if(ProjectFolderPolicy.Overlaps(root,candidate.ProjectRoot))throw new ArgumentException("Choose a separate new engineering directory, not an existing administrative or engineering root or its parent or child.");
-  if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(candidate.ProjectRoot))throw new ArgumentException("New project root requires permissions review.");
-  if(Directory.EnumerateFileSystemEntries(candidate.ProjectRoot).Any())throw new ArgumentException("Select an empty new project directory; existing content requires separate migration review.");
-  return candidate.ProjectRoot;
+  var candidate=ProductionStorageBoundary.ReviewProposedProjectDirectory(Path.GetDirectoryName(layout.DataRoot)!,proposed,layout.BackupRoot);
+  var root=candidate.ProjectRoot;var roots=EngineeringRootHistory(c,t);
+  if(AdministrativeRootHistory(c,t).Any(x=>ProjectFolderPolicy.Overlaps(x,root)))throw new ArgumentException("Engineering storage cannot overlap administrative storage.");
+  var initial=IsUnusedInitialEngineeringCorrection(c,t,roots,root);
+  if(roots.Any(x=>ProjectFolderPolicy.Overlaps(x,root))&&!initial)throw new ArgumentException("Choose a separate new engineering directory. Only an unused initial location can be corrected to a parent or child.");
+  if(Directory.Exists(root))
+  {
+   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(root))throw new ArgumentException("New project root requires permissions review.");
+   if(!initial&&Directory.EnumerateFileSystemEntries(root).Any())throw new ArgumentException("Select an empty new project directory; existing content requires separate migration review.");
+  }
+  else if(create)
+  {
+   WorkspaceConfidentiality.EnsureWorkspaceDirectory(root);
+   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(root)||Directory.EnumerateFileSystemEntries(root).Any())throw new ArgumentException("New project directory requires review.");
+  }
+  return root;
  }
  string? ReadEngineeringBinding(SqliteConnection c,SqliteTransaction t,long project)
  {
@@ -189,7 +227,8 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
   var prior=LoadFolderPreferences(c,t);
   if(prior.Revision!=expectedRevision||prior.Revision>=MaxWorkflowPreferenceRevisions)throw new ArgumentException("Company settings changed. Reload.");
-  var current=CurrentEngineeringRoot(c,t,prior);var root=ReviewEngineeringRootChange(c,t,proposed);
+  var current=CurrentEngineeringRoot(c,t,prior);var root=ReviewEngineeringRootChange(c,t,proposed,true);
+  if(IsUnusedInitialEngineeringCorrection(c,t,EngineeringRootHistory(c,t),root))Audit(c,t,actor,InitialEngineeringCorrectionPrefix+root,"Firm",1);
   // Freeze all existing records at the previous root, including pending projects
   // not yet authorized. New records created after this transaction use the new root.
   var ids=new List<long>();
