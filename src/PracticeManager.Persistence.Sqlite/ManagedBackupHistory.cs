@@ -124,7 +124,7 @@ public sealed partial class LocalPractice
    if(!WorkspaceConfidentiality.HasRestrictedFileAcl(path)||new FileInfo(path).Length!=last.Bytes)
     throw new ArgumentException("Most recent managed backup requires review.");
    if(last.WorkflowSha256!=null){var companion=LocalStoragePath.FilePath(path+".workflow.json",mustExist:true,rejectSidecars:true);if(!WorkspaceConfidentiality.HasRestrictedFileAcl(companion))throw new ArgumentException("Most recent workflow recovery bundle requires review.");}
-   if(Can("Administration.Manage")&&(history.Any(x=>x.RetirementState=="Retirement pending")||(policy.Revision==0&&ManagedBackupRetention.Candidates(history).Count>0)))throw new ArgumentException("Backup retention requires attention; no new cleanup performed.");
+   if(Can("Administration.Manage")&&(history.Any(x=>x.RetirementState=="Retirement pending")||(policy.Revision==0&&ManagedBackupRetention.Candidates(history.Where(x=>ReceiptBackupRoot(x)==currentRoot)).Count>0)))throw new ArgumentException("Backup retention requires attention; no new cleanup performed.");
    return null;
   }
   if(ReadManagedBackupSchedule().Revision!=policy.Revision)throw new ArgumentException("Backup schedule changed; retry at next check.");
