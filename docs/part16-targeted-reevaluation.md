@@ -2,7 +2,7 @@
 
 ## Candidate gate
 
-Source candidate: `fd40f97792ecdc50f999b61cc25f161d212ed1a4`. Windows CI: https://github.com/cruzreyes2089/Engineering-Project-Managements-Software/actions/runs/46332193681. This is a proposed pinned candidate, **not authorization to execute**. Confirm that exact run completed successfully before preparation; if not, stop and select a corrected passing source revision. Earlier Windows run 46330514414 failed in test compilation because of a duplicate local variable, corrected in a49a5fea. No regression pass is inferred from a successful desktop compile.
+Source candidate: `4983c2f87517cc35c935cbc32e734f7aadb0fca2`. Windows CI: https://github.com/cruzreyes2089/Engineering-Project-Managements-Software/actions/runs/46332294146. This exact source passed consolidated Windows CI. It is a historical validated baseline, not the final candidate or authorization to execute. The prospective backup destination corrections supersede it. Select the latest consolidated passing source containing the corrections before preparing another physical build; the commands below illustrate exact-revision verification. Earlier Windows run 46330514414 failed in test compilation because of a duplicate local variable, corrected in a49a5fea. No regression pass is inferred from a successful desktop compile.
 
 Use a separate clean source checkout and an isolated Windows standard user or VM with no access to real data, credentials or Manager.io. Retain the existing installed schema-53 workspace untouched. Follow existing owner-led security qualification and exact-byte transfer procedures; the scan is not independent security certification. No installer, production activation, release key changes, security exclusions, elevated application execution, or live posting. No testing from a moving branch.
 
@@ -13,12 +13,14 @@ In a clean source checkout, verify the full commit and clean git status. Run the
 ```powershell
 git rev-parse HEAD
 git status --porcelain --untracked-files=all
-.\tools\security\Invoke-CandidateStaticScan.ps1 -ExpectedCommit fd40f97792ecdc50f999b61cc25f161d212ed1a4
+.\tools\security\Invoke-CandidateStaticScan.ps1 -ExpectedCommit 4983c2f87517cc35c935cbc32e734f7aadb0fca2
 ```
 
 The scan procedure publishes to a new artifacts/win-x64 directory, checks active Defender and current signatures, matches scan start and completion, and verifies file inventory. If any detection, warning requiring review, hash change, missing event, failed command, or permission error occurs, stop. Do not disable protections or bypass warnings. Retain the private scan record and exact payload inventory. If moving the payload to an isolated test profile, reverify exact bytes and scan the destination independently, following the prior owner-led qualification procedure. Disconnect networking before the internal workflow scenarios. Only launch the verified candidate as the isolated standard user after explicit owner acceptance of private unsigned-build risk.
 
-## Integrated application re-evaluation
+## Integrated application re-evaluation — delta only
+
+Carry forward the owner's 21/24 schema-53 physical acceptance passes and prior private security evidence (see `physical-acceptance-schema53-storage-feedback.md` and `private-qualification-6d5781842fab.md`). Do not repeat unchanged workflows as standalone checks. Minimal company/client/employee setup is only a fixture prerequisite in the fresh isolated session. Retest the three blocked workflows and substantially changed features below. A new executable needs exact-byte security checks, not a repetition of the entire previous installation exercise.
 
 Launch the verified non-installed executable with `--integrated-acceptance-new`. Verify the title says SYNTHETIC INTEGRATED ACCEPTANCE and retain the displayed 32-character session ID. Reopen only with `--integrated-acceptance-session <session-id>`. Do not use no arguments, production flags, or real records.
 
