@@ -22,6 +22,7 @@ internal sealed class EngagementPage:UserControl
  public bool HasOpenProposalForm=>!ReferenceEquals(proposalBody.Content,proposals);
  public void RefreshPage(){if(!HasOpenProposalForm)Refresh();}
  readonly LocalPractice service;
+ readonly Func<string?>? selectAcceptancePdf;
  readonly DataGrid proposals=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
  readonly DataGrid projects=new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,SelectionMode=DataGridSelectionMode.Single};
  readonly TextBox search=new(){MaxLength=150,MinWidth=250,ToolTip="Search number, client, title or project address"};
@@ -32,9 +33,9 @@ internal sealed class EngagementPage:UserControl
  readonly StackPanel proposalTools=new();
  TabItem? projectTab;
  readonly Button edit=new(){Content="Edit draft"},issue=new(){Content="Record issued"},accept=new(){Content="Record accepted / create project"},reject=new(){Content="Record rejected"},snapshot=new(){Content="View issued proposal"};
- public EngagementPage(LocalPractice service,Window owner)
+ public EngagementPage(LocalPractice service,Window owner,Func<string?>? selectAcceptancePdf=null)
  {
-  this.service=service;this.owner=owner;
+  this.service=service;this.owner=owner;this.selectAcceptancePdf=selectAcceptancePdf;
   var root=new DockPanel{Margin=new Thickness(16)};var header=new StackPanel();
   header.Children.Add(new TextBlock{Text="Projects & proposals",FontSize=24,FontWeight=FontWeights.SemiBold});
   header.Children.Add(new TextBlock{Text="Track proposals prepared outside the application. Record issue and acceptance to create a pending project; review the agreement before starting work.",TextWrapping=TextWrapping.Wrap});
@@ -162,7 +163,7 @@ internal sealed class EngagementPage:UserControl
   var panel=new StackPanel{Margin=new Thickness(16),MaxWidth=650,HorizontalAlignment=HorizontalAlignment.Left};
   panel.Children.Add(new TextBlock{Text=x==null?"New proposal":"Edit proposal",FontSize=22,FontWeight=FontWeights.SemiBold});
   panel.Children.Add(new TextBlock{Text="Client"});var client=new ComboBox{ItemsSource=service.SearchClients("").Where(c=>c.Status=="Active").ToArray(),DisplayMemberPath="DisplayName",SelectedValuePath="Id",IsEnabled=x==null};if(x!=null)client.SelectedValue=x.ClientId;panel.Children.Add(client);
-  TextBox Field(string label,string value,int max,bool multiline=false){panel.Children.Add(new TextBlock{Text=label});var b=new TextBox{Text=value,MaxLength=max,AcceptsReturn=multiline,TextWrapping=multiline?TextWrapping.Wrap:TextWrapping.NoWrap,MinHeight=multiline?140:36,VerticalContentAlignment=multiline?VerticalAlignment.Top:VerticalAlignment.Center,VerticalScrollBarVisibility=multiline?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled};panel.Children.Add(b);return b;}
+  TextBox Field(string label,string value,int max,bool multiline=false){panel.Children.Add(new TextBlock{Text=label});var b=new TextBox{Text=value,MaxLength=max,AcceptsReturn=multiline,TextWrapping=multiline?TextWrapping.Wrap:TextWrapping.NoWrap,MinHeight=multiline?140:36,VerticalContentAlignment=multiline?VerticalAlignment.Top:VerticalAlignment.Center,VerticalScrollBarVisibility=multiline?ScrollBarVisibility.Auto:ScrollBarVisibility.Disabled};System.Windows.Automation.AutomationProperties.SetName(b,label);panel.Children.Add(b);return b;}
   bool optionalIntake=service.SupportsProposalIntake;
   var title=Field("Project title",x?.Title??"",200);var site=Field(optionalIntake?"Project address (optional for draft)":"Project address",x?.Site??"",300);var fee=Field(optionalIntake?"Proposed fee (USD, optional for draft)":"Proposed fee (USD)",x?.Fee?.ToString("0.00",CultureInfo.InvariantCulture)??"",30);
   panel.Children.Add(new TextBlock{Text="Prepare the detailed proposal and scope separately. This form records its basic project and fee information.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)});
@@ -223,7 +224,8 @@ internal sealed class EngagementPage:UserControl
    p.Children.Add(new TextBlock{Text="Attach one signed document (PDF). A signed proposal OR executed professional services agreement is sufficient.",TextWrapping=TextWrapping.Wrap});
    p.Children.Add(documentType);p.Children.Add(file);
    var browse=new Button{Content="Select signed PDF",HorizontalAlignment=HorizontalAlignment.Left};
-   browse.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFileDialog{Filter="PDF documents|*.pdf",CheckFileExists=true};if(picker.ShowDialog(owner)==true){selectedFile=picker.FileName;file.Text=Path.GetFileName(selectedFile);reviewed.IsChecked=false;}};
+   browse.Click+=(_,_)=>{string? selected;if(selectAcceptancePdf!=null)selected=selectAcceptancePdf();else{var picker=new Microsoft.Win32.OpenFileDialog{Filter="PDF documents|*.pdf",CheckFileExists=true};selected=picker.ShowDialog(owner)==true?picker.FileName:null;}if(selected!=null){selectedFile=selected;file.Text=Path.GetFileName(selectedFile);reviewed.IsChecked=false;}};
+   documentType.SelectionChanged+=(_,_)=>reviewed.IsChecked=false;
    p.Children.Add(browse);p.Children.Add(reviewed);
   }
   p.Children.Add(new TextBlock{Text="Decision / review comments"});
