@@ -22,13 +22,24 @@ public sealed class ProductionStorageBoundary
  // This does not qualify the stored path for writing or claim that it is online.
  public static ProductionStorageBoundary ReviewForDailyUse(string localAppData,string projectRoot,string backupRoot)
   =>ReviewCore(localAppData,projectRoot,backupRoot,false);
- static ProductionStorageBoundary ReviewCore(string localAppData,string projectRoot,string backupRoot,bool requireBackup)
+ // Read-only preflight for a proposed new directory with an existing parent.
+ // Creation and restricted ACL verification are separate explicit operations.
+ public static ProductionStorageBoundary ReviewProposedProjectDirectory(string localAppData,string projectRoot,string backupRoot)
+  =>ReviewCore(localAppData,projectRoot,backupRoot,false,true);
+ static ProductionStorageBoundary ReviewCore(string localAppData,string projectRoot,string backupRoot,bool requireBackup,bool allowMissingProject=false)
  {
   var profile=LocalStoragePath.DirectoryPath(localAppData);
   var programs=Path.Combine(profile,"Programs");
   var program=LocalStoragePath.Normalize(Path.Combine(programs,"CRC Practice Manager"));
   var data=LocalStoragePath.Normalize(Path.Combine(profile,"CRC Practice Manager DATA"));
-  var project=LocalStoragePath.DirectoryPath(projectRoot);
+  var project=allowMissingProject?LocalStoragePath.Normalize(projectRoot):LocalStoragePath.DirectoryPath(projectRoot);
+  if(allowMissingProject)
+  {
+   if(string.Equals(project,Path.GetPathRoot(project),StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Choose a dedicated directory, not a drive root.");
+   LocalStoragePath.DirectoryPath(Path.GetDirectoryName(project)!);
+   try{_=File.GetAttributes(project);LocalStoragePath.DirectoryPath(project);}
+   catch(FileNotFoundException){}catch(DirectoryNotFoundException){}
+  }
   var backup=requireBackup?LocalStoragePath.DirectoryPath(backupRoot):LocalStoragePath.NormalizeStoredDestination(backupRoot);
   if(string.Equals(backup,Path.GetPathRoot(backup),StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Select a dedicated backup directory, not a drive root.");
   var roots=new[]{program,data,project,backup,
@@ -36,6 +47,7 @@ public sealed class ProductionStorageBoundary
     Path.Combine(profile,"CRC Practice Manager ACCEPTANCE"),
     Path.Combine(profile,"CRC Practice Manager BUDGET ACCEPTANCE"),
     Path.Combine(profile,"CRC Practice Manager DOCUMENT ACCEPTANCE"),
+    Path.Combine(profile,"CRC Practice Manager INTEGRATED ACCEPTANCE"),
     Path.Combine(profile,"CRC Practice Manager PRODUCTION ACCEPTANCE"),
     Path.Combine(profile,"CRC Practice Manager WORKSPACE"),
     Path.Combine(profile,"CRC Practice Manager WORKSPACE ACCEPTANCE"),
