@@ -5,12 +5,12 @@ public sealed partial class LocalPractice
  // Only the disposable common-ledger candidate uses the new target mapping.
  // Existing installed schemas continue resolving original planned tasks.
  // Alias h provides project_id, scope_change_id and title for actual facts.
- static string WorkSubmissionTargetJoin(SqliteConnection c,SqliteTransaction t)
+ string WorkSubmissionTargetJoin(SqliteConnection c,SqliteTransaction t)
  {
   var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
   if(schema==DirectExpenseMigrationCandidate.Version)
   {
-   DirectExpenseMigrationCandidate.Verify(c,t);
+   RequireWeeklyDraftCandidate(c,t);
    return " JOIN direct_work_common_ledger h ON h.submission_id=s.id ";
   }
   if(schema is DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version)
