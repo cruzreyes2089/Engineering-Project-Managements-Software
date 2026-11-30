@@ -551,6 +551,14 @@ internal static class DirectWorkTargetCandidateTests
   check(admin.ReviewWork(mileageReplacement,true,"Synthetic verified trip")=="Approved"&&admin.ClassifyWork(mileageReplacement,false,"Synthetic nonbillable business travel")=="Nonbillable","reimbursable business miles can remain nonbillable");
   check(admin.ReadInvoiceCandidates(active,day).All(x=>x.SourceId!=mileageReplacement),"nonbillable mileage excluded from client invoice");
 
+  // A reviewer may verify distance and purpose without confidential rate access.
+  foreach(var grant in new[]{"Work.Review","Billing.Classify","Projects.View","Clients.View","Employees.View"})admin.SetStaffGrant(role.Id,grant,true,admin.ReadStaffGrants(role.Id).Single(g=>g.Permission==grant).Allowed);
+  admin.SetStaffGrant(role.Id,"Billing.Rates",false,admin.ReadStaffGrants(role.Id).Single(g=>g.Permission=="Billing.Rates").Allowed);
+  var restrictedMileage=worker.ReadWorkReview(day,day,false).Single(x=>x.Id==mileageReplacement);
+  var restrictedBilling=worker.ReadBillingWork(day,day,false).Single(x=>x.Id==mileageReplacement);
+  check(restrictedMileage.MileageMiles==25m&&restrictedMileage.Amount==null&&restrictedBilling.MileageMiles==25m&&restrictedBilling.Amount==null,"review and classification grants alone cannot disclose mileage calculation");
+  check(admin.ReadWorkReview(day,day,false).Single(x=>x.Id==mileageReplacement).Amount==15m,"authorized financial reviewer retains calculated amount");
+  Denied(()=>worker.ReadMileageFinancialDetails(mileageReplacement),"reviewer without rate permission cannot open mileage financial details");
   worker.Logout();admin.Logout();
   try{_=new LocalPractice(path);throw new Exception("FAIL: ordinary startup must reject schema-54 rehearsal");}catch(InvalidOperationException){check(true,"ordinary startup rejects unqualified direct expense schema");}
   var standard=new LocalPractice(standardPath);standard.Bootstrap("Synthetic Standard migration firm","admin",pw,"CL");check(standard.Login("admin",pw),"standard direct migration fixture login");

@@ -123,6 +123,43 @@ internal static class Program
    Check(service.AuthorizeProjectStart(pending.Id,hash,a.Id,a.PdfHash,true,"Synthetic explicit start")=="Active","start service retains separate explicit authorization");
    service.ProvisionConfiguredFoldersAfterStart(pending.Id);
    Check(service.ReadConfiguredProjectFolder(pending.Id)==projectFolder,"start reuses accepted project folder");
+   // Record time and expense before any planned phase/task exists.
+   var today=DateOnly.FromDateTime(DateTime.Today);
+   var staffRole=service.ReadStaffRoles().Single(x=>x.Name=="Engineer");
+   service.SetStaffGrant(staffRole.Id,"Work.Own",true,service.ReadStaffGrants(staffRole.Id).Single(x=>x.Permission=="Work.Own").Allowed);
+   var staffUser=service.CreateStaffAccount("desktop-worker",staffRole.Id,"Synthetic-desktop-temp-54");
+   var employee=service.CreateEmployee(new("Synthetic","Worker","","",true),staffUser);
+   var access=service.GrantDirectWorkCandidate(pending.Id,employee,null,today,null,"Synthetic project access");
+   var worker=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-session",session.SessionId}).Service;
+   Check(worker.ChangeRequiredPassword("desktop-worker","Synthetic-desktop-temp-54","Synthetic-desktop-worker-54")&&worker.Login("desktop-worker","Synthetic-desktop-worker-54"),"desktop work fixture signs in as ordinary employee");
+   var time=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),access,"Structural design",today,WorkWindowFields.DecimalMinutes("2.5"),"Synthetic work"));
+   var expense=worker.SubmitDirectExpenseRehearsal(new(Guid.NewGuid(),access,"Project expense",today,150m,"Travel","Synthetic receipt"));
+   Check(service.ReadProjectPhases(pending.Id).Count==0&&worker.ReadMySubmissions(today,today).Any(x=>x.Id==expense&&x.Amount==150m),"task-free expense and time persist before optional planning");
+   var review=new WorkReviewPage(service,host,_=>"Synthetic reviewed evidence",_=>true);host.Content=review;
+   var reviewGrid=Descendants<DataGrid>(review).Single(g=>g.ItemsSource is IEnumerable<WorkReviewRow>);
+   var billingGrid=Descendants<DataGrid>(review).Single(g=>g.ItemsSource is IEnumerable<WorkBillingRow>);
+   var reviewTabs=Descendants<TabControl>(review).Single();
+   var projectReviewTab=reviewTabs.Items.Cast<TabItem>().Single(x=>Equals(x.Header,"1. Review project work"));
+   foreach(var id in new[]{time,expense})
+   {
+    reviewTabs.SelectedItem=projectReviewTab;
+    reviewGrid.SelectedItem=reviewGrid.Items.OfType<WorkReviewRow>().Single(x=>x.Id==id);
+    Click(ButtonNamed(projectReviewTab,"Approve"));
+    Check(billingGrid.SelectedItem is WorkBillingRow selected&&selected.Id==id&&Equals((reviewTabs.SelectedItem as TabItem)?.Header,"2. Classify approved work"),"actual Approve action opens classification and selects same record");
+    Click(ButtonNamed((TabItem)reviewTabs.SelectedItem,"Billable"));
+    Check(service.ReadBillingWork(today,today,false).Single(x=>x.Id==id).Classification=="Billable","actual Billable action persists classification");
+   }
+   worker.Logout();
+   var phase=service.CreateProjectPhase(pending.Id,"Design",today,today.AddDays(2));
+   var task=service.CreateProjectTask(pending.Id,new ProjectTaskPlan(phase,employee,"Calculations",today,today.AddDays(1),480));
+   var planning=new ProjectPlanningPage(service,pending.Id,host);host.Content=planning;
+   planning.Measure(new Size(560,480));planning.Arrange(new Rect(0,0,560,480));
+   var phaseGrid=Descendants<DataGrid>(planning).Single(g=>g.ItemsSource is IEnumerable<ProjectPhase>);
+   var taskGrid=Descendants<DataGrid>(planning).Single(g=>g.ItemsSource is IEnumerable<ProjectTask>);
+   Check(phaseGrid.Items.Count==1&&taskGrid.Items.Count==1,"optional planning lists actual phase and task");
+   phaseGrid.SelectedIndex=0;taskGrid.SelectedIndex=0;
+   Check(ButtonNamed(planning,"Edit phase").IsEnabled&&ButtonNamed(planning,"Edit planned task").IsEnabled,"selected phase and task can be edited");
+   Check(Descendants<GroupBox>(planning).Where(g=>Equals(g.Header,"Phases")||Equals(g.Header,"Tasks")).All(g=>g.ActualHeight>=70),"compact planning layout preserves both list viewports");
    service.Logout();
    var reopened=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-session",session.SessionId}).Service;
    Check(reopened.Login("owner",pw)&&reopened.ReadConfiguredProjectFolder(pending.Id)==projectFolder&&reopened.ReadAdministrativeFolder("Proposal",proposal.Id)==adminFolder,"same session reopens with both folder bindings");

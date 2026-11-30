@@ -226,10 +226,17 @@ public sealed partial class LocalPractice
  {
   var actor=Require(c,t,grant);RequireProjectView(c,t);Require(c,t,"Employees.View");return actor;
  }
+ private bool CanReadMileageFinancialAmounts(SqliteConnection c,SqliteTransaction t)
+ {
+  try{Require(c,t,"Billing.Rates");return true;}catch(UnauthorizedAccessException){return false;}
+ }
  public IReadOnlyList<WorkReviewRow> ReadWorkReview(DateOnly start,DateOnly end,bool pendingOnly=true)
  {
   using var c=Open();using var t=c.BeginTransaction();RequireWorkReview(c,t,"Work.Review");DateRange(start,end,366);
-  using var q=Command(c,t,"SELECT "+SubmissionColumns+",CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END,trim(e.first_name||' '||e.last_name)"+ReplacementColumns+SubmissionJoin(c,t)+" WHERE s.work_date BETWEEN $s AND $d AND ($pending=0 OR r.submission_id IS NULL) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",pendingOnly?1:0));using var r=q.ExecuteReader();var rows=new List<WorkReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9),ReadOptionalId(r,11)??0,ReadOptionalId(r,12),ReadOptionalId(r,13),ReadOptionalId(r,14),ReadCategory(r,15),ReadOptionalId(r,16),r.GetInt64(17)));}return rows.AsReadOnly();
+  using var q=Command(c,t,"SELECT "+SubmissionColumns+",CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END,trim(e.first_name||' '||e.last_name)"+ReplacementColumns+SubmissionJoin(c,t)+" WHERE s.work_date BETWEEN $s AND $d AND ($pending=0 OR r.submission_id IS NULL) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",pendingOnly?1:0));using var r=q.ExecuteReader();var rows=new List<WorkReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9),ReadOptionalId(r,11)??0,ReadOptionalId(r,12),ReadOptionalId(r,13),ReadOptionalId(r,14),ReadCategory(r,15),ReadOptionalId(r,16),r.GetInt64(17)));}
+  r.Close();
+  if(SupportsDirectExpenses){var financial=CanReadMileageFinancialAmounts(c,t);for(var j=0;j<rows.Count;j++){var x=rows[j];if(x.Kind!="Expense")continue;var e=ReadMileageEvidence(c,t,x.Id);if(e!=null)rows[j]=x with{Category="Mileage",MileageMiles=e.Miles,Amount=financial?x.Amount:null};}}
+  return rows.AsReadOnly();
  }
  public string ReviewWork(long id,bool approved,string note,bool confirmOwnerException=false)
  {
@@ -249,7 +256,10 @@ public sealed partial class LocalPractice
  public IReadOnlyList<WorkBillingRow> ReadBillingWork(DateOnly start,DateOnly end,bool unclassifiedOnly=true)
  {
   using var c=Open();using var t=c.BeginTransaction();RequireWorkReview(c,t,"Billing.Classify");DateRange(start,end,366);
-  using var q=Command(c,t,"SELECT "+SubmissionColumns+",coalesce(b.classification,'Unclassified'),trim(e.first_name||' '||e.last_name)"+SubmissionJoin(c,t)+" LEFT JOIN work_billing_classifications b ON b.submission_id=s.id WHERE r.decision='Approved' AND NOT EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) AND s.work_date BETWEEN $s AND $d AND ($pending=0 OR b.submission_id IS NULL) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",unclassifiedOnly?1:0));using var r=q.ExecuteReader();var rows=new List<WorkBillingRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9)));}return rows.AsReadOnly();
+  using var q=Command(c,t,"SELECT "+SubmissionColumns+",coalesce(b.classification,'Unclassified'),trim(e.first_name||' '||e.last_name)"+SubmissionJoin(c,t)+" LEFT JOIN work_billing_classifications b ON b.submission_id=s.id WHERE r.decision='Approved' AND NOT EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) AND s.work_date BETWEEN $s AND $d AND ($pending=0 OR b.submission_id IS NULL) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",unclassifiedOnly?1:0));using var r=q.ExecuteReader();var rows=new List<WorkBillingRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9)));}
+  r.Close();
+  if(SupportsDirectExpenses){var financial=CanReadMileageFinancialAmounts(c,t);for(var j=0;j<rows.Count;j++){var x=rows[j];if(x.Kind!="Expense")continue;var e=ReadMileageEvidence(c,t,x.Id);if(e!=null)rows[j]=x with{Category="Mileage",MileageMiles=e.Miles,Amount=financial?x.Amount:null};}}
+  return rows.AsReadOnly();
  }
  public string ClassifyWork(long id,bool billable,string note,bool confirmOwnerException=false)
  {

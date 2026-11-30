@@ -12,8 +12,10 @@ public sealed record OwnWorkSubmission(long Id,string ProjectNumber,string Task,
 public sealed record WorkReviewRow(long Id,string Employee,string ProjectNumber,string Task,string Kind,DateOnly Date,int? Minutes,decimal? Amount,string? Category,string Description,string ReviewState,long TaskId=0,long? ReplacesId=null,long? ReplacementId=null,long? ClosureId=null,string? HistoricalReason=null,long? CurrentClosureId=null,long ProjectId=0)
 {
  public decimal? Hours=>Minutes.HasValue?Minutes.Value/60m:null;
+ public decimal? MileageMiles{get;init;}
 }
 public sealed record WorkBillingRow(long Id,string Employee,string ProjectNumber,string Task,string Kind,DateOnly Date,int? Minutes,decimal? Amount,string? Category,string Description,string Classification)
 {
  public decimal? Hours=>Minutes.HasValue?Minutes.Value/60m:null;
+ public decimal? MileageMiles{get;init;}
 }
