@@ -181,7 +181,7 @@ internal static class InstalledSchema53Tests
   var q54ProjectPath=q54.ReadConfiguredProjectFolder(q54Project)!;
   check(q54ProjectPath==pendingFolder&&Directory.Exists(q54ProjectPath)&&ProjectFolderTemplate.Defaults.Where(x=>x.IncludedByDefault).All(x=>Directory.Exists(Path.Combine(q54ProjectPath,x.Name)))&&q54.ReadAdministrativeFolder("Project",q54Project)==q54AdminPath,"configured schema-54 combines engineering and proposal-owned administrative folders");
   var q54Role=q54.ReadStaffRoles().Single(x=>x.Name=="Engineer");
-  q54.SetStaffGrant(q54Role.Id,"Work.Own",true,false);
+  check(q54.ReadStaffGrants(q54Role.Id).Where(g=>g.Allowed).Select(g=>g.Permission).SequenceEqual(new[]{"Work.Own"}),"configured schema-54 new Engineer role has own-work default only");
   var q54User=q54.CreateStaffAccount("q54-worker",q54Role.Id,"Synthetic-q54-temp-0001");
   var q54Employee=q54.CreateEmployee(new("Synthetic","Engineer","","",true),q54User);
   var q54Worker=LocalPractice.OpenQualifiedSchema54Fixture(q54Layout,q54Id);
@@ -205,7 +205,7 @@ internal static class InstalledSchema53Tests
   }
   q54Worker.Logout();q54.Logout();
   var q54Resume=LocalPractice.OpenQualifiedSchema54Fixture(q54Layout,q54Id);
-  check(q54Resume.Login("q54-worker","Synthetic-q54-password-0001")&&q54Resume.ReadMyWeeklyDraftCandidate(q54Week).Revision==1&&q54Resume.ReadMyMileageDetails(q54Mileage)?.Miles==20m&&q54Resume.ReadMySubmissions(day,day).Single(x=>x.Id==q54Mileage).Amount==null,"configured schema-54 restart retains draft and mileage evidence");
+  check(q54Resume.Login("q54-worker","Synthetic-q54-password-0001")&&q54Resume.ReadMyWeeklyDraftCandidate(q54Week).Revision==1&&q54Resume.ReadMyMileageDetails(q54Mileage)?.Miles==20m&&q54Resume.ReadMySubmissions(day,day).Single(x=>x.Id==q54Mileage) is {Amount:null,MileageMiles:20m},"configured schema-54 restart retains draft and mileage evidence");
   q54Resume.SubmitMyWeeklyDraftCandidate(q54Week,1);
   check(q54Resume.ReadMyWeeklyDraftCandidate(q54Week).Batch.Project.Count==0,"configured schema-54 submits persistent draft and clears it atomically");
   q54Resume.Logout();
