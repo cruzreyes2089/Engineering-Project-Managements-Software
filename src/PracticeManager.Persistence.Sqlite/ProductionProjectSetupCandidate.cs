@@ -37,6 +37,32 @@ public sealed partial class LocalPractice
   if(completed)throw new ArgumentException("Recorded project folder unavailable. Restore or reconcile its location before retrying.");
   return(null,null,root);
  }
+ // Read-only start preflight under the same transaction as authorization.
+ // Never create a directory or mark a project active during preflight.
+ private void ReviewAutomaticFoldersBeforeStart(SqliteConnection c,SqliteTransaction t,long project)
+ {
+  var layout=productionFixtureLayout;
+  if(layout==null)return;
+  var company=LoadFolderPreferences(c,t);var settings=EffectiveFolderPreferences(company,project);
+  if(!settings.Automatic)return;
+  Require(c,t,"Projects.Setup");
+  var p=ProjectRow(c,t,project);var placement=ReadProjectFolderPlacement(c,t,project,p.Number);
+  var storage=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,placement.Root,layout.BackupRoot);
+  if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(storage.ProjectRoot))throw new ArgumentException("Project storage permissions require review before start.");
+  var byYear=placement.ByYear??company.OrganizeByYear;
+  var target=ProductionProjectFolderPolicy.ResolveProjectDirectory(storage,p.Number,byYear);
+  var children=ProductionProjectFolderPolicy.ResolveTemplateDirectories(storage,p.Number,settings.Template,byYear);
+  void CheckExistingDirectory(string directory)
+  {
+   try{_=File.GetAttributes(directory);}
+   catch(FileNotFoundException){return;}catch(DirectoryNotFoundException){return;}
+   LocalStoragePath.DirectoryPath(directory);
+   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(directory))throw new ArgumentException("Existing project directory permissions require review before start.");
+  }
+  CheckExistingDirectory(Path.GetDirectoryName(target)!);
+  CheckExistingDirectory(target);
+  foreach(var child in children)CheckExistingDirectory(child);
+ }
  public string? ReadConfiguredProjectFolder(long project)
  {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
