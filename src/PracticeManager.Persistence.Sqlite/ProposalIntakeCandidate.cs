@@ -12,14 +12,14 @@ public sealed partial class LocalPractice
   get
   {
    using var c=Open();using var t=c.BeginTransaction(deferred:true);
-   if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==54){if(productionFixtureLayout!=null)return false;RequireProposalIntakeCandidate(c,t);return true;}
+   if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==54){if(productionFixtureLayout!=null&&!qualifiedSchema54)return false;RequireProposalIntakeCandidate(c,t);return true;}
    if((productionFixtureLayout!=null&&!qualifiedSchema53)||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=ProposalIntakeMigrationCandidate.Version)return false;
    RequireProposalIntakeCandidate(c,t);return true;
   }
  }
  void RequireProposalIntakeCandidate(SqliteConnection c,SqliteTransaction t)
  {
-  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==54){RequireWeeklyDraftCandidate(c,t);ProposalIntakeMigrationCandidate.Verify(c,t,0,true);return;}
+  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==54){RequireWeeklyDraftCandidate(c,t);ProposalIntakeMigrationCandidate.Verify(c,t,qualifiedSchema54?ProductionWorkspaceIdentityCandidate.ApplicationId:0,true);return;}
   if(productionFixtureLayout!=null&&!qualifiedSchema53)throw new UnauthorizedAccessException("Qualified proposal intake workspace required.");
   ProposalIntakeMigrationCandidate.Verify(c,t,qualifiedSchema53?ProductionWorkspaceIdentityCandidate.ApplicationId:0);
  }
