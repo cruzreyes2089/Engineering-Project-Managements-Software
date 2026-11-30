@@ -518,9 +518,9 @@ internal static class DirectWorkTargetCandidateTests
   var replacementExpense=worker.SubmitDirectExpenseRehearsal(revisedExpense,submittedExpenseId);
   check(worker.ReadMySubmissions(day,day).Single(x=>x.Id==submittedExpenseId).ReplacementId==replacementExpense,"rejected expense linked to replacement");
   Invalid(()=>worker.SubmitDirectExpenseRehearsal(revisedExpense with{OperationKey=Guid.NewGuid()},submittedExpenseId),"second expense replacement refused");
-  check(admin.ReviewWork(replacementExpense,true,"Synthetic verified receipt")=="Approved","manager approves direct replacement expense");
-  check(admin.ReadBillingWork(day,day).Any(x=>x.Id==replacementExpense&&x.Kind=="Expense"&&x.Amount==125m),"approved direct expense appears for independent billing classification");
-  check(admin.ClassifyWork(replacementExpense,true,"Synthetic contract pass-through")=="Billable","authorized reviewer classifies direct expense");
+  check(admin.ApproveAndClassifyWork(replacementExpense,true,"Synthetic verified receipt and contract pass-through")=="Approved — Billable","atomic review and billing classification of direct replacement expense");
+  check(admin.ReadBillingWork(day,day,false).Any(x=>x.Id==replacementExpense&&x.Kind=="Expense"&&x.Amount==125m&&x.Classification=="Billable"),"approved and classified expense appears with correct amount");
+  check(admin.ClassifyWork(replacementExpense,true,"Synthetic repeat classification")=="AlreadyBillable","repeat classification cannot duplicate decision");
   var expenseCandidate=admin.ReadInvoiceCandidates(active,day).Single(x=>x.SourceId==replacementExpense);
   check(expenseCandidate.Kind=="Expense"&&expenseCandidate.Amount==125m&&expenseCandidate.Minutes==null&&expenseCandidate.Status=="Eligible","direct expense is eligible at actual amount with no labor rate");
   check(admin.ReadInvoiceCandidates(active,day).All(x=>x.SourceId!=submittedExpenseId),"rejected original expense excluded from invoice candidates");

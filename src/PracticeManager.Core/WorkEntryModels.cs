@@ -16,6 +16,8 @@ public sealed record WorkReviewRow(long Id,string Employee,string ProjectNumber,
  // Transient UI selection; authoritative classification is written only by the service.
  public bool? ClientBillable{get;set;}
  public bool CanSelectBilling{get;set;}
+ // Keep WPF selection hash stable when transient checkbox state changes.
+ public override int GetHashCode()=>Id.GetHashCode();
 }
 public sealed record WorkBillingRow(long Id,string Employee,string ProjectNumber,string Task,string Kind,DateOnly Date,int? Minutes,decimal? Amount,string? Category,string Description,string Classification)
 {

@@ -222,9 +222,11 @@ internal static class Program
    {
     reviewTabs.SelectedItem=projectReviewTab;
     var row=reviewGrid.Items.OfType<WorkReviewRow>().Single(x=>x.Id==id);Check(row.ClientBillable==null&&row.CanSelectBilling,"submitted row defaults to unclassified");
-    reviewGrid.SelectedItem=row;row.ClientBillable=true;
+    row.ClientBillable=true;reviewGrid.SelectedItem=row;
+    Check(reviewGrid.SelectedItem is WorkReviewRow selectedRow&&selectedRow.Id==id,"selected review row matches intended record "+id);
     Click(ButtonNamed(projectReviewTab,"Approve"));
-    Check(service.ReadBillingWork(today,today,false).Single(x=>x.Id==id).Classification=="Billable"&&ReferenceEquals(reviewTabs.SelectedItem,projectReviewTab),"actual Approve saves selected billing classification without switching screens");
+    var saved=service.ReadBillingWork(today,today,false).SingleOrDefault(x=>x.Id==id);
+    Check(saved?.Classification=="Billable"&&ReferenceEquals(reviewTabs.SelectedItem,projectReviewTab),"actual Approve saves selected billing classification without switching screens, record "+id+"; UI status: "+review.DecisionStatus);
    }
    worker.Logout();
    var phase=service.CreateProjectPhase(pending.Id,"Design",today,today.AddDays(2));
