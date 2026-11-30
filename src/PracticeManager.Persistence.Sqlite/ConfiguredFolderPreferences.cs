@@ -70,7 +70,13 @@ public sealed partial class LocalPractice
   return current;
  }
  ConfiguredFolderPreferences LoadFolderPreferences(SqliteConnection c,SqliteTransaction t)
-  =>ValidateWorkflowPreferenceBytes(productionFixtureIdentity??throw new UnauthorizedAccessException("Configured workspace required."),WorkflowPreferenceDigests(c,t),ReadWorkflowPreferenceBytes());
+ {
+  var settings=ValidateWorkflowPreferenceBytes(productionFixtureIdentity??throw new UnauthorizedAccessException("Configured workspace required."),WorkflowPreferenceDigests(c,t),ReadWorkflowPreferenceBytes());
+  var initial=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action='InitializeAutomaticProjectFolders'"));
+  if(initial>1)throw new ArgumentException("Initial folder policy requires review.");
+  // Explicit subsequent preferences always override the original default.
+  return settings.Revision==0&&initial==1?settings with{Automatic=true}:settings;
+ }
  static IReadOnlyList<ProjectFolderOverride> ReviewProjectOverrides(IReadOnlyList<ProjectFolderOverride> input)
  {
   if(input.Count>500||input.Any(x=>x==null||x.ProjectId<=0||x.Template==null)||input.Select(x=>x.ProjectId).Distinct().Count()!=input.Count)
