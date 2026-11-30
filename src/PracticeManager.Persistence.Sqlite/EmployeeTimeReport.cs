@@ -9,7 +9,7 @@ public sealed partial class LocalPractice
   RequireWorkReview(c,t,"Work.Review");Require(c,t,"Reports.Operations");
   return ReadEmployeeTimeReportCore(c,t,filter);
  }
- public string PrepareEmployeeTimeReportCsv(EmployeeTimeFilter filter,bool includeAttendance=false)
+ public string PrepareEmployeeTimeReportCsv(EmployeeTimeFilter filter,bool includeAttendance=false,bool includeSummary=false)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);
   var actor=RequireWorkReview(c,t,"Work.Review");Require(c,t,"Reports.Operations");
@@ -24,6 +24,7 @@ public sealed partial class LocalPractice
   };
   rows.AddRange(report.Rows.Select(x=>(IReadOnlyList<string?>)new[]{x.Source,SafeCsv.Number(x.SubmissionId),x.EmployeeNumber,x.Employee,x.ProjectNumber,x.TaskOrCategory,SafeCsv.Date(x.WorkDate),SafeCsv.Number(x.Minutes),x.Status}));
   if(includeAttendance){RequireWorkCorrection(c,t);var comparison=ReadEmployeeDayComparisonCore(c,t,report);rows.Add(new[]{"ATTENDANCE COMPARISON — closed clock hours minus approved and pending recorded hours; not payroll"});rows.Add(new[]{"Employee","Date","Approved project hours","Approved office hours","Pending hours","Rejected hours","Invalidated hours","Closed clock hours","Open sessions","Difference hours (blank if open)"});string Hours(decimal value)=>value.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture);rows.AddRange(comparison.Select(x=>(IReadOnlyList<string?>)new[]{x.Employee,SafeCsv.Date(x.Date),Hours(x.ApprovedProjectHours),Hours(x.ApprovedOfficeHours),Hours(x.PendingHours),Hours(x.RejectedHours),Hours(x.InvalidatedHours),Hours(x.ClosedAttendanceHours),SafeCsv.Number(x.OpenAttendanceSessions),x.DifferenceHours.HasValue?Hours(x.DifferenceHours.Value):null}));}
+  if(includeSummary){if(filter.ProjectId.HasValue||filter.Status!="All")throw new ArgumentException("Select all projects plus overhead and all review statuses for the employee hours summary.");string H(decimal h)=>h.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture);rows.Add(new[]{"EMPLOYEE HOURS SUMMARY — review approved, pending and rejected hours; not payroll"});rows.Add(new[]{"Employee no.","Employee","Approved project hours","Approved office hours","Approved total hours","Pending hours","Rejected hours","Invalidated hours"});rows.AddRange(EmployeeHoursSummary.From(report).Select(x=>(IReadOnlyList<string?>)new[]{x.EmployeeNumber,x.Employee,H(x.ProjectHours),H(x.OfficeHours),H(x.ApprovedHours),H(x.PendingHours),H(x.RejectedHours),H(x.InvalidatedHours)}));}
   var csv=SafeCsv.Build(rows);
   Audit(c,t,actor,"PrepareEmployeeTimeExport","Firm",1);t.Commit();return csv;
  }

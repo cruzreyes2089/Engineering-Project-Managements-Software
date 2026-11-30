@@ -230,10 +230,10 @@ public sealed partial class LocalPractice
  {
   try{Require(c,t,"Billing.Rates");return true;}catch(UnauthorizedAccessException){return false;}
  }
- public IReadOnlyList<WorkReviewRow> ReadWorkReview(DateOnly start,DateOnly end,bool pendingOnly=true)
+ public IReadOnlyList<WorkReviewRow> ReadWorkReview(DateOnly start,DateOnly end,bool pendingOnly=true,bool includeUnclassified=false)
  {
-  using var c=Open();using var t=c.BeginTransaction();RequireWorkReview(c,t,"Work.Review");DateRange(start,end,366);
-  using var q=Command(c,t,"SELECT "+SubmissionColumns+",CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END,trim(e.first_name||' '||e.last_name)"+ReplacementColumns+SubmissionJoin(c,t)+" WHERE s.work_date BETWEEN $s AND $d AND ($pending=0 OR r.submission_id IS NULL) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",pendingOnly?1:0));using var r=q.ExecuteReader();var rows=new List<WorkReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9),ReadOptionalId(r,11)??0,ReadOptionalId(r,12),ReadOptionalId(r,13),ReadOptionalId(r,14),ReadCategory(r,15),ReadOptionalId(r,16),r.GetInt64(17)));}
+  using var c=Open();using var t=c.BeginTransaction();RequireWorkReview(c,t,"Work.Review");if(includeUnclassified)RequireWorkReview(c,t,"Billing.Classify");DateRange(start,end,366);
+  using var q=Command(c,t,"SELECT "+SubmissionColumns+",CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END,trim(e.first_name||' '||e.last_name)"+ReplacementColumns+SubmissionJoin(c,t)+" WHERE s.work_date BETWEEN $s AND $d AND ($pending=0 OR r.submission_id IS NULL OR ($classify=1 AND r.decision='Approved' AND NOT EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) AND NOT EXISTS(SELECT 1 FROM work_billing_classifications b WHERE b.submission_id=s.id))) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",pendingOnly?1:0),("$classify",includeUnclassified?1:0));using var r=q.ExecuteReader();var rows=new List<WorkReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9),ReadOptionalId(r,11)??0,ReadOptionalId(r,12),ReadOptionalId(r,13),ReadOptionalId(r,14),ReadCategory(r,15),ReadOptionalId(r,16),r.GetInt64(17)));}
   r.Close();
   if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==DirectExpenseMigrationCandidate.Version){RequireWeeklyDraftCandidate(c,t);var financial=CanReadMileageFinancialAmounts(c,t);for(var j=0;j<rows.Count;j++){var x=rows[j];if(x.Kind!="Expense")continue;var e=ReadMileageEvidence(c,t,x.Id);if(e!=null)rows[j]=x with{Category="Mileage",MileageMiles=e.Miles,Amount=financial?x.Amount:null};}}
   return rows.AsReadOnly();
@@ -264,12 +264,22 @@ public sealed partial class LocalPractice
  public string ClassifyWork(long id,bool billable,string note,bool confirmOwnerException=false)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireWorkReview(c,t,"Billing.Classify");
+  var result=ClassifyWorkCore(c,t,actor,id,billable,note,confirmOwnerException);if(result is "Billable" or "Nonbillable")t.Commit();return result;
+ }
+ public string ApproveAndClassifyWork(long id,bool billable,string note,bool confirmOwnerException=false)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireWorkReview(c,t,"Work.Review");RequireWorkReview(c,t,"Billing.Classify");
+  var review=ReviewWorkCore(c,t,actor,id,true,note,confirmOwnerException);if(review!="Approved")throw new ArgumentException("Review already decided or unavailable. Refresh before retrying.");
+  var result=ClassifyWorkCore(c,t,actor,id,billable,note,confirmOwnerException);if(result!=(billable?"Billable":"Nonbillable"))throw new ArgumentException("Billing classification not recorded; approval was not saved. Refresh.");t.Commit();return "Approved — "+result;
+ }
+ private string ClassifyWorkCore(SqliteConnection c,SqliteTransaction t,long actor,long id,bool billable,string note,bool confirmOwnerException)
+ {
   if(Scalar(c,t,"SELECT submitted_by FROM work_submissions WHERE id=$i",("$i",id)) is not long owner)return "NotRecorded";
   long? exception=owner==actor?RequireOwnerException(c,t,actor,confirmOwnerException):null;
   if(Scalar(c,t,"SELECT submission_id FROM work_invalidations WHERE submission_id=$i",("$i",id))!=null)return "Invalidated";
   if(!Equals(Scalar(c,t,"SELECT decision FROM work_reviews WHERE submission_id=$i",("$i",id)),"Approved"))return "ApprovalRequired";
   if(Scalar(c,t,"SELECT classification FROM work_billing_classifications WHERE submission_id=$i",("$i",id)) is string prior)return "Already"+prior;
   var n=Validation.Text(note,1000,"Billing classification evidence",true);var state=billable?"Billable":"Nonbillable";
-  Exec(c,t,"INSERT INTO work_billing_classifications(submission_id,classification,note,classified_by,classified_utc,owner_exception_event_id) VALUES($i,$s,$n,$a,$u,$x)",("$i",id),("$s",state),("$n",n),("$a",actor),("$u",UtcNow()),("$x",exception));Audit(c,t,actor,exception.HasValue?"OwnerSelfClassify"+state:"Classify"+state,"WorkSubmission",id);t.Commit();return state;
+  Exec(c,t,"INSERT INTO work_billing_classifications(submission_id,classification,note,classified_by,classified_utc,owner_exception_event_id) VALUES($i,$s,$n,$a,$u,$x)",("$i",id),("$s",state),("$n",n),("$a",actor),("$u",UtcNow()),("$x",exception));Audit(c,t,actor,exception.HasValue?"OwnerSelfClassify"+state:"Classify"+state,"WorkSubmission",id);return state;
  }
 }

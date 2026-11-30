@@ -195,17 +195,16 @@ internal static class Program
    Check(service.ReadProjectPhases(pending.Id).Count==0&&worker.ReadMySubmissions(today,today).Any(x=>x.Id==expense&&x.Amount==150m),"task-free expense and time persist before optional planning");
    var review=new WorkReviewPage(service,host,_=>"Synthetic reviewed evidence",_=>true);host.Content=review;
    var reviewGrid=Descendants<DataGrid>(review).Single(g=>g.ItemsSource is IEnumerable<WorkReviewRow>);
-   var billingGrid=Descendants<DataGrid>(review).Single(g=>g.ItemsSource is IEnumerable<WorkBillingRow>);
    var reviewTabs=Descendants<TabControl>(review).Single();
-   var projectReviewTab=reviewTabs.Items.Cast<TabItem>().Single(x=>Equals(x.Header,"1. Review project work"));
+   var projectReviewTab=reviewTabs.Items.Cast<TabItem>().Single(x=>Equals(x.Header,"Review project work"));
+   Check(Equals(reviewGrid.Columns[0].Header,"Client billable")&&reviewGrid.Columns[0] is DataGridTemplateColumn,"review table exposes leading three-state client billing checkbox");
    foreach(var id in new[]{time,expense})
    {
     reviewTabs.SelectedItem=projectReviewTab;
-    reviewGrid.SelectedItem=reviewGrid.Items.OfType<WorkReviewRow>().Single(x=>x.Id==id);
+    var row=reviewGrid.Items.OfType<WorkReviewRow>().Single(x=>x.Id==id);Check(row.ClientBillable==null&&row.CanSelectBilling,"submitted row defaults to unclassified");
+    reviewGrid.SelectedItem=row;row.ClientBillable=true;
     Click(ButtonNamed(projectReviewTab,"Approve"));
-    Check(billingGrid.SelectedItem is WorkBillingRow selected&&selected.Id==id&&Equals((reviewTabs.SelectedItem as TabItem)?.Header,"2. Classify approved work"),"actual Approve action opens classification and selects same record");
-    Click(ButtonNamed((TabItem)reviewTabs.SelectedItem,"Billable"));
-    Check(service.ReadBillingWork(today,today,false).Single(x=>x.Id==id).Classification=="Billable","actual Billable action persists classification");
+    Check(service.ReadBillingWork(today,today,false).Single(x=>x.Id==id).Classification=="Billable"&&ReferenceEquals(reviewTabs.SelectedItem,projectReviewTab),"actual Approve saves selected billing classification without switching screens");
    }
    worker.Logout();
    var phase=service.CreateProjectPhase(pending.Id,"Design",today,today.AddDays(2));

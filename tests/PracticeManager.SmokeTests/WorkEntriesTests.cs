@@ -274,6 +274,8 @@ internal static class WorkEntriesTests
   Invalid(()=>admin.ReadEmployeeTimeReport(new(long.MaxValue,null,day,day,"All")),"employee report rejects unknown employee");
   Invalid(()=>admin.ReadEmployeeTimeReport(new(employee,null,day,day,"Other")),"employee report rejects unknown status");
   Denied(()=>worker.ReadEmployeeTimeReport(new(employee,project,day,day,"All")),"own-work access cannot read management time report");
+  var employeeSummary=EmployeeHoursSummary.From(timeDetail).Single();check(employeeSummary.ProjectHours==1.5m&&employeeSummary.OfficeHours==2m&&employeeSummary.ApprovedHours==3.5m&&employeeSummary.PendingHours==1m,"employee hours summary separates approved project and office hours from pending");
+  check(admin.PrepareEmployeeTimeReportCsv(new(employee,null,day,day,"All"),false,true).Contains("EMPLOYEE HOURS SUMMARY"),"employee summary export available");
   var timeCsv=admin.PrepareEmployeeTimeReportCsv(new(employee,project,day,day,"Approved"));
   check(timeCsv.Contains("EMPLOYEE TIME")&&timeCsv.Contains("\"90\",\"0\",\"0\",\"0\"")&&timeCsv.Contains("Record ID")&&!timeCsv.Contains("Overhead")&&!timeCsv.Contains("Billing rate"),"time export preserves filtered minutes and excludes overhead and compensation");
   check(!timeCsv.Contains("Actual work before discontinuation"),"employee export contains no work narrative");
