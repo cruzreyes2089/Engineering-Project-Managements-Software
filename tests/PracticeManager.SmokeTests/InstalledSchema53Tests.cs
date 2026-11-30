@@ -152,7 +152,9 @@ internal static class InstalledSchema53Tests
   var q54Client=q54.SaveClient(new Client(0,"","Business / Company","Synthetic configured client","","","","","","","","","","","Active"));
   var q54Proposal=q54.CreateProposalIntakeCandidate(new(q54Client,"Synthetic configured project","Synthetic site","Synthetic scope",1200m));
   var q54AdminPath=q54.ProvisionAdministrativeFolder("Proposal",q54Proposal,true)!;
-  var q54Hash=ConflictReviewTests.Issue(q54,q54Proposal,1);
+  var q54Facts=new ConflictReviewInput("Synthetic unregistered city","No","No","No","No","Synthetic current facts");
+  check(q54.RecordProposalConflictReview(q54Proposal,1,null,q54Facts,true).Disposition=="Clear","Standard proposal screening clears without jurisdiction registration");
+  var q54Hash=q54.RecordProposalIssued(q54Proposal,1);
   Refuse(()=>q54.RecordProposalDecision(q54Proposal,q54Hash,true,"No agreement"),"configured schema-54 requires signed acceptance");
   var q54Accepted=q54.AcceptProposalWithAgreement(q54Proposal,q54Hash,"Signed proposal","test.pdf","%PDF-1.7\nSynthetic configured agreement\n%%EOF"u8.ToArray(),"Synthetic review",true);
   var q54Project=q54Accepted.ProjectId!.Value;
@@ -164,7 +166,11 @@ internal static class InstalledSchema53Tests
   check(q54.ReadProjectHandoff(q54Project).State=="Pending"&&!q54.ReadProjectHandoff(q54Project).HasAuthorization,"directory creation does not authorize work");
   q54.ProvisionConfiguredFoldersAfterAcceptance(q54Project);
   check(q54.ReadConfiguredProjectFolder(q54Project)==pendingFolder&&Directory.EnumerateDirectories(Path.GetDirectoryName(pendingFolder)!).Count()==1,"accepted-project folder preparation retries without duplicate directories");
-  ConflictReviewTests.Clear(q54,q54Project);
+  check(q54.AuthorizeProjectStart(q54Project,q54Hash,q54Agreement.Id,q54Agreement.PdfHash,true,"Synthetic premature start")=="ConflictReviewRequired","folder preparation does not bypass project screening");
+  var q54Hold=q54.RecordConflictReview(q54Project,null,q54Facts with{OtherConflict="Unknown"},true);
+  check(q54Hold.Disposition=="Hold","pending project conflict hold remains effective");
+  Refuse(()=>q54.ProvisionConfiguredFoldersAfterAcceptance(q54Project),"pending folder retry refuses current project conflict hold");
+  check(q54.RecordConflictReview(q54Project,q54Hold.Id,q54Facts,true).Disposition=="Clear","fresh Standard project screening clears without jurisdiction registration");
   check(q54.AuthorizeProjectStart(q54Project,q54Hash,q54Agreement.Id,q54Agreement.PdfHash,true,"Synthetic start")=="Active","configured schema-54 authorizes project separately");
   q54.ProvisionConfiguredFoldersAfterStart(q54Project);
   var q54ProjectPath=q54.ReadConfiguredProjectFolder(q54Project)!;
