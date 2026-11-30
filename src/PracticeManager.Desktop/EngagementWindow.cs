@@ -138,7 +138,7 @@ internal sealed class EngagementPage:UserControl
  {
   var x=proposals.SelectedItem as ProposalSummary;
   edit.IsEnabled=x?.State=="Draft"&&service.Can("Engagements.Edit");issue.IsEnabled=false;
-  accept.IsEnabled=x?.State=="Issued"&&service.Can("Engagements.Accept")&&service.Can("Projects.View");
+  accept.IsEnabled=x?.State=="Issued"&&service.Can("Engagements.Accept")&&service.Can("Projects.View")&&(!service.SupportsProposalIntake||(service.Can("Agreements.Record")&&service.Can("Agreements.View")));
   reject.IsEnabled=x?.State=="Issued"&&service.Can("Engagements.Accept");snapshot.IsEnabled=x!=null&&x.State!="Draft";
   nextStep.Text=x?.State switch
   {
@@ -213,14 +213,38 @@ internal sealed class EngagementPage:UserControl
   var x=Selected();var p=new StackPanel{Margin=new Thickness(16),MaxWidth=650,HorizontalAlignment=HorizontalAlignment.Left};
   p.Children.Add(new TextBlock{Text=accepted?"Record acceptance / create project":"Record rejection",FontSize=22,FontWeight=FontWeights.SemiBold});
   p.Children.Add(new TextBlock{Text="Record the source of the client's decision. Acceptance creates a pending project, not permission to start work.",TextWrapping=TextWrapping.Wrap});
-  var note=new TextBox{AcceptsReturn=true,MaxLength=1000,Height=100,TextWrapping=TextWrapping.Wrap};p.Children.Add(note);
+  var requiresAgreement=accepted&&service.SupportsProposalIntake;
+  var documentType=new ComboBox{ItemsSource=new[]{"Signed proposal","Executed professional services agreement"},SelectedIndex=0};
+  var file=new TextBox{IsReadOnly=true};string? selectedFile=null;
+  var reviewed=new CheckBox{Content="I reviewed signatures, parties and terms against the current issued revision."};
+  if(requiresAgreement)
+  {
+   p.Children.Add(new TextBlock{Text="Attach one signed document (PDF). A signed proposal OR executed professional services agreement is sufficient.",TextWrapping=TextWrapping.Wrap});
+   p.Children.Add(documentType);p.Children.Add(file);
+   var browse=new Button{Content="Select signed PDF",HorizontalAlignment=HorizontalAlignment.Left};
+   browse.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFileDialog{Filter="PDF documents|*.pdf",CheckFileExists=true};if(picker.ShowDialog(owner)==true){selectedFile=picker.FileName;file.Text=Path.GetFileName(selectedFile);reviewed.IsChecked=false;}};
+   p.Children.Add(browse);p.Children.Add(reviewed);
+  }
+  p.Children.Add(new TextBlock{Text="Decision / review comments"});
+  var note=new TextBox{AcceptsReturn=true,MaxLength=requiresAgreement?900:1000,Height=100,TextWrapping=TextWrapping.Wrap};p.Children.Add(note);
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var bar=new WrapPanel();var button=new Button{Content=accepted?"Confirm acceptance and create project":"Confirm rejection"};bar.Children.Add(button);WorkWindowFields.Button(bar,"Cancel",ReturnToProposals);p.Children.Add(bar);p.Children.Add(feedback);
   button.Click+=(_,_)=>{try
   {
-   var result=service.RecordProposalDecision(x.Id,x.SnapshotHash??"",accepted,note.Text);
+   ProposalDecision result;
+   if(requiresAgreement)
+   {
+    if(selectedFile==null||reviewed.IsChecked!=true||documentType.SelectedItem is not string type)throw new ArgumentException("Select the signed PDF and confirm your review.");
+    var source=LocalStoragePath.FilePath(selectedFile,mustExist:true);
+    using var stream=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read);
+    if(stream.Length is <8 or >10485760)throw new ArgumentException("Select a PDF up to 10 MB.");
+    var bytes=new byte[(int)stream.Length];
+    try{stream.ReadExactly(bytes);if(stream.ReadByte()!=-1)throw new ArgumentException("File changed. Review again.");result=service.AcceptProposalWithAgreement(x.Id,x.SnapshotHash??"",type,Path.GetFileName(source),bytes,note.Text,true);}
+    finally{CryptographicOperations.ZeroMemory(bytes);}
+   }
+   else result=service.RecordProposalDecision(x.Id,x.SnapshotHash??"",accepted,note.Text);
    if(result.Outcome is not ("Accepted" or "AlreadyAccepted" or "Rejected")){feedback.Text=result.Outcome;return;}
    ReturnToProposals();
-   if(accepted&&result.ProjectId.HasValue&&projectTab!=null){search.Clear();projectState.SelectedIndex=0;Refresh();projects.SelectedItem=(projects.ItemsSource as IEnumerable<PendingProject>)?.FirstOrDefault(row=>row.Id==result.ProjectId.Value);tabs.SelectedItem=projectTab;status.Text="Project created. Select Open project to review agreement and start requirements."+AutomaticAdministrativeFolder("Project",result.ProjectId.Value);}
+   if(accepted&&result.ProjectId.HasValue&&projectTab!=null){search.Clear();projectState.SelectedIndex=0;Refresh();projects.SelectedItem=(projects.ItemsSource as IEnumerable<PendingProject>)?.FirstOrDefault(row=>row.Id==result.ProjectId.Value);tabs.SelectedItem=projectTab;status.Text=(requiresAgreement?"Project created with reviewed signed agreement. Open project to complete start requirements.":"Project created. Select Open project to review agreement and start requirements.")+AutomaticAdministrativeFolder("Project",result.ProjectId.Value);}
   }catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Decision failed; return to list and refresh before retrying.";}};
   ShowProposalTask(new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
  }
