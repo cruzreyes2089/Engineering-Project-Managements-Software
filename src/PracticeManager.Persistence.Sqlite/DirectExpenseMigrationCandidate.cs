@@ -33,7 +33,7 @@ internal static class DirectExpenseMigrationCandidate
  }
  internal static void Verify(SqliteConnection c,SqliteTransaction t,int expectedApplicationId=0)
  {
-  if(Count(c,t,"PRAGMA user_version")!=Version||expectedApplicationId is not (0 or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId)||Count(c,t,"PRAGMA application_id")!=expectedApplicationId||Count(c,t,"PRAGMA foreign_keys")!=1)throw new ArgumentException("Disposable or detached schema-54 fixture required.");
+  if(Count(c,t,"PRAGMA user_version")!=Version||expectedApplicationId is not (0 or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId or ProductionWorkspaceIdentityCandidate.ApplicationId)||Count(c,t,"PRAGMA application_id")!=expectedApplicationId||Count(c,t,"PRAGMA foreign_keys")!=1)throw new ArgumentException("Disposable or detached schema-54 fixture required.");
   DirectWorkLedgerMigrationCandidate.VerifyExpenseRehearsal(c,t,expectedApplicationId);
   WeeklyDraftSchemaCandidate.Verify(c,t);
  }
