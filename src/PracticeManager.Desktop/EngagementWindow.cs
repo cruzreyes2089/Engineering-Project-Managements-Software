@@ -73,7 +73,7 @@ internal sealed class EngagementPage:UserControl
   var folderTemplate=new Button{Content="Preview folder template",Margin=new Thickness(2)};folderTemplate.Click+=(_,_)=>Run(()=>new ProjectFolderTemplateWindow(){Owner=owner}.ShowDialog());if(!service.IsProductionAcceptance)actions.Children.Add(folderTemplate);
   var folderPath=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(2,4,2,4)};
   var openFolder=new Button{Content="Open project folder",Margin=new Thickness(2),IsEnabled=false};
-  var createFolder=new Button{Content="Create project folders",Margin=new Thickness(2),IsEnabled=false};
+  var createFolder=new Button{Content="Folder settings",Margin=new Thickness(2),IsEnabled=false,Visibility=Visibility.Collapsed};
   if(service.IsProductionAcceptance)
   {
    actions.Children.Add(openFolder);
@@ -83,12 +83,13 @@ internal sealed class EngagementPage:UserControl
   }
   void UpdateFolder()
   {
-   openFolder.IsEnabled=createFolder.IsEnabled=false;folderPath.Text="";
+   openFolder.IsEnabled=createFolder.IsEnabled=false;createFolder.Visibility=Visibility.Collapsed;folderPath.Text="";
    if(!service.IsProductionAcceptance||projects.SelectedItem is not PendingProject p)return;
    try{
     var path=service.ReadConfiguredProjectFolder(p.Id);folderPath.Text=path==null?(p.State=="Pending"?"Engineering folder will be created after project start is authorized.":"Project folder not created."): "Project folder: "+path;
     openFolder.IsEnabled=path!=null;
     createFolder.IsEnabled=service.Can("Projects.Setup")&&p.State=="Active"&&p.ConflictStatus=="Clear";
+    createFolder.Content=path==null?"Complete folder setup":"Folder settings";createFolder.Visibility=createFolder.IsEnabled?Visibility.Visible:Visibility.Collapsed;
    }catch(UnauthorizedAccessException){folderPath.Text="Project folder access denied.";}catch(Exception){folderPath.Text="Project folder unavailable; review storage configuration.";}
   }
   var quality=new Button{Content="QA/QC and scope",Margin=new Thickness(2),IsEnabled=service.Can("QA.View")};
@@ -120,7 +121,7 @@ internal sealed class EngagementPage:UserControl
  string AutomaticAdministrativeFolder(string kind,long id)
  {
   if(!service.IsProductionAcceptance||!service.Can("Administration.Manage"))return "";
-  try{return service.ProvisionAdministrativeFolder(kind,id,true)==null?"":" Administrative folder ready.";}
+  try{var settings=service.ReadConfiguredFolderPreferences();if(!settings.AutomaticAdministrativeFolders)return "";if(settings.AdministrativeRoot==null)return " Record saved; configure the administrative storage location in Company & backups.";return service.ProvisionAdministrativeFolder(kind,id,true)==null?" Record saved; administrative folder setup unavailable.":" Administrative folder ready.";}
   catch(Exception){return " Record saved; administrative folder setup needs attention. Use Open / create administrative folder to retry.";}
  }
  void Run(Action action){try{action();}catch(UnauthorizedAccessException){status.Text="Access denied.";}catch(ArgumentException e){status.Text=e.Message;}catch(Exception){status.Text="Operation failed. Refresh before retrying.";}}
