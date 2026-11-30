@@ -33,6 +33,16 @@ internal static class AccountingMarkerTests
    check((await s.EnrollOrVerifyMarkerAsync(false)).Success,"marker reverified after replacement");
   },3,responseFor:req=>Reply(req,id));
   var probe=new ManagerDesktopProbe();
+  check((await probe.QualifySyntheticConnectionAsync("http://127.0.0.1:1/api2",token,Guid.Empty)).Outcome=="InvalidMarker","qualification rejects empty expected marker before network");
+  var qualificationRequests=new List<string>();
+  await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+   var result=await probe.QualifySyntheticConnectionAsync(url,token,id);
+   check(result.Success&&result.MarkerKey==null&&result.SchemaSummary==null,"qualification returns status only for exact synthetic marker");
+   check(qualificationRequests.Count==3&&qualificationRequests[0].StartsWith("GET /api2/text-custom-fields?")&&qualificationRequests[1].StartsWith("GET /api2/customers?skip=0&pageSize=2")&&qualificationRequests[2].StartsWith("GET /api2/text-custom-fields?"),"qualification uses bounded GETs bracketed by marker checks");
+  },3,qualificationRequests.Add,req=>Reply(req,id));
+  await AccountingProbeTests.WithServer(200,Marker(other),async(url,_)=>check((await probe.QualifySyntheticConnectionAsync(url,token,id)).Outcome=="MarkerMismatch","qualification rejects wrong initial marker"));
+  var markerReads=0;
+  await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>check((await probe.QualifySyntheticConnectionAsync(url,token,id)).Outcome=="MarkerMismatch","qualification rejects marker changed during diagnostic"),3,responseFor:req=>req.StartsWith("GET /api2/text-custom-fields?")?Marker(++markerReads==1?id:other):"{\"customers\":[]}");
   await AccountingProbeTests.WithServer(200,Envelope(),async(url,_)=>check((await probe.FindMarkerAsync(url,token,name)).Outcome=="MarkerMissing","missing marker rejected"));
   await AccountingProbeTests.WithServer(200,Envelope(new{key=id,name},new{key=other,name}),async(url,_)=>check((await probe.FindMarkerAsync(url,token,name)).Outcome=="MarkerAmbiguous","duplicate marker rejected"));
   await AccountingProbeTests.WithServer(200,Envelope(new{key="bad",name}),async(url,_)=>check((await probe.FindMarkerAsync(url,token,name)).Outcome=="InvalidMarkerResponse","malformed key rejected"));
