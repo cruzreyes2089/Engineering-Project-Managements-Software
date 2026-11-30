@@ -48,6 +48,7 @@ public sealed class ProductionStorageBoundary
     Path.Combine(profile,"CRC Practice Manager BUDGET ACCEPTANCE"),
     Path.Combine(profile,"CRC Practice Manager DOCUMENT ACCEPTANCE"),
     Path.Combine(profile,"CRC Practice Manager INTEGRATED ACCEPTANCE"),
+    Path.Combine(profile,"CRC Practice Manager CONFIGURED ACCEPTANCE 54"),
     Path.Combine(profile,"CRC Practice Manager PRODUCTION ACCEPTANCE"),
     Path.Combine(profile,"CRC Practice Manager WORKSPACE"),
     Path.Combine(profile,"CRC Practice Manager WORKSPACE ACCEPTANCE"),
