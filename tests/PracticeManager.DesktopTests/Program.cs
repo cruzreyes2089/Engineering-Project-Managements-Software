@@ -84,14 +84,22 @@ internal static class Program
    decision.SelectedItem="No known conflict";
    var confirmation=Descendants<CheckBox>(screening).Single(c=>c.Content?.ToString()?.StartsWith("I reviewed the current facts")==true);
    confirmation.IsChecked=true;
-   Click(ButtonNamed(screening,"Save screening"));
-   Check(service.ReadProposalConflictStatus(proposal.Id,proposal.Revision)=="Clear"&&service.ReadJurisdictionPolicy().Count==0,"actual Standard Save screening clears without separate jurisdiction policy");
-   var done=ButtonNamed(screening,"Done — return to proposal");
-   Check(done.IsEnabled,"ordinary screening enables Done");
+   Click(ButtonNamed(screening,"Save for later"));
+   Check(service.ReadProposalConflictStatus(proposal.Id,proposal.Revision)=="NotReviewed","save for later never grants clearance");
+   Click(ButtonNamed(page,"Conflict review"));
+   screening=Descendants<ConflictReviewPanel>(page).Single();
+   policy=Descendants<Expander>(screening).Single(e=>e.Header?.ToString()?.StartsWith("Advanced: jurisdiction")==true);
+   decision=Descendants<ComboBox>(screening).Single(c=>c.Items.Cast<object>().Any(i=>Equals(i,"No known conflict")));
+   Check(Equals(decision.SelectedItem,"No known conflict"),"screening draft decision restored");
+   confirmation=Descendants<CheckBox>(screening).Single(c=>c.Content?.ToString()?.StartsWith("I reviewed the current facts")==true);
+   Check(confirmation.IsChecked!=true,"restored draft requires fresh attestation");
+   confirmation.IsChecked=true;
+   var done=ButtonNamed(screening,"Done — save and complete");
    policy.IsExpanded=true;
    Click(ButtonNamed(screening,"Save jurisdiction policy"));
-   Check(done.IsEnabled,"optional policy validation does not disable previously saved screening");
+   Check(done.IsEnabled,"optional policy validation does not disable completion");
    Click(done);
+   Check(service.ReadProposalConflictStatus(proposal.Id,proposal.Revision)=="Clear"&&service.ReadJurisdictionPolicy().Count==0,"actual Done records Standard review and returns to proposal");
    Check(ButtonNamed(page,"Issue proposal").IsEnabled,"clear screening enables issue action");
    // Only native confirmation dialog is bypassed here; use the same checked service operation.
    var hash=service.RecordProposalIssued(proposal.Id,proposal.Revision);page.RefreshPage();

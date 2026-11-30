@@ -29,7 +29,7 @@ internal sealed class InvoicePreparationPage:UserControl
  {
   this.service=service;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var h=new StackPanel();h.Children.Add(new TextBlock{Text="Invoice drafts",FontSize=24,FontWeight=FontWeights.SemiBold});h.Children.Add(new TextBlock{Text="Prepare and review draft invoices here. Issue invoices and record payments in Manager.",TextWrapping=TextWrapping.Wrap});h.Children.Add(status);DockPanel.SetDock(h,Dock.Top);root.Children.Add(h);var tabs=new TabControl();
-  if(ratesOnly){if(!service.Can("Billing.Rates"))throw new UnauthorizedAccessException();root.Children.Remove(h);root.Children.Remove(tabs);root.Children.Add(BuildRates());Content=root;return;}
+  if(ratesOnly){if(!service.Can("Billing.Rates"))throw new UnauthorizedAccessException();h.Children.Clear();h.Children.Add(new TextBlock{Text="Restricted employee billing and labor cost rates",FontSize=20,FontWeight=FontWeights.SemiBold});h.Children.Add(status);root.Children.Add(BuildRates());Content=root;return;}
   if(service.Can("Billing.Invoices.View"))tabs.Items.Add(new TabItem{Header="Invoice drafts",Content=BuildInvoices()});
   if(service.Can("Billing.Rates"))tabs.Items.Add(new TabItem{Header="Restricted employee rates",Content=BuildRates()});
   root.Children.Add(tabs);Content=root;

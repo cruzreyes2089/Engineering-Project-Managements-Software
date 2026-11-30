@@ -29,7 +29,11 @@ internal static class ConflictReviewTests
   check(s.ReadInitialScreeningConfirmation(quickProject)==null,"quick confirmation only first review");
   var draftInput=new ProposalInput(c,"Pre-engagement","Site","Scope",50m);var draft=s.CreateProposal(draftInput);
   Invalid(()=>s.RecordProposalIssued(draft,1),"proposal issue requires pre-engagement review");
+  s.SaveConflictScreeningDraft(draft,1,null,null,input with{Evidence="Unfinished draft"});
+  check(s.ReadConflictScreeningDraft(draft,1)?.Evidence=="Unfinished draft"&&s.ReadProposalConflictHistory(draft).Count==0,"saved screening draft is separate from official review");
+  Invalid(()=>s.RecordProposalIssued(draft,1),"saved screening draft cannot authorize issue");
   var blocked=s.RecordProposalConflictReview(draft,1,null,input with{OtherConflict="Unknown"},true);
+  check(s.ReadConflictScreeningDraft(draft,1)==null,"completed review supersedes earlier draft");
   Invalid(()=>s.RecordProposalIssued(draft,1),"unresolved proposal conflict blocks issue");
   var pre=s.RecordProposalConflictReview(draft,1,blocked.Id,input,true);
   check(s.ReadProposalConflictStatus(draft,1)=="Clear","proposal review clears exact draft");

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using PracticeManager.Persistence;
+using PracticeManager.Core;
 namespace PracticeManager.Desktop;
 internal static class ProjectPickerFilters
 {
