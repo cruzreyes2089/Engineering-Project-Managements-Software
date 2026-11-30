@@ -20,7 +20,7 @@ public sealed partial class LocalPractice
   {
    using var c=Open();using var t=c.BeginTransaction(deferred:true);
    var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
-   if(schema==DirectExpenseMigrationCandidate.Version){if(productionFixtureLayout!=null)return false;RequireWeeklyDraftCandidate(c,t);return true;}
+   if(schema==DirectExpenseMigrationCandidate.Version){if(productionFixtureLayout!=null&&!qualifiedSchema54)return false;RequireWeeklyDraftCandidate(c,t);return true;}
    if((productionFixtureLayout!=null&&!qualifiedSchema53)||schema is not (DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version))return false;
    RequireDirectLedgerCandidate(c,t);return true;
   }
