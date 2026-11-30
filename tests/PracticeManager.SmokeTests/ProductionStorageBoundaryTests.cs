@@ -274,6 +274,33 @@ internal static class ProductionStorageBoundaryTests
    // Keep nested acceptance + recovery staging fixture paths within SQLite's
    // ordinary Windows path budget. Long-path support is not assumed.
    // Fixed-profile startup is exercised only under disposable roots.
+   // Separate unused first-run fixture for the owner's initial path correction.
+   var correctionProfile=Directory.CreateDirectory(Path.Combine(parent,"pc")).FullName;
+   var correctionProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"pc-projects"));
+   var correctionBackups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"pc-backups"));
+   var correction=ProductionWorkspaceStartupCandidate.CreateNew(correctionProfile,correctionProjects,correctionBackups).Service;
+   correction.BootstrapConfiguredFirm("Synthetic storage correction","owner",pw,"QA","Standard");
+   check(correction.Login("owner",pw),"unused initial storage correction fixture authenticated");
+   var childRoot=Path.Combine(correctionProjects,"Engineering");
+   Refuse(()=>correction.ReviewNewProjectStorageRoot(correctionBackups),"unused root cannot overlap backup");
+   var forbidden=Path.Combine(correctionProfile,"CRC Practice Manager INTEGRATED ACCEPTANCE");
+   Refuse(()=>correction.ReviewNewProjectStorageRoot(forbidden),"proposed production location cannot use integrated acceptance namespace");
+   File.WriteAllText(Path.Combine(correctionProjects,"preserve.txt"),"preserve");
+   Refuse(()=>correction.ReviewNewProjectStorageRoot(childRoot),"nested initial correction refuses existing file content");
+   File.Delete(Path.Combine(correctionProjects,"preserve.txt")); // synthetic fixture only
+   check(correction.ReviewNewProjectStorageRoot(childRoot).ProposedRoot==childRoot&&!Directory.Exists(childRoot),"unused nested root preflight is read-only");
+   Refuse(()=>correction.ChangeConfiguredEngineeringRoot(0,childRoot,false),"new directory creation requires confirmation");
+   check(!Directory.Exists(childRoot),"unconfirmed save creates nothing");
+   var corrected=correction.ChangeConfiguredEngineeringRoot(0,childRoot,true);
+   check(corrected.EngineeringRoot==childRoot&&Directory.Exists(childRoot)&&WorkspaceConfidentiality.HasRestrictedDirectoryAcl(childRoot)&&correction.ReadConfiguredProjectRoot()==childRoot,"confirmed unused child root is created safely and recorded");
+   Refuse(()=>correction.ReviewNewProjectStorageRoot(correctionProjects),"second overlapping root change is refused");
+   var missingAdmin=Path.Combine(parent,"pc-admin");
+   var adminCreated=correction.SaveAdministrativeFolderSettings(corrected.Revision,missingAdmin,true);
+   check(adminCreated.AdministrativeRoot==missingAdmin&&WorkspaceConfidentiality.HasRestrictedDirectoryAcl(missingAdmin),"administrative settings safely create new dedicated directory");
+   correction.Logout();
+   var correctedReopen=ProductionWorkspaceStartupCandidate.Reopen(correctionProfile).Service;
+   check(correctedReopen.Login("owner",pw)&&correctedReopen.ReadConfiguredProjectRoot()==childRoot&&correctedReopen.ReadConfiguredFolderPreferences().AdministrativeRoot==missingAdmin,"initial path correction and administrative root persist after restart");
+   correctedReopen.Logout();
    var startupProfile=Directory.CreateDirectory(Path.Combine(parent,"ps")).FullName;
    var startupProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"ps-projects"));
    var startupBackups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"ps-backups"));
