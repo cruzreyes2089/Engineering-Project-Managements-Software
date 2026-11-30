@@ -25,10 +25,11 @@ internal sealed class InvoicePreparationPage:UserControl
  readonly DatePicker issue=new(){SelectedDate=DateTime.Today},due=new(){SelectedDate=DateTime.Today.AddDays(30)};
  readonly TextBlock policyText=new(){TextWrapping=TextWrapping.Wrap};
  readonly Dictionary<string,Button> actions=new();bool hasPolicy,canEdit,canApprove,canExport,canCompare;BillingPolicy? loadedPolicy;
- public InvoicePreparationPage(LocalPractice service,Window owner)
+ public InvoicePreparationPage(LocalPractice service,Window owner,bool ratesOnly=false)
  {
   this.service=service;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var h=new StackPanel();h.Children.Add(new TextBlock{Text="Invoice drafts",FontSize=24,FontWeight=FontWeights.SemiBold});h.Children.Add(new TextBlock{Text="Prepare and review draft invoices here. Issue invoices and record payments in Manager.",TextWrapping=TextWrapping.Wrap});h.Children.Add(status);DockPanel.SetDock(h,Dock.Top);root.Children.Add(h);var tabs=new TabControl();
+  if(ratesOnly){if(!service.Can("Billing.Rates"))throw new UnauthorizedAccessException();root.Children.Remove(h);root.Children.Remove(tabs);root.Children.Add(BuildRates());Content=root;return;}
   if(service.Can("Billing.Invoices.View"))tabs.Items.Add(new TabItem{Header="Invoice drafts",Content=BuildInvoices()});
   if(service.Can("Billing.Rates"))tabs.Items.Add(new TabItem{Header="Restricted employee rates",Content=BuildRates()});
   root.Children.Add(tabs);Content=root;
@@ -38,7 +39,7 @@ internal sealed class InvoicePreparationPage:UserControl
  long Employee()=>employees.SelectedItem is EmployeeRecord e?e.Id:throw new ArgumentException("Select employee.");
  UIElement BuildInvoices()
  {
-  var p=new DockPanel();var head=new StackPanel();projects.ItemsSource=service.SearchPendingProjects().Where(x=>x.State is "Active" or "OperationalClosed").ToArray();canEdit=service.Can("Billing.Invoices.Edit");canApprove=service.Can("Billing.Invoices.Approve");canExport=service.Can("Billing.Invoices.Export");canCompare=service.CanCompareInvoiceCandidate();head.Children.Add(new TextBlock{Text="Project"});head.Children.Add(projects);head.Children.Add(policyText);var bar=new WrapPanel();bar.Children.Add(new TextBlock{Text="Draft date"});bar.Children.Add(issue);bar.Children.Add(new TextBlock{Text="Due date"});bar.Children.Add(due);
+  var p=new DockPanel();var head=new StackPanel();head.Children.Add(ProjectPickerFilters.Build(service,projects,true,message=>status.Text=message));canEdit=service.Can("Billing.Invoices.Edit");canApprove=service.Can("Billing.Invoices.Approve");canExport=service.Can("Billing.Invoices.Export");canCompare=service.CanCompareInvoiceCandidate();head.Children.Add(new TextBlock{Text="Project"});head.Children.Add(projects);head.Children.Add(policyText);var bar=new WrapPanel();bar.Children.Add(new TextBlock{Text="Draft date"});bar.Children.Add(issue);bar.Children.Add(new TextBlock{Text="Due date"});bar.Children.Add(due);
   void Add(WrapPanel panel,string key,string label,Action action){var b=new Button{Content=label,Margin=new Thickness(2),IsEnabled=false};b.Click+=(_,_)=>Run(action);panel.Children.Add(b);actions.Add(key,b);}
   Add(bar,"policy","Set billing terms",Policy);WorkWindowFields.Button(bar,"Refresh",()=>Run(RefreshInvoices));Add(bar,"create","New draft",Create);Add(bar,"view","View draft",ViewDraft);Add(bar,"approve","Approve",()=>Decide(true));Add(bar,"export","Export CSV",Export);head.Children.Add(bar);
   var extra=new WrapPanel();Add(extra,"cancel","Cancel unsent draft",()=>Decide(false));Add(extra,"hold","Place on hold",Hold);Add(extra,"history","Hold history",HoldEvidence);Add(extra,"release","Release hold",ReleaseHold);
@@ -47,7 +48,7 @@ internal sealed class InvoicePreparationPage:UserControl
   Add(extra,"documents","Review copy history",()=>{var d=Selected();var project=Project();new ReviewDocumentHistoryWindow(()=>service.ReadInvoiceReviewDocuments(project,d.Id),r=>service.RetrieveInvoiceReviewDocument(project,d.Id,r.Id,r.Sha256)){Owner=owner}.ShowDialog();});
   head.Children.Add(new Expander{Header="Other invoice actions",Content=extra,IsExpanded=false});
   DockPanel.SetDock(head,Dock.Top);p.Children.Add(head);
-  candidates.SelectionMode=DataGridSelectionMode.Extended;WorkWindowFields.Columns(candidates,("Source","SourceId"),("Date","Date"),("Employee","Employee"),("Kind","Kind"),("Description","Description"),("Minutes","Minutes"),("Bill rate USD/h","BillingRate"),("Line USD","Amount"),("Status","Status"));candidates.Columns[0].Visibility=Visibility.Collapsed;
+  candidates.SelectionMode=DataGridSelectionMode.Extended;WorkWindowFields.Columns(candidates,("Source","SourceId"),("Date","Date"),("Employee","Employee"),("Kind","Kind"),("Description","Description"),("Hours","Hours"),("Bill rate USD/h","BillingRate"),("Line USD","Amount"),("Status","Status"));candidates.Columns[0].Visibility=Visibility.Collapsed;
   WorkWindowFields.Columns(drafts,("Draft","Number"),("Date","InvoiceDate"),("Due","DueDate"),("Total USD","Total"),("State","State"),("Reconciliation hold","ReconciliationHold"));
   var split=new Grid();split.RowDefinitions.Add(new RowDefinition());split.RowDefinitions.Add(new RowDefinition());Grid.SetRow(candidates,0);Grid.SetRow(drafts,1);split.Children.Add(candidates);split.Children.Add(drafts);p.Children.Add(split);projects.SelectionChanged+=(_,_)=>Run(RefreshInvoices);drafts.SelectionChanged+=(_,_)=>UpdateActions();candidates.SelectionChanged+=(_,_)=>UpdateActions();issue.SelectedDateChanged+=(_,_)=>{candidates.ItemsSource=null;hasPolicy=false;UpdateActions();status.Text="Refresh for the new draft date.";};due.SelectedDateChanged+=(_,_)=>UpdateActions();UpdateActions();return p;
  }
@@ -61,14 +62,19 @@ internal sealed class InvoicePreparationPage:UserControl
  }
  static TextBox Field(StackPanel panel,string label,string value=""){panel.Children.Add(new TextBlock{Text=label});var x=new TextBox{Text=value,MaxLength=1000};panel.Children.Add(x);return x;}
  static decimal Money(TextBox box)=>decimal.TryParse(box.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var d)?d:throw new ArgumentException("Enter USD amount as 1200.00.");
- bool Dialog(string title,StackPanel panel,Action save)
+ bool Dialog(string title,StackPanel panel,Action save)=>ShowEditor(owner,title,panel,save);
+ static bool ShowEditor(Window owner,string title,StackPanel panel,Action save)
  {
   var w=new Window{Owner=owner,Title=title,Width=540,Height=540,WindowStartupLocation=WindowStartupLocation.CenterOwner};var b=new Button{Content="Confirm"};panel.Children.Add(b);w.Content=new ScrollViewer{Content=panel};b.Click+=(_,_)=>{try{save();w.DialogResult=true;}catch(ArgumentException e){MessageBox.Show(w,e.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Operation failed; verify history before retrying.");}};return w.ShowDialog()==true;
  }
  void AfterInvoiceSave(string message){try{RefreshInvoices();status.Text=message;}catch(Exception){hasPolicy=false;loadedPolicy=null;policyText.Text="";candidates.ItemsSource=drafts.ItemsSource=null;status.Text=message+" Refresh failed; reload before another action.";}}
  void Policy()
  {
-  var project=Project();if(service.ReadBillingPolicy(project)!=null)throw new ArgumentException("Policy already recorded.");
+  if(EditBillingPolicy(service,owner,Project()))AfterInvoiceSave("Billing terms recorded.");
+ }
+ internal static bool EditBillingPolicy(LocalPractice service,Window owner,long project)
+ {
+  if(service.ReadBillingPolicy(project)!=null)throw new ArgumentException("Policy already recorded.");
   var accepted=service.ReadAcceptedBillingFee(project);var acceptedText=accepted.ToString("0.00",CultureInfo.InvariantCulture);
   var p=new StackPanel{Margin=new Thickness(16)};p.Children.Add(new TextBlock{Text=$"Accepted proposal: {accepted:C2}. Confirm terms against the signed agreement. This does not amend it.",TextWrapping=TextWrapping.Wrap});
   p.Children.Add(new TextBlock{Text="Billing method"});var mode=new ComboBox{ItemsSource=new[]{new KeyValuePair<string,string>("FixedFee","Fixed fee"),new KeyValuePair<string,string>("Hourly","Hourly"),new KeyValuePair<string,string>("Hybrid","Hybrid")},DisplayMemberPath="Value",SelectedValuePath="Key",SelectedIndex=0};p.Children.Add(mode);
@@ -76,14 +82,14 @@ internal sealed class InvoicePreparationPage:UserControl
   var expense=new CheckBox{Content="Agreement permits separate expense charges"};p.Children.Add(expense);var note=Field(p,"Signed agreement reference / review note");
   void UpdateMode(){var key=(string)mode.SelectedValue;fixedLimit.IsReadOnly=key!="Hybrid";fixedLimit.Text=key=="Hourly"?"0":key=="FixedFee"?acceptedText:"";}mode.SelectionChanged+=(_,_)=>UpdateMode();UpdateMode();
   void UpdateCap(){total.IsEnabled=uncapped.IsChecked!=true;if(!total.IsEnabled)total.Clear();}uncapped.Checked+=(_,_)=>UpdateCap();uncapped.Unchecked+=(_,_)=>UpdateCap();
-  if(Dialog("Set billing terms",p,()=>{var key=(string)mode.SelectedValue;decimal? cap=uncapped.IsChecked==true?null:Money(total);service.RecordBillingPolicy(new(project,key,Money(fixedLimit),cap,expense.IsChecked==true,note.Text));}))AfterInvoiceSave("Billing terms recorded.");
+  return ShowEditor(owner,"Set billing terms",p,()=>{var key=(string)mode.SelectedValue;decimal? cap=uncapped.IsChecked==true?null:Money(total);service.RecordBillingPolicy(new(project,key,Money(fixedLimit),cap,expense.IsChecked==true,note.Text));});
  }
  void Create()
  {
   var project=Project();var date=WorkWindowFields.Day(issue);var deadline=WorkWindowFields.Day(due);var policy=service.ReadBillingPolicy(project)??throw new ArgumentException("Set billing terms first.");var ids=candidates.SelectedItems.Cast<InvoiceCandidate>().Select(x=>x.SourceId).ToArray();var p=new StackPanel{Margin=new Thickness(16)};p.Children.Add(new TextBlock{Text=$"{ids.Length} selected work sources. Optional fixed-fee line. Review selection before recording.",TextWrapping=TextWrapping.Wrap});var description=Field(p,"Fixed-fee description (optional)");var amount=Field(p,"Fixed-fee USD amount (optional)");if(policy.Mode=="Hourly"){description.IsEnabled=amount.IsEnabled=false;}var key=Guid.NewGuid();if(Dialog("Create internal draft",p,()=>{IReadOnlyList<FixedFeeInput> fees=policy.Mode=="Hourly"||string.IsNullOrWhiteSpace(amount.Text)?Array.Empty<FixedFeeInput>():new[]{new FixedFeeInput(description.Text,Money(amount))};service.CreateInvoiceDraft(new(key,project,date,deadline,fees,ids));}))AfterInvoiceSave("Internal draft saved.");
  }
  InvoiceDraftSummary Selected()=>drafts.SelectedItem as InvoiceDraftSummary??throw new ArgumentException("Select draft.");
- void ViewDraft(){var d=Selected();var detail=service.ReadInvoiceDraft(Project(),d.Id);var g=WorkWindowFields.Grid();WorkWindowFields.Columns(g,("Kind","Kind"),("Description","Description"),("Minutes","Minutes"),("Rate","BillingRate"),("Amount","Amount"));g.ItemsSource=detail.Lines;new Window{Owner=owner,Title=$"{d.Number} — {d.State}{(detail.Summary.ReconciliationHold?" — HOLD":"")} — {d.Total:C2}",Width=820,Height=440,Content=g,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();}
+ void ViewDraft(){var d=Selected();var detail=service.ReadInvoiceDraft(Project(),d.Id);var g=WorkWindowFields.Grid();WorkWindowFields.Columns(g,("Kind","Kind"),("Description","Description"),("Hours","Hours"),("Rate","BillingRate"),("Amount","Amount"));g.ItemsSource=detail.Lines;new Window{Owner=owner,Title=$"{d.Number} — {d.State}{(detail.Summary.ReconciliationHold?" — HOLD":"")} — {d.Total:C2}",Width=820,Height=440,Content=g,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();}
  void Decide(bool yes){var d=Selected();var project=Project();var own=yes&&service.InvoiceApprovalRequiresOwnerConfirmation(project,d.Id,d.PayloadHash);var note=WorkWindowFields.Note(owner,own?"Owner self-approval justification (no posting)":yes?"Approve internal draft (no posting)":"Cancel unsent draft");if(note==null)return;if(own&&MessageBox.Show(owner,"You created this draft. Explicitly approve it under the enabled single-owner exception? This is not external invoice issuance.","Owner exception",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;var result=service.DecideInvoiceDraft(project,d.Id,d.PayloadHash,yes,note,own);AfterInvoiceSave(result+".");}
  void Hold()
  {

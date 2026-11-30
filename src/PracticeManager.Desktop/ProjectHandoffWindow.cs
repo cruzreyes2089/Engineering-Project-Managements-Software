@@ -12,6 +12,8 @@ internal sealed class ProjectHandoffWindow:Window
  readonly TextBlock summary=new(){TextWrapping=TextWrapping.Wrap};
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap},nextStep=new(){TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold},clientSummary=new(){TextWrapping=TextWrapping.Wrap};
  readonly StackPanel setupHome=new(),quickScreening=new();
+ readonly Button billingTerms=new(){Content="Review billing terms",IsEnabled=false};
+ readonly TextBlock billingStatus=new(){TextWrapping=TextWrapping.Wrap};
  readonly ContentControl screeningBody=new();
  readonly CheckBox unchanged=new(){Content="I confirm the prior four No answers remain accurate and known participants introduce no new conflict."};
  readonly TextBlock priorReview=new(){TextWrapping=TextWrapping.Wrap};
@@ -42,6 +44,7 @@ internal sealed class ProjectHandoffWindow:Window
   var parties=new Button{Content="View client and project contacts",IsEnabled=service.Can("Contacts.View")};parties.Click+=(_,_)=>Run(()=>{new ProjectPartiesWindow(service,project){Owner=this}.ShowDialog();startNote.Clear();Refresh();});panel.Children.Add(parties);
   var agreement=new StackPanel{Margin=new Thickness(8)};agreement.Children.Add(new TextBlock{Text="Agreement review note"});agreement.Children.Add(evidence);agreement.Children.Add(reviewed);agreement.Children.Add(attach);agreementSection.Content=agreement;panel.Children.Add(agreementSection);
   panel.Children.Add(new Expander{Header="Additional start note (optional)",Content=startNote,IsExpanded=false});panel.Children.Add(authorize);
+  if(service.Can("Billing.Invoices.View")){panel.Children.Add(billingStatus);panel.Children.Add(billingTerms);billingTerms.Click+=(_,_)=>Run(()=>{if(InvoicePreparationPage.EditBillingPolicy(service,this,project))Refresh();});}
   var detail=new StackPanel{Margin=new Thickness(8)};detail.Children.Add(checklist);detail.Children.Add(new TextBlock{Text="Review note for changed items"});detail.Children.Add(setupNote);detail.Children.Add(saveSetup);saveSetup.Click+=(_,_)=>Run(SaveChecklist);checklistSection.Content=detail;panel.Children.Add(checklistSection);
   var refresh=new Button{Content="Refresh"};refresh.Click+=(_,_)=>{if(!HasUnsavedChecklist()||MessageBox.Show(this,"Discard unsaved checklist edits and reload?","Reload checklist",MessageBoxButton.YesNo)==MessageBoxResult.Yes)Refresh(true);};panel.Children.Add(refresh);var root=new Grid();root.Children.Add(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});root.Children.Add(screeningBody);Content=root;
   attach.Click+=(_,_)=>Run(Attach);authorize.Click+=(_,_)=>Run(Authorize);Refresh();
@@ -63,6 +66,8 @@ internal sealed class ProjectHandoffWindow:Window
     initialScreening=service.ReadInitialScreeningConfirmation(project);
     if(initialScreening!=null){priorReview.Text="Prior screening: "+initialScreening.Jurisdiction+" — all four answers No. Evidence: "+initialScreening.Evidence;quickScreening.Visibility=Visibility.Visible;nextStep.Text="Next: confirm the previous screening if facts and participants are unchanged, or open detailed review.";}
    }}catch(Exception){initialScreening=null;quickScreening.Visibility=Visibility.Collapsed;}
+  billingTerms.IsEnabled=false;billingStatus.Text="";
+  if(service.Can("Billing.Invoices.View"))try{var policy=service.ReadBillingPolicy(project);billingStatus.Text=policy!=null?"Billing terms: "+policy.Mode+" — recorded.":handoff?.State=="Active"?"Next: review billing terms against the signed agreement.":"Billing terms can be recorded after project start is authorized.";billingTerms.IsEnabled=policy==null&&handoff?.State=="Active"&&service.Can("Billing.Invoices.Edit");}catch(Exception){billingStatus.Text="Billing terms unavailable.";}
   evidence.IsEnabled=reviewed.IsEnabled=attach.IsEnabled;startNote.IsEnabled=authorize.IsEnabled;
   try{var setup=service.ReadProjectSetup(project);var editable=service.Can("Projects.Setup");
    if(dirty&&editable&&setupSnapshot!=null){

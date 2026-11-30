@@ -29,6 +29,7 @@ internal sealed class StaffPage:UserControl
   this.service=service;this.owner=owner;
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Staff",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Manage employees, licenses and sign-in access.",TextWrapping=TextWrapping.Wrap});head.Children.Add(status);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);root.Children.Add(tabs);Content=root;
   if(service.Can("Employees.View"))BuildEmployees();
+  if(service.Can("Billing.Rates")&&service.Can("Employees.View"))tabs.Items.Add(new TabItem{Header="Restricted employee rates",Content=new InvoicePreparationPage(service,owner,true)});
   if(service.Can("Administration.Manage"))BuildAdmin();
  }
  void ClearRestricted(){accounts.ItemsSource=grants.ItemsSource=employees.ItemsSource=licenses.ItemsSource=null;policyStatus.Text="";}

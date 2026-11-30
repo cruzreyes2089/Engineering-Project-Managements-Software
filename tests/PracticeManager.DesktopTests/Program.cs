@@ -134,15 +134,19 @@ internal static class Program
    Check(worker.ChangeRequiredPassword("desktop-worker","Synthetic-desktop-temp-54","Synthetic-desktop-worker-54")&&worker.Login("desktop-worker","Synthetic-desktop-worker-54"),"desktop work fixture signs in as ordinary employee");
    var access=service.GrantDirectWorkCandidate(pending.Id,employee,null,today,null,"Synthetic project access");
    var time=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),access,"Structural design",today,WorkWindowFields.DecimalMinutes("2.5"),"Synthetic work"));
-   var expensePage=new WorkEntriesPage(worker,host,form=>{
+   bool expenseFormReached=false;Exception? expenseFormFailure=null;
+   var expensePage=new WorkEntriesPage(worker,host,form=>{expenseFormReached=true;try{
     var projectChoice=Descendants<ComboBox>(form).Single(x=>x.ItemsSource is IEnumerable<DirectWorkChoice>);
     Check(projectChoice.Items.Count==1&&projectChoice.SelectedItem is DirectWorkChoice,"actual expense form offers authorized project without task");
     Descendants<ComboBox>(form).Single(x=>x.Items.Cast<object>().Contains("Travel")).SelectedItem="Travel";
     Descendants<TextBox>(form).Single(x=>x.MaxLength==20).Text="150";
     Descendants<TextBox>(form).Single(x=>x.MaxLength==1000).Text="Synthetic receipt";
     Click(ButtonNamed(form,"Save expense"));
-   });host.Content=expensePage;
+   }catch(Exception ex){expenseFormFailure=ex;}});host.Content=expensePage;
    Click(ButtonNamed(expensePage,"Add expense"));
+   if(expenseFormFailure!=null)throw new InvalidOperationException("Expense form exercise failed.",expenseFormFailure);
+   Check(expenseFormReached,"actual expense form constructed");
+   Check(worker.ReadMySubmissions(today,today).Count(x=>x.Kind=="Expense")==1,"actual Save expense action commits one record");
    var expense=worker.ReadMySubmissions(today,today).Single(x=>x.Kind=="Expense").Id;
    Check(service.ReadProjectPhases(pending.Id).Count==0&&worker.ReadMySubmissions(today,today).Any(x=>x.Id==expense&&x.Amount==150m),"task-free expense and time persist before optional planning");
    var review=new WorkReviewPage(service,host,_=>"Synthetic reviewed evidence",_=>true);host.Content=review;

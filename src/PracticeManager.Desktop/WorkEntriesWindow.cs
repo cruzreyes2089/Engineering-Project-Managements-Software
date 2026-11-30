@@ -142,7 +142,7 @@ internal sealed class WorkEntriesPage:UserControl
  }
  void SubmitDirectExpense(OwnWorkSubmission? original=null)
  {
-  var w=new Window{Owner=owner,Title=original==null?"Add project expense":"Correct project expense",Width=570,Height=560,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+  var w=new Window{Owner=exerciseExpenseForm==null?owner:null,Title=original==null?"Add project expense":"Correct project expense",Width=570,Height=560,WindowStartupLocation=WindowStartupLocation.CenterOwner};
   var p=new StackPanel{Margin=new Thickness(16)};
   var date=new DatePicker{SelectedDate=original?.Date.ToDateTime(TimeOnly.MinValue)??DateTime.Today,DisplayDateEnd=DateTime.Today,IsEnabled=original==null};
   var project=new ComboBox{DisplayMemberPath="Label",IsEnabled=original==null};
