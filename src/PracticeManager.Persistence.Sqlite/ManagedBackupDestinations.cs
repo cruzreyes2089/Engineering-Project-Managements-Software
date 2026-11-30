@@ -34,6 +34,7 @@ public sealed partial class LocalPractice
   var roots=BackupRootHistory(c,t);
   if(expectedRevision!=roots.Count-1||roots.Count>=1000)throw new ArgumentException("Backup destination changed. Reload settings.");
   var root=ProductionStorageBoundary.ReviewProposedProjectDirectory(Path.GetDirectoryName(layout.DataRoot)!,proposed,layout.BackupRoot).ProjectRoot;
+  RequireAcceptanceStorageRoot(root);
   if(roots.Concat(EngineeringRootHistory(c,t)).Concat(AdministrativeRootHistory(c,t)).Any(x=>ProjectFolderPolicy.Overlaps(x,root)))throw new ArgumentException("Select a separate dedicated backup folder, outside current and historical storage roots.");
   if(!Directory.Exists(root))WorkspaceConfidentiality.EnsureWorkspaceDirectory(root);
   if(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(root)||Directory.EnumerateFileSystemEntries(root).Any())throw new ArgumentException("Choose an empty protected backup folder. Existing contents and permissions are not changed.");
