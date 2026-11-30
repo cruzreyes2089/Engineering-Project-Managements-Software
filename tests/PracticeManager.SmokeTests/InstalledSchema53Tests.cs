@@ -129,6 +129,65 @@ internal static class InstalledSchema53Tests
   check(unchanged.Login("owner",pw)&&unchanged.ReadWorkReview(day,day,false).Any(x=>x.Id==actual)&&unchanged.ReadConfiguredProjectFolder(project)==originalFolder,"original schema-53 remains usable with project and work history");
   unchanged.Logout();
   check(Hash(prepared.RollbackPath)==before,"original exact rollback remains unchanged after qualified runtime use");
+  // A separate configured synthetic workspace exercises the complete schema-54 runtime.
+  // No installed launcher or promotion of the existing schema-53 is authorized.
+  var q54Profile=Directory.CreateDirectory(Path.Combine(parent,"q54")).FullName;
+  var q54Projects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(q54Profile,"Projects"));
+  var q54Backups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(q54Profile,"Backups"));
+  var q54Admin=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(q54Profile,"Administration"));
+  var q54Layout=ProductionStorageBoundary.Review(q54Profile,q54Projects,q54Backups);
+  var q54Id=ProductionWorkspaceIdentityCandidate.InitializeNewFixture(q54Layout,fresh54:true);
+  Refuse(()=>LocalPractice.OpenQualifiedUpgradeFixture(q54Layout,q54Id),"schema-53 qualified opener refuses configured schema-54");
+  Refuse(()=>LocalPractice.OpenProductionFixture(q54Layout,q54Id),"ordinary configured opener refuses schema-54");
+  var q54=LocalPractice.OpenQualifiedSchema54Fixture(q54Layout,q54Id);
+  Refuse(()=>q54.Bootstrap("Synthetic","owner",pw,"QA"),"configured schema-54 requires explicit company policy");
+  q54.BootstrapConfiguredFirm("Synthetic configured 54","owner",pw,"QA","Standard",automaticProjectFolders:true);
+  check(q54.Login("owner",pw)&&q54.ReadFirmComplianceStatus()==("Standard",54,"Explicit initial company policy")&&q54.SupportsDirectWork&&q54.SupportsProposalIntake&&q54.SupportsDirectExpenses&&q54.SupportsPersistentWeeklyDrafts,"configured schema-54 exposes integrated capabilities and explicit policy");
+  check(!q54.CanTestAccountingConnection()&&!q54.Can("Accounting.WireDraft.Rehearse"),"configured qualification cannot connect to external accounting");
+  var q54Settings=q54.SaveAdministrativeFolderSettings(0,q54Admin,true);
+  var q54Client=q54.SaveClient(new Client(0,"","Business / Company","Synthetic configured client","","","","","","","","","","","Active"));
+  var q54Proposal=q54.CreateProposalIntakeCandidate(new(q54Client,"Synthetic configured project","Synthetic site","Synthetic scope",1200m));
+  var q54AdminPath=q54.ProvisionAdministrativeFolder("Proposal",q54Proposal,true)!;
+  var q54Hash=ConflictReviewTests.Issue(q54,q54Proposal,1);
+  Refuse(()=>q54.RecordProposalDecision(q54Proposal,q54Hash,true,"No agreement"),"configured schema-54 requires signed acceptance");
+  var q54Accepted=q54.AcceptProposalWithAgreement(q54Proposal,q54Hash,"Signed proposal","test.pdf","%PDF-1.7\nSynthetic configured agreement\n%%EOF"u8.ToArray(),"Synthetic review",true);
+  var q54Project=q54Accepted.ProjectId!.Value;
+  var q54Agreement=q54.ReadProjectHandoff(q54Project).CurrentAgreement!;
+  ConflictReviewTests.Clear(q54,q54Project);
+  check(q54.AuthorizeProjectStart(q54Project,q54Hash,q54Agreement.Id,q54Agreement.PdfHash,true,"Synthetic start")=="Active","configured schema-54 authorizes project separately");
+  q54.ProvisionConfiguredFoldersAfterStart(q54Project);
+  var q54ProjectPath=q54.ReadConfiguredProjectFolder(q54Project)!;
+  check(Directory.Exists(q54ProjectPath)&&ProjectFolderTemplate.Defaults.Where(x=>x.IncludedByDefault).All(x=>Directory.Exists(Path.Combine(q54ProjectPath,x.Name)))&&q54.ReadAdministrativeFolder("Project",q54Project)==q54AdminPath,"configured schema-54 combines engineering and proposal-owned administrative folders");
+  var q54Role=q54.ReadStaffRoles().Single(x=>x.Name=="Engineer");
+  q54.SetStaffGrant(q54Role.Id,"Work.Own",true,false);
+  var q54User=q54.CreateStaffAccount("q54-worker",q54Role.Id,"Synthetic-q54-temp-0001");
+  var q54Employee=q54.CreateEmployee(new("Synthetic","Engineer","","",true),q54User);
+  var q54Worker=LocalPractice.OpenQualifiedSchema54Fixture(q54Layout,q54Id);
+  check(q54Worker.ChangeRequiredPassword("q54-worker","Synthetic-q54-temp-0001","Synthetic-q54-password-0001")&&q54Worker.Login("q54-worker","Synthetic-q54-password-0001"),"configured schema-54 employee authenticated");
+  var q54Access=q54.GrantDirectWorkCandidate(q54Project,q54Employee,null,day,null,"Synthetic access");
+  var q54Week=TimesheetWeekSummary.MondayOf(day);
+  var q54Batch=new WeeklyTimeBatch(q54Week,new[]{new DirectTimeInput(Guid.NewGuid(),q54Access,"Structural design",day,90,"Synthetic draft")},Array.Empty<OverheadTimeInput>());
+  check(q54Worker.SaveMyWeeklyDraftCandidate(0,q54Batch)==1,"configured schema-54 saves a persistent weekly draft");
+  q54.AddMileageRate(0,day,0.6m);
+  var q54Mileage=q54Worker.SubmitMileageCandidate(new(Guid.NewGuid(),q54Access,day,20m,"Synthetic travel"));
+  check(q54Worker.ReadMyMileageDetails(q54Mileage)?.Reimbursement==12m&&q54.ReviewWork(q54Mileage,true,"Synthetic approval")=="Approved","configured schema-54 records and reviews mileage without a task");
+  var q54Backup=q54.CreateManagedBackup();
+  var q54Restore=q54.VerifyManagedBackup(q54Backup.FileName);
+  check(q54Restore.Clients==1&&q54Restore.Projects==1&&q54Restore.WorkflowPreferencesPath!=null,"configured schema-54 verified recovery includes workflow settings");
+  using(var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{DataSource=q54Restore.Path,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly,ForeignKeys=true,Pooling=false}.ToString()))
+  {
+   db.Open();using var tx=db.BeginTransaction(deferred:true);
+   ProductionWorkspaceIdentityCandidate.VerifyRecoveryIdentity(db,tx,q54Id,false,true);
+   using var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText="SELECT count(*) FROM weekly_time_drafts WHERE revision=1";
+   check(Convert.ToInt64(cmd.ExecuteScalar())==1,"configured schema-54 recovery retains saved weekly drafts");
+  }
+  q54Worker.Logout();q54.Logout();
+  var q54Resume=LocalPractice.OpenQualifiedSchema54Fixture(q54Layout,q54Id);
+  check(q54Resume.Login("q54-worker","Synthetic-q54-password-0001")&&q54Resume.ReadMyWeeklyDraftCandidate(q54Week).Revision==1&&q54Resume.ReadMyMileageDetails(q54Mileage)?.Reimbursement==12m,"configured schema-54 restart retains draft and mileage evidence");
+  q54Resume.SubmitMyWeeklyDraftCandidate(q54Week,1);
+  check(q54Resume.ReadMyWeeklyDraftCandidate(q54Week).Batch.Project.Count==0,"configured schema-54 submits persistent draft and clears it atomically");
+  q54Resume.Logout();
+  check(Hash(layout.DatabasePath)==source53,"configured schema-54 qualification never modifies previous schema-53 source");
   foreach(var mode in new[]{"Standard","Enhanced"})
   {
    var freshProfile=Directory.CreateDirectory(Path.Combine(parent,mode=="Standard"?"fs53":"fe53")).FullName;
