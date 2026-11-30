@@ -16,7 +16,7 @@ internal sealed class ConflictReviewWindow:Window
 internal sealed class ConflictReviewPanel:UserControl
 {
  readonly LocalPractice service;readonly long project;readonly int? proposalRevision;readonly Action done,changed;
- readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold},feedback=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)},policyStatus=new(){TextWrapping=TextWrapping.Wrap};
+ readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold},feedback=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,6)},policyStatus=new(){TextWrapping=TextWrapping.Wrap},policyFeedback=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,4)};
  readonly DataGrid grid=WorkWindowFields.Grid();
  readonly TextBox jurisdiction=new(){MaxLength=300},evidence=new(){MaxLength=4000,AcceptsReturn=true,Height=70,TextWrapping=TextWrapping.Wrap},policyEvidence=new(){MaxLength=4000,AcceptsReturn=true,Height=60,TextWrapping=TextWrapping.Wrap};
  readonly ComboBox[] answers=Enumerable.Range(0,4).Select(_=>new ComboBox{ItemsSource=new[]{"Unknown","Yes","No"},SelectedIndex=0}).ToArray();
@@ -41,8 +41,9 @@ internal sealed class ConflictReviewPanel:UserControl
   var advanced=new StackPanel{Margin=new Thickness(8)};
   advanced.Children.Add(new TextBlock{Text="Only record a new policy if you have independently reviewed the jurisdiction. Changing policy invalidates earlier reviews. Eligible for screening is not legal clearance.",TextWrapping=TextWrapping.Wrap});
   advanced.Children.Add(new TextBlock{Text="Policy classification"});advanced.Children.Add(policyDecision);advanced.Children.Add(new TextBlock{Text="Policy evidence"});advanced.Children.Add(policyEvidence);advanced.Children.Add(policyConfirm);
-  var policyBar=new WrapPanel();WorkWindowFields.Button(policyBar,"Save jurisdiction policy",()=>Run(SavePolicy));advanced.Children.Add(policyBar);policyEditor.Content=advanced;
-  policyEditor.Visibility=service.Can("Administration.Manage")&&service.Can("Compliance.Policy")?Visibility.Visible:Visibility.Collapsed;p.Children.Add(policyEditor);
+  var policyBar=new WrapPanel();WorkWindowFields.Button(policyBar,"Save jurisdiction policy",()=>RunPolicy(SavePolicy));advanced.Children.Add(policyBar);advanced.Children.Add(policyFeedback);policyEditor.Content=advanced;
+  policyEditor.Visibility=service.Can("Administration.Manage")&&service.Can("Compliance.Policy")?Visibility.Visible:Visibility.Collapsed;
+  if(standard)policyEditor.Header="Advanced: jurisdiction restrictions (optional policy management)";else p.Children.Add(policyEditor);
   p.Children.Add(new TextBlock{Text="2. Review project facts",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,3)});
   p.Children.Add(new TextBlock{Text=standard?"Select No known conflict only after checking applicable restrictions, public-employer involvement or resources, and other potential conflicts. Any uncertainty or concern must be held.":"If any answer is Yes or Unknown, record the review and resolve the hold. Do not enter confidential public-employer information.",TextWrapping=TextWrapping.Wrap});
   var labels=new[]{"Restricted public-employer jurisdiction?","Public duty, review, decision or employer involvement?","Use of public resources, time or nonpublic information?","Other unresolved actual or potential conflict?"};
@@ -53,7 +54,7 @@ internal sealed class ConflictReviewPanel:UserControl
     var decision=standardDecision.SelectedIndex;
     foreach(var a in answers)a.SelectedItem=decision==1?"No":"Unknown";
     if(decision==2)answers[3].SelectedItem="Yes";
-    confirm.IsChecked=false;
+    confirm.IsChecked=false;continueButton.IsEnabled=false;
    };
    confirm.Content="I reviewed the current facts, applicable restrictions and known participants.";
   }else{
@@ -62,18 +63,20 @@ internal sealed class ConflictReviewPanel:UserControl
   }
   p.Children.Add(new TextBlock{Text=standard?"Notes (optional if no known conflict; required for a hold)":"Review evidence / reason"});p.Children.Add(evidence);p.Children.Add(confirm);
   var bar=new WrapPanel();WorkWindowFields.Button(bar,"Save screening",()=>Run(Save));continueButton.Content=proposalRevision.HasValue?"Done — return to proposal":"Done — return to project";continueButton.Click+=(_,_)=>done();bar.Children.Add(continueButton);WorkWindowFields.Button(bar,"Back",()=>done());p.Children.Add(bar);p.Children.Add(feedback);
+  if(standard)p.Children.Add(policyEditor);
   grid.Height=180;WorkWindowFields.Columns(grid,("Review","Id"),("Jurisdiction","Jurisdiction"),("Restricted","RestrictedJurisdiction"),("Duty overlap","PublicDutyOverlap"),("Resources","PublicResources"),("Other","OtherConflict"),("Historical screening only","Disposition"),("Policy event","JurisdictionPolicyEventId"),("Reviewer ID","ReviewerId"),("Party revision","PartyEvidenceRevision"),("Evidence","Evidence"),("UTC","ReviewedUtc"));
   p.Children.Add(new Expander{Header="Review history (optional)",Content=grid,IsExpanded=false});
   Content=new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-  jurisdiction.TextChanged+=(_,_)=>{policyConfirm.IsChecked=false;confirm.IsChecked=false;policyLoaded=false;currentPolicy=null;reviewedPolicyLabel=null;policyDecision.SelectedIndex=0;policyEvidence.Clear();policyStatus.Text="Check jurisdiction policy before saving screening.";continueButton.IsEnabled=false;};
+  jurisdiction.TextChanged+=(_,_)=>{policyConfirm.IsChecked=false;confirm.IsChecked=false;policyLoaded=false;currentPolicy=null;reviewedPolicyLabel=null;policyDecision.SelectedIndex=0;policyEvidence.Clear();policyStatus.Text=standard?"Enter the jurisdiction; no separate registration is required unless applicable restrictions exist.":"Check jurisdiction policy before saving screening.";policyFeedback.Text="";continueButton.IsEnabled=false;};
   jurisdiction.LostFocus+=(_,_)=>Run(LoadPolicy);
   Run(()=>{Refresh();if(grid.ItemsSource is IEnumerable<ConflictReview> history&&history.FirstOrDefault() is ConflictReview latest)jurisdiction.Text=latest.Jurisdiction;
    else if(!proposalRevision.HasValue&&service.ReadAcceptedProposalScreening(project) is ConflictReviewInput prior){
-    jurisdiction.Text=prior.Jurisdiction;var values=new[]{prior.RestrictedJurisdiction,prior.PublicDutyOverlap,prior.PublicResources,prior.OtherConflict};for(int i=0;i<answers.Length;i++)answers[i].SelectedItem=values[i];if(standard)standardDecision.SelectedIndex=1;
+    jurisdiction.Text=prior.Jurisdiction;var values=new[]{prior.RestrictedJurisdiction,prior.PublicDutyOverlap,prior.PublicResources,prior.OtherConflict};for(int i=0;i<answers.Length;i++)answers[i].SelectedItem=values[i];if(standard)standardDecision.SelectedIndex=values.All(v=>v=="No")?1:values.Any(v=>v=="Yes")?2:0;
     feedback.Text="Previous proposal screening prefilled. Confirm current project facts and participants; add a brief note, then Save screening.";
    }LoadPolicy();});
  }
  void Run(Action a){try{a();}catch(UnauthorizedAccessException){feedback.Text="Access denied. Ask an authorized manager.";continueButton.IsEnabled=false;}catch(ArgumentException e){feedback.Text=e.Message;continueButton.IsEnabled=false;}catch(Exception){feedback.Text="Review unavailable. Return to the list and reopen before retrying.";continueButton.IsEnabled=false;}}
+ void RunPolicy(Action a){try{policyFeedback.Text="";a();}catch(UnauthorizedAccessException){policyFeedback.Text="Access denied. Ask an authorized manager.";}catch(ArgumentException e){policyFeedback.Text=e.Message;}catch(Exception){policyFeedback.Text="Policy change not confirmed. Reopen before retrying.";}}
  void LoadPolicy()
  {
   var name=jurisdiction.Text.Trim();if(policyLoaded&&string.Equals(reviewedPolicyLabel,name,StringComparison.Ordinal))return;
@@ -96,10 +99,11 @@ internal sealed class ConflictReviewPanel:UserControl
   if(policyConfirm.IsChecked!=true||string.IsNullOrWhiteSpace(policyEvidence.Text))throw new ArgumentException("Enter policy evidence and confirm review.");
   if(currentPolicy!=null&&MessageBox.Show(Window.GetWindow(this),"Change the jurisdiction policy? Earlier reviews for this jurisdiction become outdated.","Policy change",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
   service.RecordJurisdictionPolicy(reviewedPolicyLabel,currentPolicy?.Id,(string)policyDecision.SelectedItem,policyEvidence.Text,true);
-  policyLoaded=false;LoadPolicy();Refresh();policyConfirm.IsChecked=false;confirm.IsChecked=false;policyEditor.IsExpanded=false;feedback.Text="Jurisdiction policy saved. Review the project facts and save screening.";changed();
+  policyLoaded=false;LoadPolicy();Refresh();policyConfirm.IsChecked=false;confirm.IsChecked=false;policyEditor.IsExpanded=false;policyFeedback.Text="";feedback.Text="Jurisdiction policy saved. Review the project facts and save screening.";changed();
  }
  void Save()
  {
+  feedback.Text="";
   if(!service.Can("Compliance.Record"))throw new UnauthorizedAccessException();
   if(string.IsNullOrWhiteSpace(jurisdiction.Text))throw new ArgumentException("Enter the permitting jurisdiction.");
   if(string.IsNullOrWhiteSpace(evidence.Text)&&(!standard||standardDecision.SelectedIndex!=1))throw new ArgumentException("Enter the review evidence or reason.");
