@@ -67,6 +67,7 @@ internal static class Program
    }
    var clients=Descendants<ComboBox>(page).Single(b=>b.SelectedValuePath=="Id");
    clients.SelectedValue=client;
+   var initialTitle=title.Text;title.Clear();Click(ButtonNamed(page,"Save draft"));Check(service.SearchProposals("").Count==0&&Equals(title.BorderBrush,Brushes.Firebrick),"missing required title is highlighted and does not save");title.Text=initialTitle;
    Click(ButtonNamed(page,"Save draft"));
    var proposal=service.SearchProposals("").Single();
    Check(proposal.Fee==5000m&&proposal.Title=="Single family addition","actual proposal Save draft persists input");

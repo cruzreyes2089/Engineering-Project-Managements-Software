@@ -254,6 +254,15 @@ internal static class WorkEntriesTests
   check(admin.ReadProjectOperations(project,day,day).ApprovedMinutes==90,"overhead excluded from project report");
   var timeDetail=admin.ReadEmployeeTimeReport(new(employee,null,day,day,"All"));
   check(timeDetail.ApprovedMinutes==210&&timeDetail.ApprovedProjectMinutes==90&&timeDetail.ApprovedOverheadMinutes==120&&timeDetail.PendingMinutes==60&&timeDetail.RejectedMinutes==1260&&timeDetail.Rows.All(x=>x.EmployeeId==employee),"employee time detail excludes owner time and expenses");
+  var paySettings=admin.ReadPayPeriodSettings();var newPay=admin.SavePayPeriodSettings(paySettings.Revision,new("Biweekly",day));
+  check(admin.ReadPayPeriodSettings()==newPay&&worker.ReadPayPeriodSettings()==newPay,"pay period settings persist and are available to signed-in employees");
+  Invalid(()=>admin.SavePayPeriodSettings(paySettings.Revision,new("Monthly",day)),"stale pay period change rejected");
+  Denied(()=>worker.SavePayPeriodSettings(newPay.Revision,new("Weekly",day)),"ordinary employee cannot change pay period");
+  var comparison=admin.ReadEmployeeDayComparison(new(employee,null,day,day,"All")).Single();
+  check(comparison.ApprovedProjectMinutes==90&&comparison.ApprovedOfficeMinutes==120&&comparison.PendingMinutes==60&&comparison.RecordedHours==4.5m&&comparison.RejectedMinutes==1260,"attendance comparison separates reviewed and pending project and office time from rejected records");
+  Denied(()=>worker.ReadEmployeeDayComparison(new(employee,null,day,day,"All")),"ordinary employee cannot read management attendance comparison");
+  Invalid(()=>admin.ReadEmployeeDayComparison(new(employee,project,day,day,"All")),"partial project report cannot imply attendance discrepancy");
+  check(admin.PrepareEmployeeTimeReportCsv(new(employee,null,day,day,"All"),true).Contains("ATTENDANCE COMPARISON"),"authorized comparison export includes attendance summary");
   var ownerTimeDetail=admin.ReadEmployeeTimeReport(new(own,null,day,day,"All"));
   check(ownerTimeDetail.ApprovedMinutes==15&&ownerTimeDetail.ApprovedProjectMinutes==0&&ownerTimeDetail.ApprovedOverheadMinutes==15&&ownerTimeDetail.PendingMinutes==0&&ownerTimeDetail.RejectedMinutes==0&&ownerTimeDetail.Rows.Count==1&&ownerTimeDetail.Rows.All(x=>x.EmployeeId==own),"owner time detail includes only the owner overhead");
   var allTimeDetail=admin.ReadEmployeeTimeReport(new(null,null,day,day,"All"));
