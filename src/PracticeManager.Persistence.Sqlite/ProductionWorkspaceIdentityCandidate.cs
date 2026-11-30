@@ -12,23 +12,25 @@ internal static class ProductionWorkspaceIdentityCandidate
  internal const int ApplicationId=0x43524350; // CRCP
  internal const int RecoveryApplicationId=0x43524352; // CRCR
  // Recovery copies retain origin identity but never qualify as a live workspace.
- internal static void VerifyRecoveryIdentity(SqliteConnection c,SqliteTransaction? tx,string expected,bool allow53=false)
+ internal static void VerifyRecoveryIdentity(SqliteConnection c,SqliteTransaction? tx,string expected,bool allow53=false,bool allow54=false)
  {
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"))!=RecoveryApplicationId||
-     !SupportedSchema(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")),allow53)||
+     !SupportedSchema(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")),allow53,allow54)||
      Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM production_workspace_identity"))!=1||
      Scalar(c,tx,"SELECT workspace_id FROM production_workspace_identity WHERE singleton=1") is not string actual||actual!=expected)
    throw new ArgumentException("Recovery copy belongs to a different workspace or format.");
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==50)_=LocalPractice.VerifyFirmComplianceLayout(c,tx);
-  if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==53)VerifyQualifiedLayout(c,tx);
+  if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")) is 53 or 54)VerifyQualifiedLayout(c,tx);
  }
- static bool SupportedSchema(long schema,bool allow53)=>schema is 47 or 50||(allow53&&schema==53);
+ static bool SupportedSchema(long schema,bool allow53,bool allow54)=>schema is 47 or 50||(allow53&&schema==53)||(allow54&&schema==54);
  static void VerifyQualifiedLayout(SqliteConnection c,SqliteTransaction? tx)
  {
   if(tx==null){using var read=c.BeginTransaction(deferred:true);VerifyQualifiedLayout(c,read);return;}
   var app=(int)Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"));
   if(app is not (ApplicationId or RecoveryApplicationId))throw new ArgumentException("Qualified workspace identity required.");
-  DirectWorkTargetMigrationCandidate.VerifyObjects(c,tx);DirectWorkLedgerMigrationCandidate.Verify(c,tx,app);ProposalIntakeMigrationCandidate.Verify(c,tx,app);
+  DirectWorkTargetMigrationCandidate.VerifyObjects(c,tx);
+  if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==54){DirectExpenseMigrationCandidate.Verify(c,tx,app);ProposalIntakeMigrationCandidate.Verify(c,tx,app,true);}
+  else{DirectWorkLedgerMigrationCandidate.Verify(c,tx,app);ProposalIntakeMigrationCandidate.Verify(c,tx,app);}
   var table=Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM sqlite_schema WHERE name='firm_compliance_policy' AND type='table'"));
   var events=Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action IN ('InitializeFirmComplianceStandard','InitializeFirmComplianceEnhanced')"));
   if(table==0&&events==0)return;
@@ -69,16 +71,16 @@ internal static class ProductionWorkspaceIdentityCandidate
   layout.VerifyExistingPrivateDataLayout();
   if(ReadMarker(layout)!=expected)throw new ArgumentException("Production workspace marker changed.");
  }
- internal static void VerifyConnectionIdentity(SqliteConnection c,SqliteTransaction? tx,string expected,bool allow53=false)
+ internal static void VerifyConnectionIdentity(SqliteConnection c,SqliteTransaction? tx,string expected,bool allow53=false,bool allow54=false)
  {
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"))!=ApplicationId||
-     !SupportedSchema(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")),allow53)||
+     !SupportedSchema(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")),allow53,allow54)||
      Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='production_workspace_identity'"))!=1||
      Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM production_workspace_identity"))!=1||
      Scalar(c,tx,"SELECT workspace_id FROM production_workspace_identity WHERE singleton=1") is not string actual||actual!=expected)
    throw new ArgumentException("Production database identity or schema changed.");
   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==50)_=LocalPractice.VerifyFirmComplianceLayout(c,tx);
-  if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))==53)VerifyQualifiedLayout(c,tx);
+  if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version")) is 53 or 54)VerifyQualifiedLayout(c,tx);
  }
  // Explicit schema-specific review for isolated upgrade/recovery qualification.
  // Normal startup and existing recovery routes retain their schema-47 gate.
@@ -134,7 +136,7 @@ internal static class ProductionWorkspaceIdentityCandidate
   VerifyMarkerAndLayout(layout,expectedIdentity);
   return layout;
  }
- internal static string VerifyExisting(ProductionStorageBoundary layout,bool allow53=false)
+ internal static string VerifyExisting(ProductionStorageBoundary layout,bool allow53=false,bool allow54=false)
  {
   layout.VerifyExistingPrivateDataLayout();
   var id=ReadMarker(layout);
@@ -142,7 +144,7 @@ internal static class ProductionWorkspaceIdentityCandidate
   LocalStoragePath.FilePath(layout.DatabasePath,mustExist:true,rejectSidecars:true);
   using var c=Connection(layout.DatabasePath,SqliteOpenMode.ReadOnly);
   using var tx=c.BeginTransaction(deferred:true);
-  VerifyConnectionIdentity(c,tx,id,allow53);
+  VerifyConnectionIdentity(c,tx,id,allow53,allow54);
   VerifyConfiguredRoots(c,tx,layout);
   tx.Commit();
   layout.VerifyExistingPrivateDataLayout();
@@ -151,7 +153,7 @@ internal static class ProductionWorkspaceIdentityCandidate
  }
  // For a newly reserved blank fixture database only. This adds a proposed
  // production-only identity overlay to the base schema, not an active migration.
- internal static string InitializeNewFixture(ProductionStorageBoundary layout,bool fresh53=false)
+ internal static string InitializeNewFixture(ProductionStorageBoundary layout,bool fresh53=false,bool fresh54=false)
  {
   if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("Windows production storage required.");
   // Require a completely absent data directory. Never adopt an existing one.
@@ -167,18 +169,19 @@ internal static class ProductionWorkspaceIdentityCandidate
   LocalPractice.InitializeReservedProductionFixture(path);
   // The exclusively reserved, empty database is not yet a live workspace.
   // Build the same schema as the verified upgrade before publishing identity.
-  if(fresh53)
+  if(fresh53||fresh54)
   {
    using var empty=Connection(path,SqliteOpenMode.ReadWrite);
    using(var t=empty.BeginTransaction(deferred:false)){_=DirectWorkTargetMigrationCandidate.Apply(empty,t,freshEmpty:true);t.Commit();}
    DirectWorkLedgerMigrationCandidate.Apply(empty);ProposalIntakeMigrationCandidate.Apply(empty);
    using(var t=empty.BeginTransaction(deferred:true)){DirectWorkTargetMigrationCandidate.VerifyObjects(empty,t);DirectWorkLedgerMigrationCandidate.Verify(empty,t);ProposalIntakeMigrationCandidate.Verify(empty,t);}
   }
+  if(fresh54){using var empty=Connection(path,SqliteOpenMode.ReadWrite);DirectExpenseMigrationCandidate.Apply(empty);}
   var identity=Guid.NewGuid();
   using(var c=Connection(path,SqliteOpenMode.ReadWrite))
   using(var tx=c.BeginTransaction(deferred:false))
   {
-   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))!=(fresh53?53:BaseSchema)||
+   if(Convert.ToInt64(Scalar(c,tx,"PRAGMA user_version"))!=(fresh54?54:fresh53?53:BaseSchema)||
       Convert.ToInt64(Scalar(c,tx,"PRAGMA application_id"))!=0||
       Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM firms"))!=0)
     throw new ArgumentException("Reserved database is not a fresh base schema.");
@@ -199,6 +202,6 @@ internal static class ProductionWorkspaceIdentityCandidate
   LocalStoragePath.FilePath(layout.IdentityMarkerPath,mustExist:false,mustBeNew:true,rejectSidecars:true);
   using(var stream=new FileStream(layout.IdentityMarkerPath,FileMode.CreateNew,FileAccess.Write,FileShare.None))
   {stream.Write(Encoding.ASCII.GetBytes(Marker(identity)));stream.Flush(true);}
-  return VerifyExisting(layout,fresh53);
+  return VerifyExisting(layout,fresh53,fresh54);
  }
 }
