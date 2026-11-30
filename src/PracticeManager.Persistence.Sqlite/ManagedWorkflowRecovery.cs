@@ -25,7 +25,7 @@ public sealed partial class LocalPractice
   using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadOnly,ForeignKeys=true,Pooling=false,DefaultTimeout=10}.ToString());
   db.Open();Exec(db,null,"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
   using var t=db.BeginTransaction(deferred:true);
-  ProductionWorkspaceIdentityCandidate.VerifyRecoveryIdentity(db,t,bundle.Workspace,qualifiedSchema53);
+  ProductionWorkspaceIdentityCandidate.VerifyRecoveryIdentity(db,t,bundle.Workspace,qualifiedSchema53,qualifiedSchema54);
   ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(db,t,productionFixtureLayout!);
   _=ValidateWorkflowPreferenceBytes(bundle.Workspace,WorkflowPreferenceDigests(db,t),bundle.Records);
  }
