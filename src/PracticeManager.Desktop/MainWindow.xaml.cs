@@ -262,17 +262,21 @@ public partial class MainWindow : Window
   var settings=S.ReadConfiguredFolderPreferences();
   var content=new StackPanel{Margin=new Thickness(4)};
   content.Children.Add(new TextBlock{Text="Project storage location"});
-  var currentRoot=new TextBox{Text=S.ReadConfiguredProjectRoot(),IsReadOnly=true,TextWrapping=TextWrapping.Wrap};content.Children.Add(currentRoot);
-  var locationReview=new StackPanel();
-  locationReview.Children.Add(new TextBlock{Text="Review a proposed new project root. This check does not change the active root or move any files.",TextWrapping=TextWrapping.Wrap});
-  var proposedRoot=new TextBox{ToolTip="Existing empty protected local folder"};
+  var currentRoot=new TextBox{Text=S.ReadConfiguredProjectRoot(),TextWrapping=TextWrapping.Wrap};
   var locationStatus=new TextBlock{TextWrapping=TextWrapping.Wrap};
-  var reviewRoot=new Button{Content="Check proposed location",HorizontalAlignment=HorizontalAlignment.Left};
-  reviewRoot.Click+=(_,_)=>Run(()=>{try{var result=S.ReviewNewProjectStorageRoot(proposedRoot.Text);locationStatus.Text=$"Location preflight passed: {result.ProposedRoot}. {result.ProjectRecords} existing project records require retained location bindings. No location changed."; }catch(ArgumentException ex){locationStatus.Text=ex.Message;}catch(Exception){locationStatus.Text="Location review unavailable. No location changed.";}});
-  var browseRoot=new Button{Content="Browse...",HorizontalAlignment=HorizontalAlignment.Left};browseRoot.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFolderDialog{Title="Select new engineering storage directory"};if(picker.ShowDialog(this)==true)proposedRoot.Text=picker.FolderName;};
-  var changeRoot=new Button{Content="Use for new projects",HorizontalAlignment=HorizontalAlignment.Left};changeRoot.Click+=(_,_)=>Run(()=>{try{var result=S.ReviewNewProjectStorageRoot(proposedRoot.Text);if(MessageBox.Show(this,"Use this location for future project records? Existing projects keep their original locations. No files will be moved.","Change project storage",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;settings=S.ChangeConfiguredEngineeringRoot(settings.Revision,result.ProposedRoot,true);currentRoot.Text=S.ReadConfiguredProjectRoot();locationStatus.Text="New project default saved. Existing projects unchanged.";}catch(ArgumentException ex){locationStatus.Text=ex.Message;}catch(Exception){locationStatus.Text="Storage change not confirmed. Reopen settings before retrying.";}});
-  locationReview.Children.Add(proposedRoot);locationReview.Children.Add(browseRoot);locationReview.Children.Add(reviewRoot);locationReview.Children.Add(changeRoot);locationReview.Children.Add(locationStatus);
-  content.Children.Add(new Expander{Header="Change default project storage location",Content=locationReview,Margin=new Thickness(0,4,0,8)});
+  var rootActions=new WrapPanel();
+  var browseRoot=new Button{Content="Browse..."};
+  browseRoot.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFolderDialog{Title="Select engineering storage directory"};if(picker.ShowDialog(this)==true)currentRoot.Text=picker.FolderName;};
+  rootActions.Children.Add(browseRoot);
+  var changeRoot=new Button{Content="Save location"};
+  changeRoot.Click+=(_,_)=>Run(()=>{try{
+   if(string.Equals(S.ReadConfiguredProjectRoot(),currentRoot.Text.Trim(),StringComparison.OrdinalIgnoreCase)){locationStatus.Text="Location unchanged.";return;}
+   var result=S.ReviewNewProjectStorageRoot(currentRoot.Text.Trim());
+   if(MessageBox.Show(this,"Save this project location? A missing dedicated folder may be created. Existing projects keep their original locations. No files will be moved.","Change project storage",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+   settings=S.ChangeConfiguredEngineeringRoot(settings.Revision,result.ProposedRoot,true);currentRoot.Text=S.ReadConfiguredProjectRoot();locationStatus.Text="Project location saved. Existing project files unchanged.";
+  }catch(ArgumentException ex){locationStatus.Text=ex.Message;}catch(Exception){locationStatus.Text="Location change not confirmed. Reopen settings before retrying.";}});rootActions.Children.Add(changeRoot);
+  content.Children.Add(currentRoot);content.Children.Add(rootActions);content.Children.Add(locationStatus);
+  content.Children.Add(new TextBlock{Text="Choose a dedicated folder. New folders are created only when saved; existing project files remain in place.",TextWrapping=TextWrapping.Wrap});
 
   var automatic=new CheckBox{Content="Automatically create folders when projects are authorized to start",IsChecked=settings.Automatic};
   content.Children.Add(automatic);
@@ -284,16 +288,17 @@ public partial class MainWindow : Window
   var defaults=new Button{Content="Use suggested names"};defaults.Click+=(_,_)=>names.Text=string.Join("\n",ProjectFolderTemplate.Defaults.Where(x=>x.IncludedByDefault).Select(x=>x.Name));buttons.Children.Add(defaults);
   var save=new Button{Content="Save folder preferences"};save.Click+=(_,_)=>Run(()=>{try{var template=names.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>new ProjectFolderTemplateItem(x.Trim(),true)).Where(x=>x.Name.Length>0).ToArray();settings=S.SaveConfiguredFolderPreferences(settings.Revision,automatic.IsChecked==true,template,byYear.IsChecked==true);feedback.Text="Folder preferences saved. Applies to future provisioning; existing files remain unchanged.";}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Folder settings not confirmed. Reopen this page before retrying.";}});buttons.Children.Add(save);
   content.Children.Add(buttons);content.Children.Add(feedback);
-  panel.Children.Add(new Expander{Header="Project folder settings",Content=content,Margin=new Thickness(0,12,0,4)});
+  panel.Children.Add(new TextBlock{Text="Storage locations",FontSize=20,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,4)});
+  panel.Children.Add(content);
   var adminFolders=new StackPanel{Margin=new Thickness(4)};
   adminFolders.Children.Add(new TextBlock{Text="Administrative documents location (separate from engineering and backups)"});
-  var adminRoot=new TextBox{Text=settings.AdministrativeRoot??"",ToolTip="Existing empty protected local directory"};adminFolders.Children.Add(adminRoot);
+  var adminRoot=new TextBox{Text=settings.AdministrativeRoot??"",ToolTip="Dedicated local folder; a missing folder can be created when saved"};adminFolders.Children.Add(adminRoot);
   var browseAdmin=new Button{Content="Browse...",HorizontalAlignment=HorizontalAlignment.Left};browseAdmin.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFolderDialog{Title="Select administrative documents directory"};if(picker.ShowDialog(this)==true)adminRoot.Text=picker.FolderName;};adminFolders.Children.Add(browseAdmin);
   var autoAdmin=new CheckBox{Content="Automatically create administrative folders",IsChecked=settings.AutomaticAdministrativeFolders};adminFolders.Children.Add(autoAdmin);
   adminFolders.Children.Add(new TextBlock{Text=@"Example: Administration\2026\26-0001 (proposal number). Awarded projects use that same administrative folder, even when their project number differs. Existing folder locations remain unchanged.",TextWrapping=TextWrapping.Wrap});
   var adminStatus=new TextBlock{TextWrapping=TextWrapping.Wrap};var saveAdmin=new Button{Content="Save administrative folder settings",HorizontalAlignment=HorizontalAlignment.Left};
-  saveAdmin.Click+=(_,_)=>Run(()=>{try{settings=S.SaveAdministrativeFolderSettings(settings.Revision,adminRoot.Text,autoAdmin.IsChecked==true);adminRoot.Text=settings.AdministrativeRoot;adminStatus.Text="Administrative storage saved. Existing folders unchanged.";}catch(ArgumentException ex){adminStatus.Text=ex.Message;}catch(Exception){adminStatus.Text="Administrative settings not confirmed. Reopen before retrying.";}});adminFolders.Children.Add(saveAdmin);adminFolders.Children.Add(adminStatus);
-  panel.Children.Add(new Expander{Header="Administrative folder settings",Content=adminFolders,Margin=new Thickness(0,4,0,4)});
+  saveAdmin.Click+=(_,_)=>Run(()=>{try{if(!string.Equals(settings.AdministrativeRoot,adminRoot.Text.Trim(),StringComparison.OrdinalIgnoreCase)&&MessageBox.Show(this,"Save this administrative location? A missing dedicated folder may be created. Existing administrative records stay in place.","Change administrative storage",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;settings=S.SaveAdministrativeFolderSettings(settings.Revision,adminRoot.Text.Trim(),autoAdmin.IsChecked==true);adminRoot.Text=settings.AdministrativeRoot;adminStatus.Text="Administrative storage saved. Existing folders unchanged.";}catch(ArgumentException ex){adminStatus.Text=ex.Message;}catch(Exception){adminStatus.Text="Administrative settings not confirmed. Reopen before retrying.";}});adminFolders.Children.Add(saveAdmin);adminFolders.Children.Add(adminStatus);
+  panel.Children.Add(adminFolders);
   var library=new StackPanel{Margin=new Thickness(4)};
   library.Children.Add(new TextBlock{Text="Suggested phases and activities — one per line. These are optional choices, not automatically created tasks.",TextWrapping=TextWrapping.Wrap});
   TextBox ListField(string label,IEnumerable<string> values){library.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,8,0,2)});var field=new TextBox{AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Height=120,Text=string.Join("\n",values)};library.Children.Add(field);return field;}
