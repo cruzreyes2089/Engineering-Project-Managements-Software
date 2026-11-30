@@ -111,6 +111,7 @@ internal static class Program
    var projectFolder=service.ReadConfiguredProjectFolder(pending.Id);
    Check(projectFolder!=null&&Directory.Exists(projectFolder)&&ProjectFolderTemplate.Defaults.Where(n=>n.IncludedByDefault).All(n=>Directory.Exists(Path.Combine(projectFolder,n.Name))),"actual signed acceptance button automatically creates engineering folders");
    Check(ButtonNamed(page,"Open project folder").IsEnabled,"pending project has usable Open project folder action");
+   Check(ButtonNamed(page,"Project time & expense access").IsEnabled,"project register exposes direct access without opening optional planning");
    Check(service.ReadAdministrativeFolder("Project",pending.Id)==adminFolder,"project shares proposal-owned administrative folder");
    var handoff=service.ReadProjectHandoff(pending.Id);
    Check(handoff.State=="Pending"&&!handoff.HasAuthorization&&handoff.CurrentAgreement!=null,"folder creation does not authorize work");
