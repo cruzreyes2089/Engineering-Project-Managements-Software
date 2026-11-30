@@ -529,10 +529,10 @@ internal static class ProductionStorageBoundaryTests
    var unmarked=ProjectFolderPolicy.ResolveReference(newEngineeringRoot,ProductionProjectFolderPolicy.RelativeProjectDirectory(pendingNumber,true));
    WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.GetDirectoryName(unmarked)!);
    WorkspaceConfidentiality.EnsureWorkspaceDirectory(unmarked);
-   var unrelated=Path.Combine(unmarked,"unrelated.txt");File.WriteAllText(unrelated,"retain");
+   var unrelatedProjectFile=Path.Combine(unmarked,"unrelated.txt");File.WriteAllText(unrelatedProjectFile,"retain");
    Refuse(()=>folderService.AuthorizeProjectStart(newProject,newHash,newAgreement.Id,newAgreement.PdfHash,true,"Synthetic start"),"automatic folder preflight refuses an unmarked target before authorization");
-   check(folderService.ReadProjectHandoff(newProject).State=="Pending"&&!folderService.ReadProjectHandoff(newProject).HasAuthorization&&File.ReadAllText(unrelated)=="retain","failed start preflight retains pending state and unrelated content");
-   File.Delete(unrelated);Directory.Delete(unmarked); // disposable fixture only
+   check(folderService.ReadProjectHandoff(newProject).State=="Pending"&&!folderService.ReadProjectHandoff(newProject).HasAuthorization&&File.ReadAllText(unrelatedProjectFile)=="retain","failed start preflight retains pending state and unrelated content");
+   File.Delete(unrelatedProjectFile);Directory.Delete(unmarked); // disposable fixture only
    check(folderService.AuthorizeProjectStart(newProject,newHash,newAgreement.Id,newAgreement.PdfHash,true,"Synthetic start")=="Active","new project authorized");
    check(!Directory.Exists(unmarked),"successful start preflight does not create the engineering folder");
    var newPath=folderService.SetupProductionAcceptanceFolders(newProject,folderService.ReadProjectFolderPreferences(newProject).Template).ProjectDirectory;
