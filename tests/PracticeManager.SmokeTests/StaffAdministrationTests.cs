@@ -14,6 +14,9 @@ internal static class StaffAdministrationTests
   check(s.ApplySuggestedRoleGrants(role.Id,suggested)==1&&s.ReadSuggestedRoleGrants(role.Id).Count==0,"explicit role preset applies once");
   check(!s.ReadStaffGrants(role.Id).Any(g=>g.Allowed&&g.Permission!="Work.Own"),"Engineer preset does not broaden access");
   s.SetStaffGrant(role.Id,"Work.Own",false,true);
+  Invalid(()=>s.ApplySuggestedRoleGrants(admin.Id,Array.Empty<string>()),"administrator preset cannot alter protected grants");
+  foreach(var presetRole in s.ReadStaffRoles().Where(x=>x.Name is "Project Manager" or "Administrative" or "Financial / Accounting")){var grants=s.ReadSuggestedRoleGrants(presetRole.Id);check(grants.Contains("Work.Own")&&!grants.Any(g=>g is "Administration.Manage" or "Billing.Rates" or "Documents.Restricted" or "Billing.Invoices.Approve"||g.StartsWith("Accounting.",StringComparison.Ordinal)),"suggested "+presetRole.Name+" excludes protected and external posting permissions");s.SetStaffGrant(presetRole.Id,"Contacts.View",true,false);var additions=s.ReadSuggestedRoleGrants(presetRole.Id);check(s.ApplySuggestedRoleGrants(presetRole.Id,additions)==additions.Count&&s.ReadStaffGrants(presetRole.Id).Single(g=>g.Permission=="Contacts.View").Allowed,"suggested "+presetRole.Name+" preserves existing custom grant");}
+  Denied(()=>new LocalPractice(path).ApplySuggestedRoleGrants(role.Id,new[]{"Work.Own"}),"unauthenticated preset application denied");
   Invalid(()=>s.SetStaffGrant(role.Id,"Administration.Manage",true,false),"administration grant protected");
   Invalid(()=>s.SetStaffGrant(admin.Id,"Clients.View",false,true),"administrator grants protected");
   Denied(()=>new LocalPractice(path).FirmName(),"unauthenticated firm identity denied");
