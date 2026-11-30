@@ -33,6 +33,21 @@ public sealed partial class ManagerDesktopProbe : IAccountingConnectionProbe
             ?RequestAsync(endpoint,secret,false,ct,resource:resource,readFinancial:true):Task.FromResult(new AccountingProbeResult("InvalidResource"));
     public Task<AccountingProbeResult> InspectDetailAsync(string endpoint,string secret,AccountingDetailResource resource,Guid key,CancellationToken ct=default)
         =>key==Guid.Empty||!Enum.IsDefined(resource)?Task.FromResult(new AccountingProbeResult("InvalidDetail")):RequestAsync(endpoint,secret,false,ct,detail:resource,detailKey:key);
+    // Read-only qualification of an explicitly expected synthetic business.
+    // Does not enroll a marker, persist credentials, or authorize posting.
+    public async Task<AccountingProbeResult> QualifySyntheticConnectionAsync(string endpoint,string secret,Guid expectedMarker,CancellationToken ct=default)
+    {
+        if(expectedMarker==Guid.Empty)return new("InvalidMarker");
+        var before=await FindMarkerAsync(endpoint,secret,BusinessMarker.TestName,ct).ConfigureAwait(false);
+        if(!before.Success)return before;
+        if(before.MarkerKey!=expectedMarker)return new("MarkerMismatch",200);
+        var probe=await InspectCustomersAsync(endpoint,secret,ct).ConfigureAwait(false);
+        if(!probe.Success)return probe;
+        var after=await FindMarkerAsync(endpoint,secret,BusinessMarker.TestName,ct).ConfigureAwait(false);
+        if(!after.Success)return after;
+        if(after.MarkerKey!=expectedMarker)return new("MarkerMismatch",200);
+        return ct.IsCancellationRequested?new("Cancelled"):new("Connected",200);
+    }
     private const int MaxResponseBytes = 1_048_576;
     public Task<AccountingProbeResult> TestAsync(string endpoint,string secret,CancellationToken cancellationToken=default)
         =>RequestAsync(endpoint,secret,false,cancellationToken);
