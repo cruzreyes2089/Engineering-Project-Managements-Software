@@ -28,10 +28,11 @@ internal static class IntegratedAcceptanceStartupTests
   Refuse(()=>service.AcceptProposalWithAgreement(proposal,hash,"Signed proposal","signed.pdf",signed,"Synthetic review",false),"unreviewed document refused");
   Refuse(()=>service.AcceptProposalWithAgreement(proposal,hash,"Signed proposal","bad.txt",signed,"Synthetic review",true),"failed attachment rolls back project creation");
   check(service.SearchProposals().Single().State=="Issued"&&service.SearchPendingProjects().Count==0,"failed attachment leaves proposal issued and no project");
+  check(service.AcceptProposalWithAgreement(proposal,new string('0',64),"Signed proposal","signed.pdf",signed,"Synthetic review",true).Outcome=="SnapshotMismatch"&&service.SearchPendingProjects().Count==0,"stale issued revision cannot create a project");
   var accepted=service.AcceptProposalWithAgreement(proposal,hash,"Signed proposal","signed.pdf",signed,"Synthetic review",true);
   check(accepted.Outcome=="Accepted"&&accepted.ProjectId.HasValue,"signed proposal acceptance creates pending project");
   var handoff=service.ReadProjectHandoff(accepted.ProjectId!.Value);
-  check(handoff.Agreement!=null&&handoff.Agreement.IssuedHash==hash,"accepted project retains the signed document for subsequent authorization");
+  check(handoff.CurrentAgreement!=null&&handoff.CurrentAgreement.IssuedHash==hash&&handoff.State=="Pending"&&!handoff.HasAuthorization,"accepted project retains the signed document for subsequent authorization");
   check(service.AcceptProposalWithAgreement(proposal,hash,"Signed proposal","signed.pdf",signed,"Synthetic review",true).ProjectId==accepted.ProjectId,"exact signed acceptance retry creates no duplicate");
   Refuse(()=>service.AcceptProposalWithAgreement(proposal,hash,"Executed professional services agreement","other.pdf","%PDF-1.7\nDifferent synthetic document\n%%EOF"u8.ToArray(),"Synthetic review",true),"different agreement cannot be silently substituted on acceptance retry");
   check(service.SearchPendingProjects().Count==1,"only one pending project created");
