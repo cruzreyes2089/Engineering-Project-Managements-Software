@@ -27,11 +27,16 @@ internal static class AccountingMarkerTests
   await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
    check((await s.SaveAccountingProfileAsync(url,token)).Outcome=="MarkerMismatch","different marker blocks replacement");
    check(s.ReadAccountingProfile()==old,"wrong marker preserves profile");
-  },2,responseFor:req=>Reply(req,other));
+  },1,responseFor:req=>Reply(req,other));
   await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
    check((await s.SaveAccountingProfileAsync(url,token)).Success,"same marker accepts replacement");
    check((await s.EnrollOrVerifyMarkerAsync(false)).Success,"marker reverified after replacement");
-  },3,responseFor:req=>Reply(req,id));
+  },4,responseFor:req=>Reply(req,id));
+  var savedBeforeSwitch=s.ReadAccountingProfile();var switchReads=0;
+  await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+   check((await s.SaveAccountingProfileAsync(url,token)).Outcome=="MarkerMismatch","profile replacement rejects business switched during diagnostic");
+   check(s.ReadAccountingProfile()==savedBeforeSwitch,"changed business leaves saved credentials unchanged");
+  },3,responseFor:req=>req.StartsWith("GET /api2/text-custom-fields?")?Marker(++switchReads==1?id:other):"{\"customers\":[]}");
   var probe=new ManagerDesktopProbe();
   check((await probe.QualifySyntheticConnectionAsync("http://127.0.0.1:1/api2",token,Guid.Empty)).Outcome=="InvalidMarker","qualification rejects empty expected marker before network");
   var qualificationRequests=new List<string>();
