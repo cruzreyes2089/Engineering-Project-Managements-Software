@@ -20,6 +20,12 @@ public sealed partial class LocalPractice
  public ConfiguredFolderPreferences SaveAdministrativeFolderSettings(int expectedRevision,string proposed,bool automatic)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
+  return SaveAdministrativeFolderSettingsCore(c,t,actor,expectedRevision,proposed,automatic);
+ }
+ // First-run setup and authenticated settings share the same location checks.
+ // PublishWorkflowPreferences commits the transaction, including bootstrap.
+ ConfiguredFolderPreferences SaveAdministrativeFolderSettingsCore(SqliteConnection c,SqliteTransaction t,long actor,int expectedRevision,string proposed,bool automatic)
+ {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
   var prior=LoadFolderPreferences(c,t);
   if(prior.Revision!=expectedRevision||prior.Revision>=MaxWorkflowPreferenceRevisions)throw new ArgumentException("Company settings changed. Reload.");
