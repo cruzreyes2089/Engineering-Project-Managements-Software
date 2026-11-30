@@ -85,7 +85,7 @@ internal sealed class EmployeeRequestsWindow:Window
  void SaveAction(Window w,StackPanel p,string label,Action action)
  {
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var save=new Button{Content=label};p.Children.Add(save);
-  save.Click+=(_,_)=>{try{action();w.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}catch(Exception){feedback.Text="Operation not confirmed. Close and refresh request history before retrying.";save.IsEnabled=false;}};
+  save.Click+=(_,_)=>{try{if(!RequiredFields.CheckRegistered(feedback,p))return;action();w.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}catch(Exception){feedback.Text="Operation not confirmed. Close and refresh request history before retrying.";save.IsEnabled=false;}};
  }
  void AdjustBalance()
  {
@@ -126,7 +126,7 @@ internal sealed class EmployeeRequestsWindow:Window
   var start=new DatePicker{SelectedDate=DateTime.Today};var end=new DatePicker{SelectedDate=DateTime.Today};
   var partial=new TextBox{MaxLength=12};
   var reason=new TextBox{MaxLength=LocalPractice.LeaveReasonMaxLength,TextWrapping=TextWrapping.Wrap,MinHeight=55};
-  Field(p,"Leave type",category);Field(p,"Start date",start);Field(p,"End date",end);Field(p,"Partial-day hours (optional, one date only)",partial);Field(p,"Reason (optional)",reason);
+  RequiredFields.Add(p,"Leave type",category);RequiredFields.Add(p,"Start date",start);RequiredFields.Add(p,"End date",end,true,()=>start.SelectedDate.HasValue&&end.SelectedDate.HasValue&&end.SelectedDate.Value>=start.SelectedDate.Value);RequiredFields.Add(p,"Partial-day hours (optional, one date only)",partial,false,()=>string.IsNullOrWhiteSpace(partial.Text)||start.SelectedDate==end.SelectedDate&&decimal.TryParse(partial.Text,System.Globalization.NumberStyles.AllowDecimalPoint,System.Globalization.CultureInfo.InvariantCulture,out var h)&&h>0&&h<=24);RequiredFields.Add(p,"Reason (optional)",reason,false);
   p.Children.Add(new TextBlock{Text="Full-day estimates use your assigned schedule. Enter a brief reason if desired; do not include confidential medical details.",TextWrapping=TextWrapping.Wrap});
   var key=Guid.NewGuid();SaveAction(w,p,"Submit request",()=>service.RequestMyLeave(new(key,(string)category.SelectedItem,WorkWindowFields.Day(start),WorkWindowFields.Day(end),string.IsNullOrWhiteSpace(partial.Text)?null:WorkWindowFields.DecimalMinutes(partial.Text),reason.Text)));
   if(w.ShowDialog()==true)Refresh();

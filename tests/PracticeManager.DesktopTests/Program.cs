@@ -44,6 +44,7 @@ internal static class Program
   try
   {
    var app=new App();app.InitializeComponent();
+   var requiredPanel=new StackPanel();var requiredInput=new TextBox();var feedback=new TextBlock();var requiredLabel=RequiredFields.Add(requiredPanel,"Test mandatory field",requiredInput);Check(requiredLabel.Inlines.OfType<System.Windows.Documents.Run>().Any(r=>r.Text==" *"),"required field label has a visible asterisk");Check(!RequiredFields.CheckRegistered(feedback,requiredPanel)&&Equals(requiredInput.BorderBrush,Brushes.Firebrick),"empty required field is highlighted on save");requiredInput.Text="corrected";Check(!Equals(requiredInput.BorderBrush,Brushes.Firebrick)&&RequiredFields.CheckRegistered(feedback,requiredPanel),"corrected required field clears red highlight immediately");
    var root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"crc-ui-"+Guid.NewGuid().ToString("N"))).FullName;
    const string pw="Synthetic-desktop-fixture-54";
    var startup=new MainWindow(new[]{"--configured-acceptance-new"},root);

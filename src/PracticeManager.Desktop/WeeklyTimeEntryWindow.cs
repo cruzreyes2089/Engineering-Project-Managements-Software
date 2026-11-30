@@ -33,8 +33,8 @@ internal sealed class WeeklyTimeEntryWindow:Window
   var top=new StackPanel();
   top.Children.Add(new TextBlock{Text=$"Enter hours — {monday:MMM d} to {monday.AddDays(6):MMM d, yyyy}",FontSize=22,FontWeight=FontWeights.SemiBold});
   top.Children.Add(new TextBlock{Text=persistent?"Add project and office hours, save your draft, or submit together. Submitted hours are not replaced.":"Add actual project and office hours, then submit together. Draft rows exist only in this window until submission. Existing saved time is not replaced.",TextWrapping=TextWrapping.Wrap});
-  void Field(string label,Control control){inputs.Children.Add(new TextBlock{Text=label});inputs.Children.Add(control);}
-  Field("Work date",dates);Field("Type",kind);Field("Project or office category",target);Field("Project activity",activity);Field("Decimal hours",hours);Field("Description",description);
+  void Field(string label,Control control)=>RequiredFields.Add(inputs,label,control);
+  Field("Work date",dates);Field("Type",kind);Field("Project or office category",target);var activityHeading=RequiredFields.Add(inputs,"Project activity",activity,true,()=>kind.SelectedIndex!=0||!string.IsNullOrWhiteSpace(activity.Text));Field("Decimal hours",hours);Field("Description",description);RequiredFields.Register(hours,()=>decimal.TryParse(hours.Text,System.Globalization.NumberStyles.AllowDecimalPoint,System.Globalization.CultureInfo.InvariantCulture,out var v)&&v>0&&v<=24,"Enter positive decimal hours, at most 24.");void UpdateActivityLabel(){activityHeading.Inlines.Clear();activityHeading.Inlines.Add(new System.Windows.Documents.Run("Project activity"));if(kind.SelectedIndex==0)activityHeading.Inlines.Add(new System.Windows.Documents.Run(" *"){Foreground=System.Windows.Media.Brushes.Firebrick,FontWeight=FontWeights.Bold});}kind.SelectionChanged+=(_,_)=>UpdateActivityLabel();UpdateActivityLabel();
   var rowActions=new WrapPanel();rowActions.Children.Add(add);rowActions.Children.Add(remove);inputs.Children.Add(rowActions);
   top.Children.Add(new ScrollViewer{Content=inputs,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=300});
   top.Children.Add(feedback);
@@ -84,6 +84,7 @@ internal sealed class WeeklyTimeEntryWindow:Window
  {
   try
   {
+   if(!RequiredFields.CheckRegistered(feedback,inputs))return;
    if(rows.Count>=500)throw new ArgumentException("Submit no more than 500 entries at once.");
    if(dates.SelectedItem is not EntryDay date)throw new ArgumentException("Select an actual work date.");
    var minutes=WorkWindowFields.DecimalMinutes(hours.Text);
