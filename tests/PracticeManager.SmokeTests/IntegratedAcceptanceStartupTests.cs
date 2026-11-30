@@ -7,6 +7,27 @@ internal static class IntegratedAcceptanceStartupTests
   if(!OperatingSystem.IsWindows())return;
   var root=Directory.CreateDirectory(Path.Combine(parent,"i54")).FullName;
   void Refuse(Action a,string label){try{a();}catch(ArgumentException){check(true,label);return;}catch(UnauthorizedAccessException){check(true,label);return;}catch(InvalidOperationException){check(true,label);return;}throw new Exception("FAIL: "+label);}
+  // Combined configured desktop acceptance, distinct from older modes.
+  var configured=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-new"});
+  var configuredRoot=Path.Combine(root,"CRC Practice Manager CONFIGURED ACCEPTANCE 54",configured.SessionId);
+  var configuredService=configured.Service;
+  check(configuredService.SupportsPersistentWeeklyDrafts&&configuredService.SupportsDirectExpenses&&configuredService.SupportsProposalIntake&&!configuredService.IsInitialized(),"combined configured desktop route creates fresh schema-54 capability");
+  configuredService.BootstrapConfiguredFirm("Synthetic combined acceptance","owner",pw,"QA","Standard",automaticProjectFolders:true);
+  check(configuredService.Login("owner",pw)&&configuredService.ReadFirmComplianceStatus().Schema==54,"combined configured desktop route authenticates with explicit policy");
+  var outside=Path.Combine(root,"outside-configured-session");
+  Refuse(()=>configuredService.ReviewNewProjectStorageRoot(outside),"combined acceptance refuses engineering location outside session");
+  Refuse(()=>configuredService.SaveAdministrativeFolderSettings(0,outside,true),"combined acceptance refuses administrative location outside session");
+  Refuse(()=>configuredService.ChangeManagedBackupDestination(0,outside,true),"combined acceptance refuses backup location outside session");
+  check(!Directory.Exists(outside),"combined acceptance does not create directories outside its session");
+  var admin=Path.Combine(configuredRoot,"synthetic-administration");
+  check(configuredService.SaveAdministrativeFolderSettings(0,admin,true).AdministrativeRoot==admin,"combined acceptance permits its own administrative location");
+  var backup= configuredService.CreateManagedBackup();
+  check(configuredService.VerifyManagedBackup(backup.FileName).WorkflowPreferencesPath!=null,"combined acceptance route supports verified managed backups");
+  configuredService.Logout();
+  Refuse(()=>ProductionAcceptanceStartup.Open(root,new[]{"--production-acceptance-session",configured.SessionId}),"older acceptance route refuses configured schema-54 session");
+  var configuredResumed=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-session",configured.SessionId});
+  check(configuredResumed.Service.Login("owner",pw)&&configuredResumed.Service.ReadConfiguredFolderPreferences().AdministrativeRoot==admin&&configuredResumed.Service.SupportsDirectExpenses,"combined configured desktop acceptance reopens exact session");
+  configuredResumed.Service.Logout();
   var workspace=DevelopmentWorkspace.Resolve(root,new[]{"--integrated-acceptance-new"});
   var id=workspace.AcceptanceId!;
   check(workspace.IsIntegratedAcceptance&&workspace.IsAcceptance&&!File.Exists(workspace.DatabasePath),"integrated candidate reserves isolated fresh session");
