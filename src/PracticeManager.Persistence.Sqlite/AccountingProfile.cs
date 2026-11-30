@@ -38,12 +38,9 @@ public sealed partial class LocalPractice
   }
   if(!OperatingSystem.IsWindows())return new("CredentialUnavailable");
   endpoint=endpoint.Trim();
-  var result=await new ManagerDesktopProbe().TestAsync(endpoint,key,ct);
+  var probe=new ManagerDesktopProbe();
+  var result=marker.HasValue?await probe.QualifySyntheticConnectionAsync(endpoint,key,marker.Value,ct):await probe.TestAsync(endpoint,key,ct);
   if(!result.Success)return result;
-  if(marker.HasValue){
-   var verified=await VerifyMarkerAtAsync(endpoint,key,marker.Value,ct);
-   if(!verified.Success)return verified;
-  }
   if(ct.IsCancellationRequested)return new("Cancelled");
   byte[] encrypted;
   var input=Encoding.UTF8.GetBytes(key);
