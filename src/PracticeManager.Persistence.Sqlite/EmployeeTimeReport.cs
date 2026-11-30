@@ -2,17 +2,34 @@ using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 public sealed partial class LocalPractice
 {
- public bool CanReadEmployeeTimeReport()=>Can("Reports.Operations")&&Can("Work.Review")&&Can("Employees.View")&&Can("Projects.View")&&Can("Clients.View");
+ const string EmployeeTimeReportGrant="Reports.EmployeeTime";
+ public bool CanReadEmployeeTimeReport()=>Can("Employees.View")&&Can("Projects.View")&&Can("Clients.View")&&(Can(EmployeeTimeReportGrant)||(Can("Reports.Operations")&&Can("Work.Review")));
+ private long RequireEmployeeTimeReport(Microsoft.Data.Sqlite.SqliteConnection c,Microsoft.Data.Sqlite.SqliteTransaction t)
+ {
+  RequireProjectView(c,t);Require(c,t,"Employees.View");
+  try{return Require(c,t,EmployeeTimeReportGrant);}catch(UnauthorizedAccessException){Require(c,t,"Reports.Operations");return Require(c,t,"Work.Review");}
+ }
  public EmployeeTimeReport ReadEmployeeTimeReport(EmployeeTimeFilter filter)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);
-  RequireWorkReview(c,t,"Work.Review");Require(c,t,"Reports.Operations");
+  RequireEmployeeTimeReport(c,t);
   return ReadEmployeeTimeReportCore(c,t,filter);
+ }
+ public IReadOnlyList<EmployeeHoursSummary> ReadEmployeeHoursSummary(EmployeeTimeFilter filter)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireEmployeeTimeReport(c,t);return ReadEmployeeHoursSummaryCore(c,t,ReadEmployeeTimeReportCore(c,t,filter));
+ }
+ private IReadOnlyList<EmployeeHoursSummary> ReadEmployeeHoursSummaryCore(Microsoft.Data.Sqlite.SqliteConnection c,Microsoft.Data.Sqlite.SqliteTransaction t,EmployeeTimeReport report)
+ {
+  var f=report.Filter;if(f.ProjectId.HasValue||f.Status!="All")throw new ArgumentException("Select all projects plus overhead and all review statuses for the employee hours summary.");
+  var byEmployee=EmployeeHoursSummary.From(report).ToDictionary(x=>x.EmployeeId);
+  var people=new List<(long Id,string Number,string Name,bool Active)>();using(var q=Command(c,t,"SELECT id,employee_no,trim(first_name||' '||last_name),active FROM employees WHERE ($e IS NULL OR id=$e) ORDER BY last_name,first_name,id LIMIT 501",("$e",f.EmployeeId)))using(var row=q.ExecuteReader()){while(row.Read()){if(people.Count==500)throw new ArgumentException("Narrow employee filters.");people.Add((row.GetInt64(0),row.GetString(1),row.GetString(2),row.GetInt64(3)==1));}}
+  var result=new List<EmployeeHoursSummary>();foreach(var e in people){var usage=ReadLeaveUsage(c,t,e.Id).Where(x=>x.Input.Date>=f.Start&&x.Input.Date<=f.End).ToArray();if(!byEmployee.TryGetValue(e.Id,out var value)){if(!e.Active&&usage.Length==0&&!f.EmployeeId.HasValue)continue;value=new(e.Id,e.Number,e.Name,0,0,0,0,0);}result.Add(value with{ConfirmedPaidLeaveHours=usage.Where(x=>!x.ReviewChanged).Sum(x=>x.PaidHours),ConfirmedUnpaidLeaveHours=usage.Where(x=>!x.ReviewChanged).Sum(x=>x.UnpaidHours),LeaveHoursNeedingReview=usage.Where(x=>x.ReviewChanged).Sum(x=>x.TotalMinutes)/60m});}return result.AsReadOnly();
  }
  public string PrepareEmployeeTimeReportCsv(EmployeeTimeFilter filter,bool includeAttendance=false,bool includeSummary=false)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);
-  var actor=RequireWorkReview(c,t,"Work.Review");Require(c,t,"Reports.Operations");
+  var actor=RequireEmployeeTimeReport(c,t);
   var report=ReadEmployeeTimeReportCore(c,t,filter);
   var rows=new List<IReadOnlyList<string?>>{
    new[]{"EMPLOYEE TIME — OPERATIONAL REPORT ONLY; NOT PAYROLL"},
@@ -20,11 +37,11 @@ public sealed partial class LocalPractice
    new[]{SafeCsv.Date(filter.Start),SafeCsv.Date(filter.End),SafeCsv.Number(filter.EmployeeId),SafeCsv.Number(filter.ProjectId),filter.Status},
    new[]{"Approved minutes","Pending minutes","Rejected minutes","Invalidated minutes"},
    new[]{SafeCsv.Number(report.ApprovedMinutes),SafeCsv.Number(report.PendingMinutes),SafeCsv.Number(report.RejectedMinutes),SafeCsv.Number(report.InvalidatedMinutes)},
-   new[]{"Source","Record ID","Employee number","Employee","Project number","Task or category","Work date","Minutes","Status"}
+   new[]{"Source","Record ID","Employee number","Employee","Project number","Task or category","Work date","Minutes","Status","Decimal hours"}
   };
-  rows.AddRange(report.Rows.Select(x=>(IReadOnlyList<string?>)new[]{x.Source,SafeCsv.Number(x.SubmissionId),x.EmployeeNumber,x.Employee,x.ProjectNumber,x.TaskOrCategory,SafeCsv.Date(x.WorkDate),SafeCsv.Number(x.Minutes),x.Status}));
-  if(includeAttendance){RequireWorkCorrection(c,t);var comparison=ReadEmployeeDayComparisonCore(c,t,report);rows.Add(new[]{"ATTENDANCE COMPARISON — closed clock hours minus approved and pending recorded hours; not payroll"});rows.Add(new[]{"Employee","Date","Approved project hours","Approved office hours","Pending hours","Rejected hours","Invalidated hours","Closed clock hours","Open sessions","Difference hours (blank if open)"});string Hours(decimal value)=>value.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture);rows.AddRange(comparison.Select(x=>(IReadOnlyList<string?>)new[]{x.Employee,SafeCsv.Date(x.Date),Hours(x.ApprovedProjectHours),Hours(x.ApprovedOfficeHours),Hours(x.PendingHours),Hours(x.RejectedHours),Hours(x.InvalidatedHours),Hours(x.ClosedAttendanceHours),SafeCsv.Number(x.OpenAttendanceSessions),x.DifferenceHours.HasValue?Hours(x.DifferenceHours.Value):null}));}
-  if(includeSummary){if(filter.ProjectId.HasValue||filter.Status!="All")throw new ArgumentException("Select all projects plus overhead and all review statuses for the employee hours summary.");string H(decimal h)=>h.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture);rows.Add(new[]{"EMPLOYEE HOURS SUMMARY — review approved, pending and rejected hours; not payroll"});rows.Add(new[]{"Employee no.","Employee","Approved project hours","Approved office hours","Approved total hours","Pending hours","Rejected hours","Invalidated hours"});rows.AddRange(EmployeeHoursSummary.From(report).Select(x=>(IReadOnlyList<string?>)new[]{x.EmployeeNumber,x.Employee,H(x.ProjectHours),H(x.OfficeHours),H(x.ApprovedHours),H(x.PendingHours),H(x.RejectedHours),H(x.InvalidatedHours)}));}
+  rows.AddRange(report.Rows.Select(x=>(IReadOnlyList<string?>)new[]{x.Source,SafeCsv.Number(x.SubmissionId),x.EmployeeNumber,x.Employee,x.ProjectNumber,x.TaskOrCategory,SafeCsv.Date(x.WorkDate),SafeCsv.Number(x.Minutes),x.Status,x.Hours.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture)}));
+  if(includeAttendance){RequireWorkCorrection(c,t);Require(c,t,"Reports.Operations");var comparison=ReadEmployeeDayComparisonCore(c,t,report);rows.Add(new[]{"ATTENDANCE COMPARISON — closed clock hours minus approved and pending recorded hours; not payroll"});rows.Add(new[]{"Employee","Date","Approved project hours","Approved office hours","Pending hours","Rejected hours","Invalidated hours","Closed clock hours","Open sessions","Difference hours (blank if open)"});string Hours(decimal value)=>value.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture);rows.AddRange(comparison.Select(x=>(IReadOnlyList<string?>)new[]{x.Employee,SafeCsv.Date(x.Date),Hours(x.ApprovedProjectHours),Hours(x.ApprovedOfficeHours),Hours(x.PendingHours),Hours(x.RejectedHours),Hours(x.InvalidatedHours),Hours(x.ClosedAttendanceHours),SafeCsv.Number(x.OpenAttendanceSessions),x.DifferenceHours.HasValue?Hours(x.DifferenceHours.Value):null}));}
+  if(includeSummary){if(filter.ProjectId.HasValue||filter.Status!="All")throw new ArgumentException("Select all projects plus overhead and all review statuses for the employee hours summary.");string H(decimal h)=>h.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture);rows.Add(new[]{"EMPLOYEE HOURS SUMMARY — review approved, pending and rejected hours; not payroll"});rows.Add(new[]{"Employee no.","Employee","Approved project hours","Approved office hours","Approved total hours","Pending hours","Rejected hours","Invalidated hours","Confirmed paid leave hours","Confirmed unpaid leave hours","Leave hours needing review"});rows.AddRange(ReadEmployeeHoursSummaryCore(c,t,report).Select(x=>(IReadOnlyList<string?>)new[]{x.EmployeeNumber,x.Employee,H(x.ProjectHours),H(x.OfficeHours),H(x.ApprovedHours),H(x.PendingHours),H(x.RejectedHours),H(x.InvalidatedHours),H(x.ConfirmedPaidLeaveHours),H(x.ConfirmedUnpaidLeaveHours),H(x.LeaveHoursNeedingReview)}));}
   var csv=SafeCsv.Build(rows);
   Audit(c,t,actor,"PrepareEmployeeTimeExport","Firm",1);t.Commit();return csv;
  }
@@ -65,7 +82,7 @@ public sealed partial class LocalPractice
   return new(filter,rows.AsReadOnly(),approved,pending,rejected,invalidated);
  }
 
- public bool CanReadEmployeeAttendanceComparison()=>CanReadEmployeeTimeReport()&&Can("Work.Correct");
+ public bool CanReadEmployeeAttendanceComparison()=>CanReadEmployeeTimeReport()&&Can("Work.Review")&&Can("Reports.Operations")&&Can("Work.Correct");
  public IReadOnlyList<EmployeeDayTimeComparison> ReadEmployeeDayComparison(EmployeeTimeFilter filter)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireWorkCorrection(c,t);Require(c,t,"Reports.Operations");

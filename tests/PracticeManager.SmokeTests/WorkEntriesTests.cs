@@ -276,6 +276,12 @@ internal static class WorkEntriesTests
   Denied(()=>worker.ReadEmployeeTimeReport(new(employee,project,day,day,"All")),"own-work access cannot read management time report");
   var employeeSummary=EmployeeHoursSummary.From(timeDetail).Single();check(employeeSummary.ProjectHours==1.5m&&employeeSummary.OfficeHours==2m&&employeeSummary.ApprovedHours==3.5m&&employeeSummary.PendingHours==1m,"employee hours summary separates approved project and office hours from pending");
   check(admin.PrepareEmployeeTimeReportCsv(new(employee,null,day,day,"All"),false,true).Contains("EMPLOYEE HOURS SUMMARY"),"employee summary export available");
+  admin.SetStaffGrant(role.Id,"Reports.EmployeeTime",true,false);
+  check(worker.CanReadEmployeeTimeReport()&&!worker.Can("Work.Review")&&!worker.Can("Billing.Classify"),"dedicated report grant requires no review or billing authority");
+  check(worker.ReadEmployeeHoursSummary(new(employee,null,day,day,"All")).Single().ApprovedHours==3.5m,"read-only payroll preparation sees approved hours");
+  Denied(()=>worker.ReadEmployeeDayComparison(new(employee,null,day,day,"All")),"employee report grant cannot access restricted attendance comparison");
+  admin.SetStaffGrant(role.Id,"Reports.EmployeeTime",false,true);
+  Denied(()=>worker.ReadEmployeeHoursSummary(new(employee,null,day,day,"All")),"revoked report grant immediately denies payroll hours");
   var timeCsv=admin.PrepareEmployeeTimeReportCsv(new(employee,project,day,day,"Approved"));
   check(timeCsv.Contains("EMPLOYEE TIME")&&timeCsv.Contains("\"90\",\"0\",\"0\",\"0\"")&&timeCsv.Contains("Record ID")&&!timeCsv.Contains("Overhead")&&!timeCsv.Contains("Billing rate"),"time export preserves filtered minutes and excludes overhead and compensation");
   check(!timeCsv.Contains("Actual work before discontinuation"),"employee export contains no work narrative");
