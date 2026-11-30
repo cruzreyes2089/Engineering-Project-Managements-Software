@@ -9,6 +9,11 @@ public sealed partial class LocalPractice
   if(!confirmed)throw new ArgumentException("Confirm storage settings.");
   using var lease=AcquireManagedBackupOperation();using var c=Open();using var t=c.BeginTransaction(deferred:false);
   var actor=RequireAdministration(c,t);Require(c,t,"Administration.RecoveryCopy");
+  return SaveUnifiedStorageSettingsCore(c,t,actor,folderRevision,backupRevision,engineering,administration,backup,autoEngineering,autoAdministration,byYear);
+ }
+ // Shared by authenticated company settings and the single uninitialized-company bootstrap transaction.
+ private StorageSettingsSnapshot SaveUnifiedStorageSettingsCore(SqliteConnection c,SqliteTransaction t,long actor,int folderRevision,int backupRevision,string engineering,string administration,string backup,bool autoEngineering,bool autoAdministration,bool byYear)
+ {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
   var prior=LoadFolderPreferences(c,t);var er=EngineeringRootHistory(c,t);var ar=AdministrativeRootHistory(c,t);var br=BackupRootHistory(c,t);
   if(prior.Revision!=folderRevision||prior.Revision>=MaxWorkflowPreferenceRevisions||br.Count-1!=backupRevision||br.Count>=1000)throw new ArgumentException("Storage settings changed. Reopen settings.");
