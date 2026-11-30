@@ -177,7 +177,7 @@ internal static class ProductionWorkspaceStartupCandidate
   var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,id,allow53:!fresh54,allow54:fresh54);
   // A fresh authorized installed workspace uses the exact configured54 ledger.
   // No acceptance session is opened, and no existing schema53 is upgraded here.
-  var service=fresh54?LocalPractice.OpenQualifiedSchema54Fixture(layout,id):LocalPractice.OpenQualifiedUpgradeFixture(layout,id);
+  var service=fresh54?LocalPractice.OpenReleaseBoundSchema54(layout,id,launch):LocalPractice.OpenQualifiedUpgradeFixture(layout,id);
   Require(ReadBinding(control)==id);ReviewControl(control,true);
   return new(id,service);
  }
