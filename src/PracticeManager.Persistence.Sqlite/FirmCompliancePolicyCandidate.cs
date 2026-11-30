@@ -12,7 +12,7 @@ public sealed partial class LocalPractice
   if(schema==FirmComplianceCandidateSchema)return true;
   if(schema is not (51 or 52 or 53 or 54))return false;
   var application=Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"));
-  if(application!=0&&(schema!=53||application!=ProductionWorkspaceIdentityCandidate.ApplicationId))throw new ArgumentException("Unexpected firm policy workspace identity.");
+  if(application!=0&&(schema is not (53 or 54)||application!=ProductionWorkspaceIdentityCandidate.ApplicationId))throw new ArgumentException("Unexpected firm policy workspace identity.");
   var table=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='firm_compliance_policy'"));
   var events=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action IN ('InitializeFirmComplianceStandard','InitializeFirmComplianceEnhanced')"));
   if(table==0&&events==0)return false;
