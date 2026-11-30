@@ -6,7 +6,7 @@ namespace PracticeManager.Desktop;
 internal sealed class EmployeeRequestsWindow:Window
 {
  readonly LocalPractice service;readonly EmployeeRecord? employee;
- readonly DataGrid schedules=WorkWindowFields.Grid(),leave=WorkWindowFields.Grid();
+ readonly DataGrid schedules=WorkWindowFields.Grid(),leave=WorkWindowFields.Grid(),balances=WorkWindowFields.Grid();
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
  public EmployeeRequestsWindow(LocalPractice service,EmployeeRecord? employee=null,EmployeeRequestAlert? selectedRequest=null)
  {
@@ -35,6 +35,11 @@ internal sealed class EmployeeRequestsWindow:Window
    tabs.Items.Add(new TabItem{Header="Schedule changes",Content=Page(schedules,("Approve schedule",()=>DecideSchedule(true)),("Decline",()=>DecideSchedule(false)))});
    tabs.Items.Add(new TabItem{Header="Time off",Content=Page(leave,("Review and approve",ApproveLeaveTimesheet),("Acknowledge only",AcknowledgeLeave),("Review pay and protection",ReviewLeave),("Correct leave taken",RecordLeaveUsage),("Cancel future leave",CancelFutureLeave))});
   }
+  WorkWindowFields.Columns(balances,("Type","Category"),("Opening date","OpeningDate"),("Credits (h)","CreditedHours"),("Used (h)","UsedHours"),("Balance (h)","BalanceHours"),("Reserved (h)","ReservedHours"),("After reservations (h)","AfterReservationsHours"),("Status","Status"));
+  var balancePage=employee==null?Page(balances):Page(balances,("Record balance / adjustment",AdjustBalance));
+  var explanation=new TextBlock{Text="Recorded credits less confirmed paid leave. Approved but unconfirmed leave is reserved separately. Not configured means unknown, not zero. No automatic accrual, payroll calculation or leave denial.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(4)};
+  DockPanel.SetDock(explanation,Dock.Bottom);balancePage.Children.Insert(balancePage.Children.Count-1,explanation);
+  tabs.Items.Add(new TabItem{Header="Leave balances",Content=balancePage});
   root.Children.Add(tabs);Content=root;Run(Refresh);
   if(selectedRequest!=null&&employee?.Id==selectedRequest.EmployeeId)
   {
@@ -46,15 +51,15 @@ internal sealed class EmployeeRequestsWindow:Window
  {
   try{action();}
   catch(ArgumentException ex){status.Text=ex.Message;}
-  catch(UnauthorizedAccessException){schedules.ItemsSource=leave.ItemsSource=null;status.Text="Access denied.";}
-  catch(Exception){schedules.ItemsSource=leave.ItemsSource=null;status.Text="Operation not confirmed. Refresh before retrying.";}
+  catch(UnauthorizedAccessException){schedules.ItemsSource=leave.ItemsSource=balances.ItemsSource=null;status.Text="Access denied.";}
+  catch(Exception){schedules.ItemsSource=leave.ItemsSource=balances.ItemsSource=null;status.Text="Operation not confirmed. Refresh before retrying.";}
  }
  void Refresh()
  {
-  schedules.ItemsSource=leave.ItemsSource=null;
+  schedules.ItemsSource=leave.ItemsSource=balances.ItemsSource=null;
   var a=employee==null?service.ReadMyScheduleRequests():service.ReadEmployeeScheduleRequests(employee.Id);
   var b=employee==null?service.ReadMyLeaveRequests():service.ReadEmployeeLeaveRequests(employee.Id);
-  schedules.ItemsSource=a.Select(x=>new ScheduleDisplay(x)).ToArray();leave.ItemsSource=b.Select(x=>new LeaveDisplay(x)).ToArray();status.Text="";
+  schedules.ItemsSource=a.Select(x=>new ScheduleDisplay(x)).ToArray();leave.ItemsSource=b.Select(x=>new LeaveDisplay(x)).ToArray();balances.ItemsSource=employee==null?service.ReadMyLeaveBalances():service.ReadEmployeeLeaveBalances(employee.Id);status.Text="";
  }
  sealed record ScheduleDisplay(ScheduleChangeRequest Request)
  {
@@ -80,6 +85,21 @@ internal sealed class EmployeeRequestsWindow:Window
  {
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var save=new Button{Content=label};p.Children.Add(save);
   save.Click+=(_,_)=>{try{action();w.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}catch(Exception){feedback.Text="Operation not confirmed. Close and refresh request history before retrying.";save.IsEnabled=false;}};
+ }
+ void AdjustBalance()
+ {
+  if(employee==null||balances.SelectedItem is not EmployeeLeaveBalance selected)throw new ArgumentException("Select an employee vacation or sick leave balance.");
+  var p=new StackPanel{Margin=new Thickness(16)};var w=Dialog("Record "+selected.Category+" balance",p);
+  var opening=selected.Revision==0;
+  var effective=new DatePicker{SelectedDate=DateTime.Today,DisplayDateEnd=DateTime.Today,DisplayDateStart=selected.OpeningDate?.ToDateTime(TimeOnly.MinValue)};
+  var hours=new TextBox{MaxLength=15};var note=new TextBox{MaxLength=300};
+  p.Children.Add(new TextBlock{Text=opening?"Enter the verified opening balance at the start of the selected date. Earlier leave must already be reflected in that balance.":"Enter a positive earned credit or a negative reviewed correction. Do not enter an additional deduction for leave already recorded by this application.",TextWrapping=TextWrapping.Wrap});
+  Field(p,"Effective date",effective);Field(p,opening?"Opening hours":"Signed adjustment hours",hours);Field(p,"Reference / reason (no medical details)",note);
+  var key=Guid.NewGuid();SaveAction(w,p,"Save balance record",()=>{
+   if(!decimal.TryParse(hours.Text,System.Globalization.NumberStyles.AllowLeadingSign|System.Globalization.NumberStyles.AllowDecimalPoint,System.Globalization.CultureInfo.InvariantCulture,out var value)||value is < -100000m or >100000m)throw new ArgumentException("Enter a valid number of hours.");
+   var minutes=decimal.ToInt32(decimal.Round(value*60m,0,MidpointRounding.AwayFromZero));
+   service.RecordEmployeeLeaveBalance(employee.Id,selected.Revision,new(key,selected.Category,WorkWindowFields.Day(effective),minutes,note.Text));
+  });if(w.ShowDialog()==true)Refresh();
  }
  void NewSchedule()
  {
