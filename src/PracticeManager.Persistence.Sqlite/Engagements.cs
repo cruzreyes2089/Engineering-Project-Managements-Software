@@ -100,7 +100,7 @@ public sealed partial class LocalPractice
  }
  public ProposalDecision RecordProposalDecision(long id,string expectedHash,bool accepted,string evidenceNote)
  {
-  if(accepted&&integratedWorkspace!=null)throw new ArgumentException("Attach the reviewed signed proposal or agreement when accepting.");
+  if(accepted&&(integratedWorkspace!=null||qualifiedSchema54))throw new ArgumentException("Attach the reviewed signed proposal or agreement when accepting.");
   using var c=Open();using var t=c.BeginTransaction(deferred:false);
   var result=RecordProposalDecisionCore(c,t,id,expectedHash,accepted,evidenceNote);
   if(result.Outcome is "Accepted" or "Rejected")t.Commit();
