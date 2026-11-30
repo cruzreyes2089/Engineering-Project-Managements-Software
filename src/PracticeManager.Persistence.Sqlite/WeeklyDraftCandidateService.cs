@@ -13,14 +13,14 @@ public sealed partial class LocalPractice
   get
   {
    using var c=Open();using var t=c.BeginTransaction(deferred:true);
-   if(productionFixtureLayout!=null||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=54)return false;
+   if((productionFixtureLayout!=null&&!qualifiedSchema54)||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=54)return false;
    RequireWeeklyDraftCandidate(c,t);return true;
   }
  }
  void RequireWeeklyDraftCandidate(SqliteConnection c,SqliteTransaction t)
  {
-  if(productionFixtureLayout!=null||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=54)throw new UnauthorizedAccessException("Isolated schema-54 rehearsal required.");
-  DirectExpenseMigrationCandidate.Verify(c,t);
+  if((productionFixtureLayout!=null&&!qualifiedSchema54)||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=(qualifiedSchema54?ProductionWorkspaceIdentityCandidate.ApplicationId:0)||Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=54)throw new UnauthorizedAccessException("Isolated schema-54 rehearsal required.");
+  DirectExpenseMigrationCandidate.Verify(c,t,qualifiedSchema54?ProductionWorkspaceIdentityCandidate.ApplicationId:0);
  }
  static void ValidateDraftWeek(DateOnly monday)
  {
