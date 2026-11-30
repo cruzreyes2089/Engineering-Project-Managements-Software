@@ -18,7 +18,7 @@ public sealed partial class LocalPractice
  {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured acceptance recovery unavailable.");
   if(!Can("Administration.Manage")||!Can("Administration.RecoveryCopy"))throw new UnauthorizedAccessException();
-  var root=layout.VerifyBackupDestination();
+  var root=CurrentManagedBackupRoot();
   return RestoreRecoveryCopyToNewFile(source,expectedSha256,Path.Combine(root,"CRC-isolated-"+Guid.NewGuid().ToString("N")+".db"));
  }
  public IsolatedRestoreResult RestoreRecoveryCopyToNewFile(string source,string expectedSha256,string destination)
@@ -29,7 +29,7 @@ public sealed partial class LocalPractice
   var input=LocalStoragePath.FilePath(source,mustExist:true,rejectSidecars:true);var target=LocalStoragePath.FilePath(destination,mustExist:false,mustBeNew:true,rejectSidecars:true);
   RecoveryStaging.ReviewDatabasePathLength(input);
   RecoveryStaging.ReviewDatabasePathLength(target);
-  VerifyProductionRecoveryDestination(input);
+  VerifyHistoricalRecoverySource(input);
   VerifyProductionRecoveryDestination(target);
   if(productionFixtureLayout!=null&&!WorkspaceConfidentiality.HasRestrictedFileAcl(input))
    throw new ArgumentException("Recovery source permissions require review.");
