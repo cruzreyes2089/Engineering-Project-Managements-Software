@@ -279,8 +279,10 @@ internal static class ProductionStorageBoundaryTests
    var correctionProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"pc-projects"));
    var correctionBackups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"pc-backups"));
    var correction=ProductionWorkspaceStartupCandidate.CreateNew(correctionProfile,correctionProjects,correctionBackups).Service;
-   correction.BootstrapConfiguredFirm("Synthetic storage correction","owner",pw,"QA","Standard");
+   correction.BootstrapConfiguredFirm("Synthetic storage correction","owner",pw,"QA","Standard",automaticProjectFolders:true);
    check(correction.Login("owner",pw),"unused initial storage correction fixture authenticated");
+   var initialFolderPolicy=correction.ReadConfiguredFolderPreferences();
+   check(initialFolderPolicy.Revision==0&&initialFolderPolicy.Automatic&&initialFolderPolicy.OrganizeByYear&&initialFolderPolicy.AutomaticAdministrativeFolders,"new configured firm defaults to automatic annual folder provisioning");
    var childRoot=Path.Combine(correctionProjects,"Engineering");
    Refuse(()=>correction.ReviewNewProjectStorageRoot(correctionBackups),"unused root cannot overlap backup");
    var forbidden=Path.Combine(correctionProfile,"CRC Practice Manager INTEGRATED ACCEPTANCE");
@@ -300,6 +302,9 @@ internal static class ProductionStorageBoundaryTests
    correction.Logout();
    var correctedReopen=ProductionWorkspaceStartupCandidate.Reopen(correctionProfile).Service;
    check(correctedReopen.Login("owner",pw)&&correctedReopen.ReadConfiguredProjectRoot()==childRoot&&correctedReopen.ReadConfiguredFolderPreferences().AdministrativeRoot==missingAdmin,"initial path correction and administrative root persist after restart");
+   check(correctedReopen.ReadConfiguredFolderPreferences().Automatic,"initial automatic policy persists across storage settings and restart");
+   var overridden=correctedReopen.SaveConfiguredFolderPreferences(adminCreated.Revision,false,ProjectFolderTemplate.Defaults);
+   check(!overridden.Automatic&&!correctedReopen.ReadConfiguredFolderPreferences().Automatic,"explicit saved company preference overrides fresh automatic default");
    correctedReopen.Logout();
    var startupProfile=Directory.CreateDirectory(Path.Combine(parent,"ps")).FullName;
    var startupProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"ps-projects"));
