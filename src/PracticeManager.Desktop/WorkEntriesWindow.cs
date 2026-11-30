@@ -37,7 +37,7 @@ internal sealed class WorkEntriesPage:UserControl
  readonly Window owner;
  readonly TabControl tabs=new();
  readonly TimesheetWeekPage week;
- public void OpenEntry(string kind){tabs.SelectedIndex=kind=="office"?2:1;Run(()=>{if(kind=="office")SubmitOverhead();else if(service.SupportsDirectWork)SubmitDirect();else Submit(false);});}
+ public void OpenEntry(string kind){tabs.SelectedIndex=kind=="office"?2:1;Run(()=>{if(kind=="office")SubmitOverhead();else if(kind=="expense"){if(service.SupportsDirectExpenses)SubmitDirectExpense();else Submit(true);}else if(service.SupportsDirectWork)SubmitDirect();else Submit(false);});}
  public void RefreshPage()=>Run(Refresh);
  readonly LocalPractice service;readonly DataGrid entries=WorkWindowFields.Grid(),attendance=WorkWindowFields.Grid(),overhead=WorkWindowFields.Grid();
  readonly DatePicker start=new(){SelectedDate=DateTime.Today.AddDays(-30)},end=new(){SelectedDate=DateTime.Today};
@@ -132,12 +132,12 @@ internal sealed class WorkEntriesPage:UserControl
   var hours=new TextBox{MaxLength=12,Text=original?.Minutes is int m?(m/60m).ToString("0.########",CultureInfo.InvariantCulture):""};
   var note=new TextBox{MaxLength=1000,Height=85,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Text=original?.Description??""};
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content=original==null?"Save time":"Save correction"};
-  void Add(string label,Control field){panel.Children.Add(new TextBlock{Text=label});panel.Children.Add(field);}
+  void Add(string label,Control field)=>RequiredFields.Add(panel,label,field);
   Add("Date",day);Add("Project",project);Add("Activity",activity);Add("Hours (decimal, e.g. 1.5)",hours);Add("Description",note);panel.Children.Add(feedback);panel.Children.Add(save);
   void LoadProjects(){try{var rows=service.ReadOwnDirectWorkChoicesCandidate(WorkWindowFields.Day(day));project.ItemsSource=rows;project.SelectedItem=original==null?(rows.Count==1?rows[0]:null):rows.SingleOrDefault(x=>x.AccessId==original.DirectAccessId);feedback.Text=rows.Count==0?"No eligible projects. Ask your manager for project access.":"";save.IsEnabled=rows.Count!=0&&(original==null||project.SelectedItem!=null);}catch(Exception){project.ItemsSource=null;save.IsEnabled=false;feedback.Text="Project access unavailable for this date.";}}
   day.SelectedDateChanged+=(_,_)=>LoadProjects();LoadProjects();w.Content=new ScrollViewer{Content=panel};
   var key=Guid.NewGuid();
-  save.Click+=(_,_)=>{try{if(project.SelectedItem is not DirectWorkChoice selected)throw new ArgumentException("Select an authorized project.");var minutes=WorkWindowFields.DecimalMinutes(hours.Text);var input=new DirectTimeInput(key,selected.AccessId,original?.Task??activity.Text,WorkWindowFields.Day(day),minutes,note.Text);if(original==null)service.SubmitDirectTimeCandidate(input);else service.ReplaceDirectTimeCandidate(original.Id,input);w.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}catch(Exception){feedback.Text="Save not confirmed. Check history before retrying.";save.IsEnabled=false;}};
+  save.Click+=(_,_)=>{try{if(!RequiredFields.Check(feedback,(day,day.SelectedDate.HasValue,"Select a date."),(project,project.SelectedItem is DirectWorkChoice,"Select an authorized project."),(activity,!string.IsNullOrWhiteSpace(activity.Text),"Enter an activity."),(hours,decimal.TryParse(hours.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var entered)&&entered>0&&entered<=24,"Enter positive hours, at most 24."),(note,!string.IsNullOrWhiteSpace(note.Text),"Enter a work description.")))return;if(project.SelectedItem is not DirectWorkChoice selected)throw new ArgumentException("Select an authorized project.");var minutes=WorkWindowFields.DecimalMinutes(hours.Text);var input=new DirectTimeInput(key,selected.AccessId,original?.Task??activity.Text,WorkWindowFields.Day(day),minutes,note.Text);if(original==null)service.SubmitDirectTimeCandidate(input);else service.ReplaceDirectTimeCandidate(original.Id,input);w.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";save.IsEnabled=false;}catch(Exception){feedback.Text="Save not confirmed. Check history before retrying.";save.IsEnabled=false;}};
   if(w.ShowDialog()==true)RefreshAfterSave("Project time saved.");
  }
  void SubmitDirectExpense(OwnWorkSubmission? original=null)

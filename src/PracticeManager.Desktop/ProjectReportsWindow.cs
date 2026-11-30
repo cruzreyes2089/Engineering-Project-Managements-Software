@@ -28,7 +28,7 @@ internal sealed class ProjectReportsPage:UserControl
   if(access.Operations){
    tabs.Items.Add(new TabItem{Header="Operations",Content=new ScrollViewer{Content=ops}});
    
-   if(service.CanReadEmployeeTimeReport())WorkWindowFields.Button(extra,"Employee time detail",()=>new EmployeeTimeReportWindow(service){Owner=owner}.ShowDialog());
+   if(service.CanReadEmployeeTimeReport()){var employeeReports=new WrapPanel{Margin=new Thickness(0,8,0,8)};WorkWindowFields.Button(employeeReports,"Employee time detail",()=>new EmployeeTimeReportWindow(service){Owner=owner}.ShowDialog());head.Children.Insert(2,employeeReports);}
    WorkWindowFields.Button(extra,"Project effort (all dates)",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectEffortWindow(service,p.Id){Owner=owner}.ShowDialog();});
    if(service.Can("Projects.Budget.View"))WorkWindowFields.Button(extra,"Budget history",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectBudgetWindow(service,p.Id){Owner=owner}.ShowDialog();});
    if(service.IsDocumentAcceptance&&service.Can("Documents.View")&&service.Can("Administration.Manage"))WorkWindowFields.Button(extra,"Document register report",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new DocumentManagementReportWindow(service,p.Id){Owner=owner}.ShowDialog();});

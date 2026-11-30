@@ -12,6 +12,7 @@ internal sealed class ProjectHandoffWindow:Window
  readonly TextBlock summary=new(){TextWrapping=TextWrapping.Wrap};
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap},nextStep=new(){TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold},clientSummary=new(){TextWrapping=TextWrapping.Wrap};
  readonly StackPanel setupHome=new(),quickScreening=new();
+ readonly Border quickBorder=new(){BorderBrush=System.Windows.Media.Brushes.SteelBlue,BorderThickness=new Thickness(2),Padding=new Thickness(12),Margin=new Thickness(0,8,0,8)};
  readonly Button billingTerms=new(){Content="Review billing terms",IsEnabled=false};
  readonly TextBlock billingStatus=new(){TextWrapping=TextWrapping.Wrap};
  readonly TextBlock folderReadiness=new(){TextWrapping=TextWrapping.Wrap};
@@ -40,8 +41,8 @@ internal sealed class ProjectHandoffWindow:Window
   panel.Children.Add(summary);panel.Children.Add(clientSummary);panel.Children.Add(nextStep);
   panel.Children.Add(status);
   if(service.IsProductionAcceptance){panel.Children.Add(folderReadiness);panel.Children.Add(prepareFolders);prepareFolders.Click+=(_,_)=>Run(()=>{if(handoff?.State=="Pending"&&service.SupportsPendingEngineeringFolders){status.Text=service.ProvisionConfiguredFoldersAfterAcceptance(project,automatic:false);RefreshFolders();}else{new ProjectFolderTemplateWindow(service,project,handoff?.ProjectNumber){Owner=this}.ShowDialog();RefreshFolders();}});}
-  quickScreening.Children.Add(priorReview);quickScreening.Children.Add(unchanged);
-  var quickConfirm=new Button{Content="Confirm unchanged screening"};quickConfirm.Click+=(_,_)=>Run(()=>{var prior=initialScreening??throw new ArgumentException("Refresh project screening.");var result=service.ConfirmInitialProjectScreening(project,prior,unchanged.IsChecked==true);Refresh();status.Text=result=="Clear"?"Project screening confirmed.":"Screening recorded — hold. Review current participants and facts.";});quickScreening.Children.Add(quickConfirm);panel.Children.Add(quickScreening);
+  quickScreening.Children.Add(new TextBlock{Text="Conflict screening confirmation — required",FontSize=19,FontWeight=FontWeights.Bold,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});priorReview.Margin=new Thickness(0,0,0,8);quickScreening.Children.Add(priorReview);unchanged.Content=new TextBlock{Text=unchanged.Content.ToString(),TextWrapping=TextWrapping.Wrap,FontSize=16,FontWeight=FontWeights.SemiBold};unchanged.Margin=new Thickness(0,8,0,12);quickScreening.Children.Add(unchanged);
+  var quickConfirm=new Button{Content="Confirm unchanged screening"};quickConfirm.Click+=(_,_)=>Run(()=>{var prior=initialScreening??throw new ArgumentException("Refresh project screening.");var result=service.ConfirmInitialProjectScreening(project,prior,unchanged.IsChecked==true);Refresh();status.Text=result=="Clear"?"Project screening confirmed.":"Screening recorded — hold. Review current participants and facts.";});quickScreening.Children.Add(quickConfirm);quickBorder.Child=quickScreening;panel.Children.Add(quickBorder);
   var conflict=new Button{Content="Detailed conflict review",IsEnabled=service.Can("Compliance.View")};
   conflict.Click+=(_,_)=>Run(()=>{screeningBody.Content=new ConflictReviewPanel(service,project,null,()=>{screeningBody.Content=new ScrollViewer{Content=null};screeningBody.Content=null;setupHome.Visibility=Visibility.Visible;startNote.Clear();Refresh();},()=>{});setupHome.Visibility=Visibility.Collapsed;});panel.Children.Add(conflict);
   var parties=new Button{Content="View client and project contacts",IsEnabled=service.Can("Contacts.View")};parties.Click+=(_,_)=>Run(()=>{new ProjectPartiesWindow(service,project){Owner=this}.ShowDialog();startNote.Clear();Refresh();});panel.Children.Add(parties);
@@ -65,7 +66,7 @@ internal sealed class ProjectHandoffWindow:Window
  bool Refresh(bool discardSetup=false)
  {
   var previous=handoff;var dirty=!discardSetup&&HasUnsavedChecklist();var messages=new List<string>();bool success=true;
-  handoff=null;initialScreening=null;unchanged.IsChecked=false;quickScreening.Visibility=Visibility.Collapsed;priorReview.Text="";nextStep.Text="Project requirements unavailable.";clientSummary.Text="";summary.Text="Agreement information restricted or unavailable.";attach.IsEnabled=authorize.IsEnabled=false;reviewed.IsChecked=false;
+  handoff=null;initialScreening=null;unchanged.IsChecked=false;quickBorder.Visibility=Visibility.Collapsed;priorReview.Text="";nextStep.Text="Project requirements unavailable.";clientSummary.Text="";summary.Text="Agreement information restricted or unavailable.";attach.IsEnabled=authorize.IsEnabled=false;reviewed.IsChecked=false;
   try{if(service.Can("Agreements.View")){handoff=service.ReadProjectHandoff(project);var a=handoff.CurrentAgreement;
    summary.Text=$"{handoff.ProjectNumber} — {handoff.State}\n"+(a==null?"No reviewed signed PDF registered.":$"Signed agreement: {a.FileName}");
    var conflictState=service.ReadProjectConflictStatus(project);summary.Text+="\nConflict review: "+conflictState;attach.IsEnabled=handoff.State=="Pending"&&service.Can("Agreements.Record");authorize.IsEnabled=handoff.State=="Pending"&&a!=null&&conflictState=="Clear"&&service.Can("Projects.Authorize");agreementSection.IsExpanded=a==null;attach.Content=a==null?"Attach signed agreement":"Replace recorded agreement";nextStep.Text=handoff.State!="Pending"?"Project is "+handoff.State+".":conflictState!="Clear"?"Next: confirm project screening. Prior clear proposal screening is prefilled when available.":a==null?"Next: attach reviewed signed agreement.":authorize.IsEnabled?"Ready to start: select Start project.":"Await an authorized manager to start the project.";}}
@@ -74,8 +75,8 @@ internal sealed class ProjectHandoffWindow:Window
   try{if(service.Can("Contacts.View")){var id=service.ReadEngagedClientId(project);var client=service.SearchClients("").SingleOrDefault(x=>x.Id==id);clientSummary.Text="Client: "+(client?.DisplayName??"Unavailable")+" | Contacts: "+string.Join(", ",service.Contacts(id).Select(x=>x.Name));}}catch(Exception){clientSummary.Text="Client contacts unavailable.";}
   try{if(handoff?.State=="Pending"&&service.Can("Compliance.View")&&service.Can("Compliance.Record")){
     initialScreening=service.ReadInitialScreeningConfirmation(project);
-    if(initialScreening!=null){priorReview.Text="Prior screening: "+initialScreening.Jurisdiction+" — all four answers No. Evidence: "+initialScreening.Evidence;quickScreening.Visibility=Visibility.Visible;nextStep.Text="Next: confirm the previous screening if facts and participants are unchanged, or open detailed review.";}
-   }}catch(Exception){initialScreening=null;quickScreening.Visibility=Visibility.Collapsed;}
+    if(initialScreening!=null){priorReview.Text="Prior screening: "+initialScreening.Jurisdiction+" — all four answers No. Evidence: "+initialScreening.Evidence;quickBorder.Visibility=Visibility.Visible;nextStep.Text="Next: confirm the previous screening if facts and participants are unchanged, or open detailed review.";}
+   }}catch(Exception){initialScreening=null;quickBorder.Visibility=Visibility.Collapsed;}
   RefreshFolders();
   billingTerms.IsEnabled=false;billingStatus.Text="";
   if(service.Can("Billing.Invoices.View"))try{var policy=service.ReadBillingPolicy(project);billingStatus.Text=policy!=null?"Billing terms: "+policy.Mode+" — recorded.":handoff?.State=="Active"?"Next: review billing terms against the signed agreement.":"Billing terms can be recorded after project start is authorized.";billingTerms.IsEnabled=policy==null&&handoff?.State=="Active"&&service.Can("Billing.Invoices.Edit");}catch(Exception){billingStatus.Text="Billing terms unavailable.";}

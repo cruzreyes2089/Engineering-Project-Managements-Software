@@ -149,7 +149,7 @@ internal static class Program
    Check(handoff.State=="Pending"&&!handoff.HasAuthorization&&handoff.CurrentAgreement!=null,"folder creation does not authorize work");
    var setup=new ProjectHandoffWindow(service,pending.Id);
    Check(!ButtonNamed(setup,"Start project").IsEnabled,"start remains disabled before current project screening");
-   Descendants<CheckBox>(setup).Single(c=>c.Content?.ToString()?.StartsWith("I confirm the prior four No answers")==true).IsChecked=true;
+   Descendants<CheckBox>(setup).Single(c=>c.Content is TextBlock label&&label.Text.StartsWith("I confirm the prior four No answers")).IsChecked=true;
    Click(ButtonNamed(setup,"Confirm unchanged screening"));
    Check(ButtonNamed(setup,"Start project").IsEnabled&&service.ReadProjectConflictStatus(pending.Id)=="Clear","actual project quick-screening action enables start");
    var a=handoff.CurrentAgreement!;
@@ -160,10 +160,22 @@ internal static class Program
    var today=DateOnly.FromDateTime(DateTime.Today);
    var staffRole=service.ReadStaffRoles().Single(x=>x.Name=="Engineer");
    service.SetStaffGrant(staffRole.Id,"Work.Own",true,service.ReadStaffGrants(staffRole.Id).Single(x=>x.Permission=="Work.Own").Allowed);
-   var staffUser=service.CreateStaffAccount("desktop-worker",staffRole.Id,"Synthetic-desktop-temp-54");
-   var employee=service.CreateEmployee(new("Synthetic","Worker","","",true),staffUser);
+   var employee=service.CreateEmployeeWithAccount(new("Synthetic","Worker","","",true),"desktop-worker",staffRole.Id,"Synthetic-desktop-temp-54");
+   var account=service.ReadStaffAccounts().Single(a=>a.Username=="desktop-worker");
+   Check(account.PasswordChangeRequired&&service.ReadEmployees().Single(e=>e.Id==employee).UserId==account.Id,"combined employee/account operation links new account and requires password change");
    var worker=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-session",session.SessionId}).Service;
-   Check(worker.ChangeRequiredPassword("desktop-worker","Synthetic-desktop-temp-54","Synthetic-desktop-worker-54")&&worker.Login("desktop-worker","Synthetic-desktop-worker-54"),"desktop work fixture signs in as ordinary employee");
+   Check(worker.InteractiveSignIn("desktop-worker","wrong-password")==SignInResult.Denied,"wrong temporary credentials do not expose password-change state");
+   Check(worker.InteractiveSignIn("desktop-worker","Synthetic-desktop-temp-54")==SignInResult.PasswordChangeRequired&&!worker.Can("Work.Own"),"valid temporary credentials do not create a session");
+   bool prompted=false;startup.ExercisePasswordChangeForm=form=>{
+    prompted=true;var fields=Descendants<PasswordBox>(form).ToArray();
+    fields[0].Password="Synthetic-desktop-worker-54";fields[1].Password="Synthetic-desktop-worker-54";
+    Click(ButtonNamed(form,"Change password"));
+   };
+   ((TextBox)startup.FindName("Username")).Text="desktop-worker";
+   ((PasswordBox)startup.FindName("Password")).Password="Synthetic-desktop-temp-54";
+   Click((Button)startup.FindName("LoginButton"));
+   Check(prompted&&!service.ReadStaffAccounts().Single(a=>a.Username=="desktop-worker").PasswordChangeRequired,"actual sign-in action automatically changes verified temporary credentials");
+   Check(worker.Login("desktop-worker","Synthetic-desktop-worker-54")&&worker.ReadOwnIdentity().EmployeeName=="Synthetic Worker","ordinary employee signs in with permanent password and linked identity");
    var access=service.GrantDirectWorkCandidate(pending.Id,employee,null,today,null,"Synthetic project access");
    var time=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),access,"Structural design",today,WorkWindowFields.DecimalMinutes("2.5"),"Synthetic work"));
    bool expenseFormReached=false;Exception? expenseFormFailure=null;

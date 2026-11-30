@@ -75,9 +75,37 @@ internal sealed class StaffPage:UserControl
  void RefreshLicenses(){licenses.ItemsSource=null;if(employees.SelectedItem is EmployeeRecord e)licenses.ItemsSource=service.ReadEmployeeLicenses(e.Id).Select(l=>new LicenseDisplay(l,l.Jurisdiction,l.Type,l.Number,l.Expires.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),l.ExpiryStatus(DateOnly.FromDateTime(DateTime.Today)))).ToArray();}
  void EmployeeEditor(EmployeeRecord? e)
  {
-  var p=new StackPanel{Margin=new Thickness(18)};var w=Editor("Employee",p);var first=Field(p,"First name",e?.First??"");var last=Field(p,"Last name",e?.Last??"");var email=Field(p,"Email",e?.Email??"");var title=Field(p,"Title",e?.Title??"");var active=new CheckBox{Content="Active employee",IsChecked=e?.Active??true};p.Children.Add(active);
-  var linked=new ComboBox{DisplayMemberPath="Username"};if(e==null&&service.Can("Administration.Manage")){p.Children.Add(new TextBlock{Text="Optional account link (immutable)"});linked.ItemsSource=service.ReadStaffAccounts().Where(a=>a.Active&&!service.ReadEmployees().Any(x=>x.UserId==a.Id)).ToArray();p.Children.Add(linked);}
-  SaveButton(w,p,()=>{var v=new EmployeeInput(first.Text,last.Text,email.Text,title.Text,active.IsChecked==true);if(e==null)service.CreateEmployee(v,(linked.SelectedItem as StaffAccount)?.Id);else service.EditEmployee(e.Id,e.Revision,v);});if(w.ShowDialog()==true)AfterSave(RefreshEmployees,"Employee saved.");
+  var p=new StackPanel{Margin=new Thickness(18)};var w=Editor(e==null?"New employee":"Edit employee",p);w.Height=650;
+  var first=new TextBox{Text=e?.First??"",MaxLength=60};var last=new TextBox{Text=e?.Last??"",MaxLength=60};var email=new TextBox{Text=e?.Email??"",MaxLength=150};var title=new TextBox{Text=e?.Title??"",MaxLength=100};
+  RequiredFields.Add(p,"First name",first);RequiredFields.Add(p,"Last name",last);RequiredFields.Add(p,"Email (optional)",email,false);RequiredFields.Add(p,"Job title (optional)",title,false);
+  var active=new CheckBox{Content="Active employee",IsChecked=e?.Active??true};p.Children.Add(active);
+  var mode=new ComboBox{ItemsSource=new[]{"Create login account","Employee only","Link existing account"},SelectedIndex=0};
+  var linked=new ComboBox{DisplayMemberPath="Username"};var username=new TextBox{MaxLength=60};var role=new ComboBox{DisplayMemberPath="Name"};var secret=new PasswordBox{MaxLength=256};var confirm=new PasswordBox{MaxLength=256};
+  var newLogin=new StackPanel();var existing=new StackPanel();bool manage=e==null&&service.Can("Administration.Manage");
+  if(manage)
+  {
+   p.Children.Add(new TextBlock{Text="Application access",FontSize=18,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,4)});
+   RequiredFields.Add(p,"Account option",mode);role.ItemsSource=service.ReadStaffRoles().Where(r=>r.Name!="Administrator").ToArray();
+   linked.ItemsSource=service.ReadStaffAccounts().Where(a=>a.Active&&!service.ReadEmployees().Any(x=>x.UserId==a.Id)).ToArray();
+   RequiredFields.Add(newLogin,"Username",username);RequiredFields.Add(newLogin,"Role",role);RequiredFields.Add(newLogin,"Temporary password (14–256 characters)",secret);RequiredFields.Add(newLogin,"Confirm temporary password",confirm);
+   newLogin.Children.Add(new TextBlock{Text="Employee sets a new password on first sign-in.",TextWrapping=TextWrapping.Wrap});
+   RequiredFields.Add(existing,"Existing account",linked);p.Children.Add(newLogin);p.Children.Add(existing);
+   void Update(){newLogin.Visibility=mode.SelectedIndex==0?Visibility.Visible:Visibility.Collapsed;existing.Visibility=mode.SelectedIndex==2?Visibility.Visible:Visibility.Collapsed;if(mode.SelectedIndex!=0){secret.Clear();confirm.Clear();}}
+   mode.SelectionChanged+=(_,_)=>Update();Update();
+  }
+  var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var save=new Button{Content="Save employee"};p.Children.Add(save);p.Children.Add(new Button{Content="Cancel",IsCancel=true});
+  save.Click+=(_,_)=>{try{
+   var checks=new List<(Control Field,bool Valid,string Message)>{(first,!string.IsNullOrWhiteSpace(first.Text),"Enter first name."),(last,!string.IsNullOrWhiteSpace(last.Text),"Enter last name.")};
+   if(manage&&mode.SelectedIndex==0){checks.Add((username,!string.IsNullOrWhiteSpace(username.Text),"Enter username."));checks.Add((role,role.SelectedItem is StaffRole,"Select a role."));checks.Add((secret,secret.Password.Length>=14,"Enter a temporary password of at least 14 characters."));checks.Add((confirm,confirm.Password.Length>0&&confirm.Password==secret.Password,"Confirm temporary password."));checks.Add((active,active.IsChecked==true,"A new account requires an active employee."));}
+   if(manage&&mode.SelectedIndex==2)checks.Add((linked,linked.SelectedItem is StaffAccount,"Select an existing account."));
+   if(!RequiredFields.Check(feedback,checks.ToArray()))return;
+   var v=new EmployeeInput(first.Text,last.Text,email.Text,title.Text,active.IsChecked==true);
+   if(e!=null)service.EditEmployee(e.Id,e.Revision,v);
+   else if(manage&&mode.SelectedIndex==0&&role.SelectedItem is StaffRole selected)service.CreateEmployeeWithAccount(v,username.Text,selected.Id,secret.Password);
+   else service.CreateEmployee(v,manage&&mode.SelectedIndex==2?(linked.SelectedItem as StaffAccount)?.Id:null);
+   w.DialogResult=true;
+  }catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";}catch(Exception){feedback.Text="Save not confirmed. Close and refresh before retrying.";save.IsEnabled=false;}};
+  try{if(w.ShowDialog()==true)AfterSave(()=>{RefreshEmployees();if(service.Can("Administration.Manage"))RefreshAccounts();},"Employee saved.");}finally{secret.Clear();confirm.Clear();}
  }
  void LicenseEditor(EmployeeLicense? l)
  {

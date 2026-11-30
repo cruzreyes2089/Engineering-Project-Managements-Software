@@ -8,7 +8,7 @@ internal sealed class EmployeeRequestsWindow:Window
  readonly LocalPractice service;readonly EmployeeRecord? employee;
  readonly DataGrid schedules=WorkWindowFields.Grid(),leave=WorkWindowFields.Grid(),balances=WorkWindowFields.Grid();
  readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap};
- public EmployeeRequestsWindow(LocalPractice service,EmployeeRecord? employee=null,EmployeeRequestAlert? selectedRequest=null)
+ public EmployeeRequestsWindow(LocalPractice service,EmployeeRecord? employee=null,EmployeeRequestAlert? selectedRequest=null,bool openTimeOff=false)
  {
   this.service=service;this.employee=employee;
   Title=employee==null?"My requests":"Employee requests — "+employee.First+" "+employee.Last;
@@ -41,6 +41,7 @@ internal sealed class EmployeeRequestsWindow:Window
   DockPanel.SetDock(explanation,Dock.Bottom);balancePage.Children.Insert(balancePage.Children.Count-1,explanation);
   tabs.Items.Add(new TabItem{Header="Leave balances",Content=balancePage});
   root.Children.Add(tabs);Content=root;Run(Refresh);
+  if(openTimeOff&&employee==null)tabs.SelectedIndex=1;
   if(selectedRequest!=null&&employee?.Id==selectedRequest.EmployeeId)
   {
    if(selectedRequest.Type=="Time off"){tabs.SelectedIndex=1;leave.SelectedItem=leave.Items.OfType<LeaveDisplay>().SingleOrDefault(x=>x.Request.Id==selectedRequest.RequestId);}

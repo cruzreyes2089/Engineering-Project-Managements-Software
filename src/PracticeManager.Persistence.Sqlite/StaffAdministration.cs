@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Data.Sqlite;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
+public enum SignInResult { Denied, Authenticated, PasswordChangeRequired }
 public sealed partial class LocalPractice
 {
  private long RequireAdministration(SqliteConnection c,SqliteTransaction t)
@@ -43,12 +44,16 @@ public sealed partial class LocalPractice
  public long CreateStaffAccount(string username,long role,string temporaryPassword)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
+  var id=CreateStaffAccountCore(c,t,actor,username,role,temporaryPassword);t.Commit();return id;
+ }
+ private static long CreateStaffAccountCore(SqliteConnection c,SqliteTransaction t,long actor,string username,long role,string temporaryPassword)
+ {
   var n=Validation.Username(username);
   if(Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) is not string name||name=="Administrator")throw new ArgumentException("Select a non-administrator role.");
   if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM users WHERE normalized_username=$n",("$n",n)))!=0)throw new ArgumentException("Username already exists.");
   var hash=PasswordCodec.Hash(temporaryPassword);
   Exec(c,t,"INSERT INTO users(username,normalized_username,password_hash,role_id,active,force_password_change) VALUES($u,$n,$h,$r,1,1)",("$u",username.Trim()),("$n",n),("$h",hash),("$r",role));
-  var id=Last(c,t);Audit(c,t,actor,"CreateStaffAccount","User",id);t.Commit();return id;
+  var id=Last(c,t);Audit(c,t,actor,"CreateStaffAccount","User",id);return id;
  }
  private static void RequireManagedStaff(SqliteConnection c,SqliteTransaction t,long id,long actor,long revision)
  {
@@ -106,10 +111,12 @@ public sealed partial class LocalPractice
  }
  public long CreateOwnEmployeeProfile(EmployeeInput input)=>CreateEmployeeCore(input,null,true);
  public long CreateEmployee(EmployeeInput input,long? account=null)=>CreateEmployeeCore(input,account,false);
- private long CreateEmployeeCore(EmployeeInput input,long? account,bool own)
+ public long CreateEmployeeWithAccount(EmployeeInput input,string username,long role,string temporaryPassword)=>CreateEmployeeCore(input,null,false,(username,role,temporaryPassword));
+ private long CreateEmployeeCore(EmployeeInput input,long? account,bool own,(string Username,long Role,string Password)? newAccount=null)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=Require(c,t,"Employees.Edit");Require(c,t,"Employees.View");var v=ValidateEmployee(input);
   if(own){RequireAdministration(c,t);Require(c,t,"Work.Own");if(!input.Active)throw new ArgumentException("Your work profile must be active.");account=actor;}
+  if(newAccount.HasValue){RequireAdministration(c,t);if(!input.Active)throw new ArgumentException("New login requires an active employee.");var a=newAccount.Value;account=CreateStaffAccountCore(c,t,actor,a.Username,a.Role,a.Password);}
   if(account.HasValue){RequireAdministration(c,t);if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM users WHERE id=$i AND active=1",("$i",account)))!=1||Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM employees WHERE user_id=$i",("$i",account)))!=0)throw new ArgumentException("Account unavailable or already linked.");}
   var n=NextNumber(c,t,"Employee","EMP");Exec(c,t,"INSERT INTO employees(employee_no,user_id,first_name,last_name,email,title,active,revision,created_by,created_utc) VALUES($n,$i,$f,$l,$e,$t,$a,1,$by,$u)",("$n",n),("$i",account),("$f",v.First),("$l",v.Last),("$e",v.Email),("$t",v.Title),("$a",input.Active?1:0),("$by",actor),("$u",UtcNow()));var id=Last(c,t);Audit(c,t,actor,"Create","Employee",id);t.Commit();return id;
  }
