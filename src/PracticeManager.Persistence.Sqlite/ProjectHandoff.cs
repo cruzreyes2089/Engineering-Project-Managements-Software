@@ -35,7 +35,12 @@ public sealed partial class LocalPractice
  =>RecordSignedAgreementCore(project,expectedIssuedHash,fileName,pdf,reviewNote,manuallyReviewed,true,expectedAgreementId);
  private AgreementEvidence RecordSignedAgreementCore(long project,string expectedIssuedHash,string fileName,byte[] pdf,string reviewNote,bool manuallyReviewed,bool compareCurrent,long? expectedAgreementId)
  {
-  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=Require(c,t,"Agreements.Record");Require(c,t,"Agreements.View");RequireProjectView(c,t);
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);
+  var result=RecordSignedAgreementInTransaction(c,t,project,expectedIssuedHash,fileName,pdf,reviewNote,manuallyReviewed,compareCurrent,expectedAgreementId);t.Commit();return result;
+ }
+ private AgreementEvidence RecordSignedAgreementInTransaction(SqliteConnection c,SqliteTransaction t,long project,string expectedIssuedHash,string fileName,byte[] pdf,string reviewNote,bool manuallyReviewed,bool compareCurrent,long? expectedAgreementId)
+ {
+  var actor=Require(c,t,"Agreements.Record");Require(c,t,"Agreements.View");RequireProjectView(c,t);
   var p=ProjectRow(c,t,project);if(p.State!="Pending"||p.ProposalHash!=expectedIssuedHash)throw new ArgumentException("Current pending project and accepted proposal required.");
   ActiveClient(c,t,p.Client);
   if(!manuallyReviewed)throw new ArgumentException("Explicit review of signatures, parties and terms is required.");
@@ -48,7 +53,32 @@ public sealed partial class LocalPractice
   if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM project_agreements WHERE project_id=$p AND pdf_hash=$h",("$p",project),("$h",hash)))!=0)throw new ArgumentException("A superseded agreement cannot be silently restored.");
   var now=UtcNow();
   Exec(c,t,"INSERT INTO project_agreements(project_id,issued_hash,file_name,pdf_bytes,pdf_hash,review_note,recorded_by,recorded_utc) VALUES($p,$i,$f,$b,$h,$n,$a,$u)",("$p",project),("$i",p.ProposalHash),("$f",name),("$b",copy),("$h",hash),("$n",note),("$a",actor),("$u",now));
-  var id=Last(c,t);Audit(c,t,actor,"RecordReviewedAgreement","ProjectAgreement",id);t.Commit();return new(id,project,p.ProposalHash,name,hash,now);}finally{CryptographicOperations.ZeroMemory(copy);}
+  var id=Last(c,t);Audit(c,t,actor,"RecordReviewedAgreement","ProjectAgreement",id);return new(id,project,p.ProposalHash,name,hash,now);}finally{CryptographicOperations.ZeroMemory(copy);}
+ }
+ // Accept and retain the reviewed signed instrument in a single DB transaction.
+ // A signed proposal OR executed professional services agreement is sufficient.
+ public ProposalDecision AcceptProposalWithAgreement(long proposal,string expectedHash,string documentType,string fileName,byte[] pdf,string note,bool reviewed)
+ {
+  if(documentType is not ("Signed proposal" or "Executed professional services agreement")||!reviewed||pdf==null||!LooksLikePdf(pdf))throw new ArgumentException("Choose one reviewed signed PDF matching the current issued proposal.");
+  var evidenceNote=Validation.Text(note,900,"Review evidence",true);
+  var reviewNote=documentType+": "+evidenceNote;
+  var bytes=pdf.ToArray();
+  try
+  {
+   using var c=Open();using var t=c.BeginTransaction(deferred:false);RequireProposalIntakeCandidate(c,t);
+   Require(c,t,"Agreements.Record");Require(c,t,"Agreements.View");
+   var result=RecordProposalDecisionCore(c,t,proposal,expectedHash,true,reviewNote);
+   if(result.Outcome=="AlreadyAccepted"&&result.ProjectId.HasValue)
+   {
+    var current=CurrentAgreement(c,t,result.ProjectId.Value);
+    if(current==null||current.IssuedHash!=expectedHash||current.PdfHash!=AgreementHash(bytes)||!AgreementIntact(c,t,current))throw new ArgumentException("Acceptance already exists with different or missing agreement evidence. Review the existing project.");
+    return result;
+   }
+   if(result.Outcome!="Accepted"||!result.ProjectId.HasValue)return result;
+   RecordSignedAgreementInTransaction(c,t,result.ProjectId.Value,expectedHash,fileName,bytes,reviewNote,true,true,null);
+   t.Commit();return result;
+  }
+  finally{CryptographicOperations.ZeroMemory(bytes);}
  }
  private static bool AgreementIntact(SqliteConnection c,SqliteTransaction t,AgreementEvidence a)
  {
