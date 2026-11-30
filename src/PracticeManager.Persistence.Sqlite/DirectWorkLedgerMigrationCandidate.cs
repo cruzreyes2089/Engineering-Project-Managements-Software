@@ -85,7 +85,16 @@ internal static class DirectWorkLedgerMigrationCandidate
  internal static void Verify(SqliteConnection c,SqliteTransaction t,int expectedApplicationId=0)
  {
   if(Count(c,t,"PRAGMA user_version") is not (Version or ProposalIntakeMigrationCandidate.Version)||Count(c,t,"PRAGMA application_id")!=expectedApplicationId)throw new ArgumentException("Isolated direct ledger candidate required.");
-  foreach(var (name,sql) in new[]{("direct_work_common_ledger",Projection),("direct_work_submission_guard",DirectGuard),("invoice_source_guard",CommonInvoiceGuard),("work_invalidation_insert_guard",CommonInvalidationGuard),("work_replacement_insert_guard",PlannedReplacementGuard),("direct_work_replacement_guard",DirectReplacementGuard),("project_lifecycle_insert_guard",CommonCloseGuard)})
+  VerifyDefinitions(c,t,false);
+ }
+ internal static void VerifyExpenseRehearsal(SqliteConnection c,SqliteTransaction t,int expectedApplicationId=0)
+ {
+  if(Count(c,t,"PRAGMA user_version")!=54||expectedApplicationId is not (0 or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId or ProductionWorkspaceIdentityCandidate.ApplicationId)||Count(c,t,"PRAGMA application_id")!=expectedApplicationId)throw new ArgumentException("Disposable expense rehearsal required.");
+  VerifyDefinitions(c,t,true);
+ }
+ static void VerifyDefinitions(SqliteConnection c,SqliteTransaction t,bool expenses)
+ {
+  foreach(var (name,sql) in new[]{("direct_work_common_ledger",Projection),("direct_work_submission_guard",expenses?DirectExpenseMigrationCandidate.ExpenseSubmissionGuard(DirectGuard):DirectGuard),("invoice_source_guard",CommonInvoiceGuard),("work_invalidation_insert_guard",CommonInvalidationGuard),("work_replacement_insert_guard",PlannedReplacementGuard),("direct_work_replacement_guard",expenses?DirectExpenseMigrationCandidate.ExpenseReplacementGuard(DirectReplacementGuard):DirectReplacementGuard),("project_lifecycle_insert_guard",CommonCloseGuard)})
   {
    using var q=Q(c,t,"SELECT sql FROM sqlite_schema WHERE name=$n");q.Parameters.AddWithValue("$n",name);if(q.ExecuteScalar() is not string actual||actual!=sql)throw new InvalidOperationException("Direct ledger guard changed.");
   }

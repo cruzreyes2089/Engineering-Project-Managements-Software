@@ -22,20 +22,21 @@ internal sealed class AccountingReconciliationWindow:Window
   var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(160)});
   for(int i=0;i<labels.Length;i++){
    grid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-   var label=new TextBlock{Text=labels[i],VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,12,4)};
-   var field=new TextBox{MaxLength=16,Margin=new Thickness(0,4,0,4)};inputs[i]=field;
+   var label=RequiredFields.Label(labels[i]);label.VerticalAlignment=VerticalAlignment.Center;label.Margin=new Thickness(0,4,12,4);
+   var field=new TextBox{MaxLength=16,Margin=new Thickness(0,4,0,4)};inputs[i]=field;RequiredFields.Register(field,()=>ValidAmount(field),"Enter a valid nonnegative amount with at most two decimal places.");
    Grid.SetRow(label,i);Grid.SetRow(field,i);Grid.SetColumn(field,1);grid.Children.Add(label);grid.Children.Add(field);
   }
-  panel.Children.Add(grid);panel.Children.Add(confirmed);panel.Children.Add(run);panel.Children.Add(status);
+  panel.Children.Add(grid);RequiredFields.Add(panel,"Independent evidence confirmation",confirmed);panel.Children.Add(run);panel.Children.Add(status);
   var close=new Button{Content="Close",Margin=new Thickness(0,12,0,0)};close.Click+=(_,_)=>Close();panel.Children.Add(close);
   Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
   run.Click+=async (_,_)=>await Run();Closed+=(_,_)=>{closed=true;pending?.Cancel();foreach(var f in inputs)f.Clear();status.Text="";};
  }
+ static bool ValidAmount(TextBox field)=>decimal.TryParse(field.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value)&&value>=0&&value<=999999999999.99m&&decimal.Round(value,2)==value;
  async Task Run()
  {
   if(pending!=null)return;
   status.Text="";
-  if(confirmed.IsChecked!=true){status.Text="Confirm independent evidence first.";return;}
+  var checks=inputs.Select((field,index)=>(Field:(Control)field,Valid:ValidAmount(field),Message:"Enter a valid amount for "+labels[index]+".")).Append((Field:(Control)confirmed,Valid:confirmed.IsChecked==true,Message:"Confirm independent evidence first.")).ToArray();if(!RequiredFields.Check(status,checks))return;
   var a=new decimal[8];
   for(int i=0;i<a.Length;i++)
    if(!decimal.TryParse(inputs[i].Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out a[i])||a[i]<0||a[i]>999999999999.99m||decimal.Round(a[i],2)!=a[i]){

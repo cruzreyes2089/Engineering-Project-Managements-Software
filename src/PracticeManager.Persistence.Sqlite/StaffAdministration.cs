@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Data.Sqlite;
 using PracticeManager.Core;
 namespace PracticeManager.Persistence;
+public enum SignInResult { Denied, Authenticated, PasswordChangeRequired }
 public sealed partial class LocalPractice
 {
  private long RequireAdministration(SqliteConnection c,SqliteTransaction t)
@@ -28,27 +29,75 @@ public sealed partial class LocalPractice
  public IReadOnlyList<StaffGrant> ReadStaffGrants(long role)
  {
   using var c=Open();using var t=c.BeginTransaction();RequireAdministration(c,t);
-  if(Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) is not string)throw new ArgumentException("Role unavailable.");
-  using var q=Command(c,t,"SELECT p.code,coalesce(rp.allowed,0) FROM permissions p LEFT JOIN role_permissions rp ON rp.permission_code=p.code AND rp.role_id=$r ORDER BY p.code",("$r",role));using var r=q.ExecuteReader();var rows=new List<StaffGrant>();while(r.Read())rows.Add(new(r.GetString(0),r.GetInt64(1)==1));return rows.AsReadOnly();
+  if(Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) is not string name)throw new ArgumentException("Role unavailable.");
+  using var q=Command(c,t,"SELECT p.code,coalesce(rp.allowed,0) FROM permissions p LEFT JOIN role_permissions rp ON rp.permission_code=p.code AND rp.role_id=$r ORDER BY p.code",("$r",role));using var r=q.ExecuteReader();var rows=new List<StaffGrant>();while(r.Read())rows.Add(new(r.GetString(0),r.GetInt64(1)==1));if(name!="Administrator"&&!rows.Any(x=>x.Permission==EmployeeTimeReportGrant))rows.Add(new(EmployeeTimeReportGrant,false));return rows.OrderBy(x=>x.Permission,StringComparer.Ordinal).ToArray();
+ }
+ // Suggested equivalents of the legacy role responsibilities; no system administration, restricted documents,
+ // rates, external posting or financial approval is implicitly assigned. Own work remains project-access scoped.
+ static string[] SuggestedRoleGrants(string name)=>name switch
+ {
+  "Engineer"=>["Work.Own"],
+  "Project Manager"=>["Work.Own","Clients.View","Projects.View","Employees.View","Projects.Plan","Projects.Setup","Work.Review","QA.View","QA.Edit","QA.Close","Reports.Operations"],
+  "Administrative"=>["Work.Own","Clients.View","Clients.Edit","Contacts.View","Contacts.Edit","Projects.View","Engagements.View","Engagements.Edit","Employees.View","Reports.EmployeeTime"],
+  "Financial / Accounting"=>["Work.Own","Clients.View","Projects.View","Employees.View","Billing.Invoices.View","Billing.Invoices.Edit","Billing.Classify","Reports.Financial","Reports.EmployeeTime"],
+  _=>throw new ArgumentException("Select a supported non-administrator role.")
+ };
+ static void SeedSuggestedRoles(SqliteConnection c,SqliteTransaction t,long actor)
+ {
+  foreach(var name in new[]{"Engineer","Project Manager","Administrative","Financial / Accounting"})
+  {
+   var role=Convert.ToInt64(Scalar(c,t,"SELECT id FROM roles WHERE name=$n",("$n",name)));
+   foreach(var grant in SuggestedRoleGrants(name))
+   {
+    Exec(c,t,"INSERT OR IGNORE INTO permissions(code) VALUES($p)",("$p",grant));
+    Exec(c,t,"INSERT INTO role_permissions(role_id,permission_code,allowed) VALUES($r,$p,1)",("$r",role),("$p",grant));
+   }
+   Audit(c,t,actor,"InitializeSuggestedRoleGrants","Role",role);
+  }
+ }
+ public IReadOnlyList<string> ReadSuggestedRoleGrants(long role)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireAdministration(c,t);
+  var name=Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) as string??throw new ArgumentException("Role unavailable.");
+  return SuggestedRoleGrants(name).Where(g=>Convert.ToInt64(Scalar(c,t,"SELECT coalesce((SELECT allowed FROM role_permissions WHERE role_id=$r AND permission_code=$p),0)",("$r",role),("$p",g)))==0).OrderBy(g=>g,StringComparer.Ordinal).ToArray();
+ }
+ public int ApplySuggestedRoleGrants(long role,IReadOnlyList<string> expectedAdditions)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
+  var name=Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) as string??throw new ArgumentException("Role unavailable.");
+  var additions=SuggestedRoleGrants(name).Where(g=>Convert.ToInt64(Scalar(c,t,"SELECT coalesce((SELECT allowed FROM role_permissions WHERE role_id=$r AND permission_code=$p),0)",("$r",role),("$p",g)))==0).OrderBy(g=>g,StringComparer.Ordinal).ToArray();
+  if(!additions.SequenceEqual(expectedAdditions,StringComparer.Ordinal))throw new ArgumentException("Role permissions changed. Review again.");
+  foreach(var grant in additions)
+  {
+   Exec(c,t,"INSERT OR IGNORE INTO permissions(code) VALUES($p)",("$p",grant));
+   Exec(c,t,"INSERT INTO role_permissions(role_id,permission_code,allowed) VALUES($r,$p,1) ON CONFLICT(role_id,permission_code) DO UPDATE SET allowed=1",("$r",role),("$p",grant));
+   Audit(c,t,actor,"Grant:"+grant,"Role",role);
+  }
+  if(additions.Length>0)Audit(c,t,actor,"ApplySuggestedRoleGrants","Role",role);
+  t.Commit();return additions.Length;
  }
  public void SetStaffGrant(long role,string permission,bool allowed,bool expected)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
-  if(Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) is not string name||name=="Administrator"||permission is "Administration.Manage" or "Projects.Budget.Record"||(!Grants.Contains(permission)&&permission!="Projects.Budget.View"))throw new ArgumentException("Protected or unknown grant.");
+  if(Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) is not string name||name=="Administrator"||permission is "Administration.Manage" or "Projects.Budget.Record"||(!Grants.Contains(permission)&&permission!="Projects.Budget.View"&&permission!=EmployeeTimeReportGrant))throw new ArgumentException("Protected or unknown grant.");
   if(permission=="Projects.Budget.View"&&((Convert.ToInt64(Scalar(c,t,"PRAGMA user_version")) is not (48 or 49))||Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM permissions WHERE code=$p",("$p",permission)))!=1))throw new ArgumentException("Budget permission is not enabled.");
   var current=Convert.ToInt64(Scalar(c,t,"SELECT coalesce((SELECT allowed FROM role_permissions WHERE role_id=$r AND permission_code=$p),0)",("$r",role),("$p",permission)))==1;
   if(current!=expected)throw new ArgumentException("Grant changed. Refresh.");
-  if(current!=allowed){Exec(c,t,"INSERT INTO role_permissions(role_id,permission_code,allowed) VALUES($r,$p,$a) ON CONFLICT(role_id,permission_code) DO UPDATE SET allowed=excluded.allowed",("$r",role),("$p",permission),("$a",allowed?1:0));Audit(c,t,actor,(allowed?"Grant:":"Revoke:")+permission,"Role",role);}t.Commit();
+  if(current!=allowed){if(permission==EmployeeTimeReportGrant)Exec(c,t,"INSERT OR IGNORE INTO permissions(code) VALUES($p)",("$p",permission));Exec(c,t,"INSERT INTO role_permissions(role_id,permission_code,allowed) VALUES($r,$p,$a) ON CONFLICT(role_id,permission_code) DO UPDATE SET allowed=excluded.allowed",("$r",role),("$p",permission),("$a",allowed?1:0));Audit(c,t,actor,(allowed?"Grant:":"Revoke:")+permission,"Role",role);}t.Commit();
  }
  public long CreateStaffAccount(string username,long role,string temporaryPassword)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
+  var id=CreateStaffAccountCore(c,t,actor,username,role,temporaryPassword);t.Commit();return id;
+ }
+ private static long CreateStaffAccountCore(SqliteConnection c,SqliteTransaction t,long actor,string username,long role,string temporaryPassword)
+ {
   var n=Validation.Username(username);
   if(Scalar(c,t,"SELECT name FROM roles WHERE id=$r",("$r",role)) is not string name||name=="Administrator")throw new ArgumentException("Select a non-administrator role.");
   if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM users WHERE normalized_username=$n",("$n",n)))!=0)throw new ArgumentException("Username already exists.");
   var hash=PasswordCodec.Hash(temporaryPassword);
   Exec(c,t,"INSERT INTO users(username,normalized_username,password_hash,role_id,active,force_password_change) VALUES($u,$n,$h,$r,1,1)",("$u",username.Trim()),("$n",n),("$h",hash),("$r",role));
-  var id=Last(c,t);Audit(c,t,actor,"CreateStaffAccount","User",id);t.Commit();return id;
+  var id=Last(c,t);Audit(c,t,actor,"CreateStaffAccount","User",id);return id;
  }
  private static void RequireManagedStaff(SqliteConnection c,SqliteTransaction t,long id,long actor,long revision)
  {
@@ -106,10 +155,12 @@ public sealed partial class LocalPractice
  }
  public long CreateOwnEmployeeProfile(EmployeeInput input)=>CreateEmployeeCore(input,null,true);
  public long CreateEmployee(EmployeeInput input,long? account=null)=>CreateEmployeeCore(input,account,false);
- private long CreateEmployeeCore(EmployeeInput input,long? account,bool own)
+ public long CreateEmployeeWithAccount(EmployeeInput input,string username,long role,string temporaryPassword)=>CreateEmployeeCore(input,null,false,(username,role,temporaryPassword));
+ private long CreateEmployeeCore(EmployeeInput input,long? account,bool own,(string Username,long Role,string Password)? newAccount=null)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=Require(c,t,"Employees.Edit");Require(c,t,"Employees.View");var v=ValidateEmployee(input);
   if(own){RequireAdministration(c,t);Require(c,t,"Work.Own");if(!input.Active)throw new ArgumentException("Your work profile must be active.");account=actor;}
+  if(newAccount.HasValue){RequireAdministration(c,t);if(!input.Active)throw new ArgumentException("New login requires an active employee.");var a=newAccount.Value;account=CreateStaffAccountCore(c,t,actor,a.Username,a.Role,a.Password);}
   if(account.HasValue){RequireAdministration(c,t);if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM users WHERE id=$i AND active=1",("$i",account)))!=1||Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM employees WHERE user_id=$i",("$i",account)))!=0)throw new ArgumentException("Account unavailable or already linked.");}
   var n=NextNumber(c,t,"Employee","EMP");Exec(c,t,"INSERT INTO employees(employee_no,user_id,first_name,last_name,email,title,active,revision,created_by,created_utc) VALUES($n,$i,$f,$l,$e,$t,$a,1,$by,$u)",("$n",n),("$i",account),("$f",v.First),("$l",v.Last),("$e",v.Email),("$t",v.Title),("$a",input.Active?1:0),("$by",actor),("$u",UtcNow()));var id=Last(c,t);Audit(c,t,actor,"Create","Employee",id);t.Commit();return id;
  }

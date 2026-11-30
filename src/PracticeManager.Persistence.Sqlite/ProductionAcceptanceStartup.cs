@@ -8,6 +8,7 @@ public sealed record ProductionAcceptanceSession(string SessionId,LocalPractice 
 public static class ProductionAcceptanceStartup
 {
  const string RootName="CRC Practice Manager PRODUCTION ACCEPTANCE";
+ internal const string Configured54RootName="CRC Practice Manager CONFIGURED ACCEPTANCE 54";
  const string MarkerName="production-acceptance-session.txt";
  static string CanonicalId(string id)
  {
@@ -36,12 +37,13 @@ public static class ProductionAcceptanceStartup
  public static ProductionAcceptanceSession Open(string localAppData,IReadOnlyList<string> arguments)
  {
   if(!OperatingSystem.IsWindows())throw new PlatformNotSupportedException("Windows acceptance required.");
-  var create=arguments.Count==1&&arguments[0]=="--production-acceptance-new";
-  var reopen=arguments.Count==2&&arguments[0]=="--production-acceptance-session";
+  var schema54=arguments.Count>0&&arguments[0] is "--configured-acceptance-new" or "--configured-acceptance-session";
+  var create=arguments.Count==1&&arguments[0]==(schema54?"--configured-acceptance-new":"--production-acceptance-new");
+  var reopen=arguments.Count==2&&arguments[0]==(schema54?"--configured-acceptance-session":"--production-acceptance-session");
   if(!create&&!reopen)throw new ArgumentException("Explicit production acceptance session required.");
   var id=create?Guid.NewGuid().ToString("N"):CanonicalId(arguments[1]);
   var profile=LocalStoragePath.DirectoryPath(localAppData);
-  var root=ProtectedDirectory(Path.Combine(profile,RootName),create);
+  var root=ProtectedDirectory(Path.Combine(profile,schema54?Configured54RootName:RootName),create);
   var session=Path.Combine(root,id);
   if(create)
   {
@@ -52,18 +54,18 @@ public static class ProductionAcceptanceStartup
    var projects=ProtectedDirectory(Path.Combine(session,"synthetic-projects"),true);
    var backup=ProtectedDirectory(Path.Combine(session,"synthetic-backups"),true);
    var layout=ProductionStorageBoundary.Review(session,projects,backup);
-   var identity=ProductionWorkspaceIdentityCandidate.InitializeNewFixture(layout);
+   var identity=ProductionWorkspaceIdentityCandidate.InitializeNewFixture(layout,fresh54:schema54);
    var marker=LocalStoragePath.FilePath(Path.Combine(session,MarkerName),mustExist:false,mustBeNew:true,rejectSidecars:true);
    using(var stream=new FileStream(marker,FileMode.CreateNew,FileAccess.Write,FileShare.None))
    {stream.Write(Encoding.ASCII.GetBytes(id+":"+identity));stream.Flush(true);}
   }
   ProtectedDirectory(session,false);
   var expected=ReadBinding(session,id);
-  var stored=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(session,expected);
+  var stored=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(session,expected,allow54:schema54);
   if(stored.ProjectRoot!=Path.Combine(session,"synthetic-projects")||
      stored.BackupRoot!=Path.Combine(session,"synthetic-backups"))
    throw new ArgumentException("Acceptance locations changed; no alternate workspace opened.");
-  var service=LocalPractice.OpenProductionFixture(stored,expected);
+  var service=schema54?LocalPractice.OpenQualifiedSchema54Fixture(stored,expected,session):LocalPractice.OpenProductionFixture(stored,expected);
   return new(id,service);
  }
 }

@@ -27,7 +27,7 @@ internal sealed class AccountingPostingSafetyWindow:Window
   panel.Children.Add(history);
   panel.Children.Add(new TextBlock{Text="Declare a hold only if a clone, restore or suspected identity change has occurred. This is sticky; there is no reset in this version. Read-only inspection remains available.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)});
   reason.ItemsSource=Enum.GetValues<LifecycleHoldReason>();reason.SelectedIndex=-1;
-  panel.Children.Add(reason);panel.Children.Add(declare);
+  RequiredFields.Add(panel,"Lifecycle hold reason (when declaring a hold)",reason);panel.Children.Add(declare);
   var close=new Button{Content="Close",Margin=new Thickness(0,12,0,0)};close.Click+=(_,_)=>Close();panel.Children.Add(close);
   Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
   declare.Click+=(_,_)=>Declare();reason.SelectionChanged+=(_,_)=>{if(reason.IsEnabled)declare.IsEnabled=reason.SelectedItem is LifecycleHoldReason;};

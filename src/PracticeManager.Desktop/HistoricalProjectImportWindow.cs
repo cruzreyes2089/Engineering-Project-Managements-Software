@@ -32,7 +32,7 @@ internal sealed class HistoricalProjectImportWindow:Window
         var names=new[]{"Original Access source SHA-256","Reviewed CRM transfer SHA-256","Reviewed project transfer SHA-256","Independent project census SHA-256"};
         for(int i=0;i<hashes.Length;i++)
         {
-            p.Children.Add(new TextBlock{Text=names[i]});p.Children.Add(hashes[i]);
+            var field=hashes[i];RequiredFields.Add(p,names[i],field,true,()=>ValidDigest(field.Text));
             hashes[i].TextChanged+=(_,_)=>InvalidateReview();
         }
         var files=new[]{"CRM transfer","Historical project transfer","Independent census"};
@@ -44,7 +44,7 @@ internal sealed class HistoricalProjectImportWindow:Window
         }
         var validate=new Button{Content="Validate and preview exact package"};validate.Click+=(_,_)=>Run(Preview);
         p.Children.Add(validate);p.Children.Add(status);
-        p.Children.Add(new TextBlock{Text="Review note"});p.Children.Add(note);p.Children.Add(confirmed);
+        RequiredFields.Add(p,"Review note",note);RequiredFields.Add(p,"Review confirmation",confirmed);
         confirmed.Checked+=(_,_)=>UpdateCommit();confirmed.Unchecked+=(_,_)=>UpdateCommit();
         note.TextChanged+=(_,_)=>UpdateCommit();
         commit.Click+=(_,_)=>Run(Commit);p.Children.Add(commit);
@@ -57,8 +57,7 @@ internal sealed class HistoricalProjectImportWindow:Window
         try{if(!service.CanImportHistoricalProjects()){InvalidateReview();if(IsLoaded)Close();}}
         catch(Exception){InvalidateReview();if(IsLoaded)Close();}
     }
-    private void UpdateCommit()=>commit.IsEnabled=preview?.TargetStatus=="ReadyForExplicitReview"&&
-        confirmed.IsChecked==true&&!string.IsNullOrWhiteSpace(note.Text);
+    private void UpdateCommit()=>commit.IsEnabled=preview?.TargetStatus=="ReadyForExplicitReview";
     private void InvalidateReview()
     {
         if(snapshots!=null)foreach(var bytes in snapshots)if(bytes!=null)Array.Clear(bytes);
@@ -87,11 +86,13 @@ internal sealed class HistoricalProjectImportWindow:Window
         if(f.ReadByte()!=-1){Array.Clear(bytes);throw new ArgumentException("Package changed during read.");}
         return bytes;
     }
+    private static bool ValidDigest(string text)=>text.Trim().Length==64&&text.Trim().All(Uri.IsHexDigit);
     private void Preview()
     {
         InvalidateReview();
         if(paths.Any(x=>x==null)||paths.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=3)
             throw new ArgumentException("Select three distinct files.");
+        if(!RequiredFields.Check(status,hashes.Select((field,index)=>(Field:(Control)field,Valid:ValidDigest(field.Text),Message:"Enter independent SHA-256 value "+(index+1)+".")).ToArray()))return;
         reviewedHashes=hashes.Select(x=>x.Text.Trim()).ToArray();
         snapshots=new byte[3][];
         for(int i=0;i<3;i++)snapshots[i]=Read(paths[i]!);
@@ -102,8 +103,7 @@ internal sealed class HistoricalProjectImportWindow:Window
     }
     private void Commit()
     {
-        if(preview?.TargetStatus!="ReadyForExplicitReview"||snapshots==null||reviewedHashes==null||
-            confirmed.IsChecked!=true||string.IsNullOrWhiteSpace(note.Text))throw new ArgumentException("Preview and review required.");
+        if(preview?.TargetStatus!="ReadyForExplicitReview"||snapshots==null||reviewedHashes==null)throw new ArgumentException("Preview and review required.");if(!RequiredFields.Check(status,(note,RequiredFields.Present(note),"Enter review note."),(confirmed,confirmed.IsChecked==true,"Confirm independent review.")))return;
         var reviewedPreview=preview;var reviewedBytes=snapshots;var reviewedDigest=reviewedHashes;var reviewedNote=note.Text;
         if(MessageBox.Show(this,"Commit this exact synthetic archive? No operational project or authorization will be created.",
             "Confirm synthetic archive",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;

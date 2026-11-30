@@ -100,7 +100,15 @@ public sealed partial class LocalPractice
  }
  public ProposalDecision RecordProposalDecision(long id,string expectedHash,bool accepted,string evidenceNote)
  {
-  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=Require(c,t,"Engagements.Accept");Require(c,t,"Engagements.View");Require(c,t,"Clients.View");if(accepted)Require(c,t,"Projects.View");
+  if(accepted&&(integratedWorkspace!=null||qualifiedSchema54))throw new ArgumentException("Attach the reviewed signed proposal or agreement when accepting.");
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);
+  var result=RecordProposalDecisionCore(c,t,id,expectedHash,accepted,evidenceNote);
+  if(result.Outcome is "Accepted" or "Rejected")t.Commit();
+  return result;
+ }
+ private ProposalDecision RecordProposalDecisionCore(SqliteConnection c,SqliteTransaction t,long id,string expectedHash,bool accepted,string evidenceNote)
+ {
+  var actor=Require(c,t,"Engagements.Accept");Require(c,t,"Engagements.View");Require(c,t,"Clients.View");if(accepted)Require(c,t,"Projects.View");
   var note=Validation.Text(evidenceNote,1000,"Decision evidence",true);
   string state,snapshot,hash;long client;
   using(var q=Command(c,t,"SELECT state,snapshot,snapshot_hash,client_id FROM proposals WHERE id=$i",("$i",id)))
@@ -117,11 +125,11 @@ public sealed partial class LocalPractice
   if(accepted)ActiveClient(c,t,client);
   if(Exec(c,t,"UPDATE proposals SET state=$s,decision_by=$a,decision_utc=$u,decision_note=$n WHERE id=$i AND state='Issued'",("$s",accepted?"Accepted":"Rejected"),("$a",actor),("$u",UtcNow()),("$n",note),("$i",id))!=1)throw new InvalidOperationException("Proposal changed.");
   Audit(c,t,actor,accepted?"RecordAccepted":"RecordRejected","Proposal",id);
-  if(!accepted){t.Commit();return new("Rejected");}
+  if(!accepted)return new("Rejected");
   Exec(c,t,"INSERT INTO engagements(proposal_id,created_by,created_utc) VALUES($i,$a,$u)",("$i",id),("$a",actor),("$u",UtcNow()));var engagement=Last(c,t);Audit(c,t,actor,"Create","Engagement",engagement);
   var number=NextAnnualEngagementNumber(c,t,"Project",DateTime.Today.Year);
   Exec(c,t,"INSERT INTO projects(project_no,engagement_id,state,setup_state,created_by,created_utc) VALUES($n,$e,'Pending','NotStarted',$a,$u)",("$n",number),("$e",engagement),("$a",actor),("$u",UtcNow()));var project=Last(c,t);Audit(c,t,actor,"CreatePending","Project",project);
-  t.Commit();return new("Accepted",project,number);
+  return new("Accepted",project,number);
  }
  // Historical method name retained for compatibility; register now includes both Pending and Active projects.
  public (long Pending,long Active) ReadProjectDashboardCounts()

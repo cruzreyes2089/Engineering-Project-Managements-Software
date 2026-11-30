@@ -27,8 +27,7 @@ internal sealed class ProvisionalCustomerLinkWindow : Window
   layout.Children.Add(new TextBlock{Text="Local customer mapping",FontSize=23,FontWeight=FontWeights.SemiBold});
   layout.Children.Add(new TextBlock{Text="Development only. Business identity is not verified. Links are scoped to this saved connection revision, cannot transfer after replacement, and cannot post invoices or change Manager records.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,12)});
   layout.Children.Add(new TextBlock{Text="Selected Manager customer: "+customer.Name,TextWrapping=TextWrapping.Wrap});
-  layout.Children.Add(new TextBlock{Text="Select an active CRC client:"});
-  layout.Children.Add(clients);layout.Children.Add(link);layout.Children.Add(unlink);layout.Children.Add(refresh);layout.Children.Add(status);
+  RequiredFields.Add(layout,"Active CRC client (when linking)",clients);layout.Children.Add(link);layout.Children.Add(unlink);layout.Children.Add(refresh);layout.Children.Add(status);
   var close=new Button{Content="Close",Margin=new Thickness(0,12,0,0)};close.Click+=(_,_)=>Close();layout.Children.Add(close);
   Content=new ScrollViewer{Content=layout,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
   link.IsEnabled=unlink.IsEnabled=false;
@@ -42,6 +41,7 @@ internal sealed class ProvisionalCustomerLinkWindow : Window
  async Task RunAsync(string mode)
  {
   if(pending!=null||closed)return;
+  if(mode=="save"&&!RequiredFields.Check(status,(clients,RequiredFields.Present(clients),"Select an active CRC client.")))return;
   using var cts=new CancellationTokenSource();pending=cts;
   var chosen=clients.SelectedItem as ClientChoice;
   link.IsEnabled=unlink.IsEnabled=refresh.IsEnabled=clients.IsEnabled=false;

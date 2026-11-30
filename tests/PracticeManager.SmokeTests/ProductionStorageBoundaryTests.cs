@@ -274,6 +274,69 @@ internal static class ProductionStorageBoundaryTests
    // Keep nested acceptance + recovery staging fixture paths within SQLite's
    // ordinary Windows path budget. Long-path support is not assumed.
    // Fixed-profile startup is exercised only under disposable roots.
+   // Separate unused first-run fixture for the owner's initial path correction.
+   var correctionProfile=Directory.CreateDirectory(Path.Combine(parent,"pc")).FullName;
+   var correctionProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"pc-projects"));
+   var correctionBackups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"pc-backups"));
+   var correction=ProductionWorkspaceStartupCandidate.CreateNew(correctionProfile,correctionProjects,correctionBackups).Service;
+   correction.BootstrapConfiguredFirm("Synthetic storage correction","owner",pw,"QA","Standard",automaticProjectFolders:true);
+   check(correction.Login("owner",pw),"unused initial storage correction fixture authenticated");
+   var initialFolderPolicy=correction.ReadConfiguredFolderPreferences();
+   check(initialFolderPolicy.Revision==0&&initialFolderPolicy.Automatic&&initialFolderPolicy.OrganizeByYear&&initialFolderPolicy.AutomaticAdministrativeFolders,"new configured firm defaults to automatic annual folder provisioning");
+   var childRoot=Path.Combine(correctionProjects,"Engineering");
+   Refuse(()=>correction.ReviewNewProjectStorageRoot(correctionBackups),"unused root cannot overlap backup");
+   var forbidden=Path.Combine(correctionProfile,"CRC Practice Manager INTEGRATED ACCEPTANCE");
+   Refuse(()=>correction.ReviewNewProjectStorageRoot(forbidden),"proposed production location cannot use integrated acceptance namespace");
+   File.WriteAllText(Path.Combine(correctionProjects,"preserve.txt"),"preserve");
+   Refuse(()=>correction.ReviewNewProjectStorageRoot(childRoot),"nested initial correction refuses existing file content");
+   File.Delete(Path.Combine(correctionProjects,"preserve.txt")); // synthetic fixture only
+   check(correction.ReviewNewProjectStorageRoot(childRoot).ProposedRoot==childRoot&&!Directory.Exists(childRoot),"unused nested root preflight is read-only");
+   Refuse(()=>correction.ChangeConfiguredEngineeringRoot(0,childRoot,false),"new directory creation requires confirmation");
+   check(!Directory.Exists(childRoot),"unconfirmed save creates nothing");
+   var corrected=correction.ChangeConfiguredEngineeringRoot(0,childRoot,true);
+   check(corrected.EngineeringRoot==childRoot&&Directory.Exists(childRoot)&&WorkspaceConfidentiality.HasRestrictedDirectoryAcl(childRoot)&&correction.ReadConfiguredProjectRoot()==childRoot,"confirmed unused child root is created safely and recorded");
+   Refuse(()=>correction.ReviewNewProjectStorageRoot(correctionProjects),"second overlapping root change is refused");
+   var missingAdmin=Path.Combine(parent,"pc-admin");
+   var adminCreated=correction.SaveAdministrativeFolderSettings(corrected.Revision,missingAdmin,true);
+   check(adminCreated.AdministrativeRoot==missingAdmin&&WorkspaceConfidentiality.HasRestrictedDirectoryAcl(missingAdmin),"administrative settings safely create new dedicated directory");
+   correction.Logout();
+   var correctedReopen=ProductionWorkspaceStartupCandidate.Reopen(correctionProfile).Service;
+   check(correctedReopen.Login("owner",pw)&&correctedReopen.ReadConfiguredProjectRoot()==childRoot&&correctedReopen.ReadConfiguredFolderPreferences().AdministrativeRoot==missingAdmin,"initial path correction and administrative root persist after restart");
+   check(correctedReopen.ReadConfiguredFolderPreferences().Automatic,"initial automatic policy persists across storage settings and restart");
+   var overridden=correctedReopen.SaveConfiguredFolderPreferences(adminCreated.Revision,false,ProjectFolderTemplate.Defaults);
+   check(!overridden.Automatic&&!correctedReopen.ReadConfiguredFolderPreferences().Automatic,"explicit saved company preference overrides fresh automatic default");
+   var originalBackup=correctedReopen.CreateManagedBackup();
+   var originalBackupPath=Path.Combine(correctionBackups,originalBackup.FileName);
+   var prospectiveBackup=Path.Combine(parent,"pc-backup-new");
+   Refuse(()=>correctedReopen.ChangeManagedBackupDestination(0,prospectiveBackup,false),"backup location change requires confirmation");
+   Refuse(()=>correctedReopen.ChangeManagedBackupDestination(0,missingAdmin,true),"backup root cannot overlap administrative root");
+   Refuse(()=>correctedReopen.ChangeManagedBackupDestination(0,childRoot,true),"backup root cannot overlap corrected engineering root");
+   check(!Directory.Exists(prospectiveBackup),"failed backup location changes create no new destination");
+   // Original destination offline; configuration must not need to write there.
+   var offlineOriginal=correctionBackups+"-offline";
+   Directory.Move(correctionBackups,offlineOriginal);
+   var newBackupSettings=correctedReopen.ChangeManagedBackupDestination(0,prospectiveBackup,true);
+   check(newBackupSettings.Revision==1&&correctedReopen.ReadManagedBackupDestination()==prospectiveBackup&&correctedReopen.ReadManagedBackupHistory().Single()==originalBackup,"offline original destination does not prevent prospective change or erase history");
+   var newBackup=correctedReopen.CreateManagedBackup();
+   check(newBackup.DestinationRoot==prospectiveBackup&&File.Exists(Path.Combine(prospectiveBackup,newBackup.FileName)),"new managed backup is written to new destination with exact receipt location");
+   Refuse(()=>correctedReopen.ChangeManagedBackupDestination(0,Path.Combine(parent,"pc-backup-stale"),true),"stale destination revision refused");
+   Refuse(()=>correctedReopen.ReviewNewProjectStorageRoot(prospectiveBackup),"new backup root excluded from engineering selection");
+   Refuse(()=>correctedReopen.SaveAdministrativeFolderSettings(overridden.Revision,prospectiveBackup,true),"new backup root excluded from administrative selection");
+   Directory.Move(offlineOriginal,correctionBackups);
+   var verifiedOriginal=correctedReopen.VerifyManagedBackup(originalBackup.FileName);
+   check(verifiedOriginal.Sha256==originalBackup.Sha256&&File.Exists(originalBackupPath)&&Path.GetDirectoryName(verifiedOriginal.Path)==prospectiveBackup,"historical backup verified from original location into separate current recovery destination");
+   check(correctedReopen.VerifyManagedBackup(newBackup.FileName).Sha256==newBackup.Sha256,"new destination backup also verifies");
+   correctedReopen.Logout();
+   var changedBackupReopen=ProductionWorkspaceStartupCandidate.Reopen(correctionProfile).Service;
+   check(changedBackupReopen.Login("owner",pw)&&changedBackupReopen.ReadBackupDestinationSettings()==newBackupSettings&&changedBackupReopen.ReadManagedBackupHistory().Count==2,"backup location and historical receipts persist across restart");
+   var initialUnified=changedBackupReopen.ReadConfiguredFolderPreferences();
+   Refuse(()=>changedBackupReopen.SaveUnifiedStorageSettings(initialUnified.Revision,1,childRoot,childRoot,prospectiveBackup,true,true,true,true),"unified settings reject overlapping roots before changes");
+   check(changedBackupReopen.ReadConfiguredFolderPreferences().Revision==initialUnified.Revision,"failed unified settings preserve revision");
+   var unifiedAdmin=Path.Combine(parent,"pc-admin-unified");var unifiedBackup=Path.Combine(parent,"pc-backup-unified");
+   var unified=changedBackupReopen.SaveUnifiedStorageSettings(initialUnified.Revision,1,childRoot,unifiedAdmin,unifiedBackup,true,false,true,true);
+   check(unified.Folders.Revision==initialUnified.Revision+1&&unified.Folders.AdministrativeRoot==unifiedAdmin&&unified.Folders.Automatic&&!unified.Folders.AutomaticAdministrativeFolders&&unified.Backup.Root==unifiedBackup&&Directory.Exists(unifiedAdmin)&&Directory.Exists(unifiedBackup),"one storage save commits preferences and new protected roots");
+   check(changedBackupReopen.ReadManagedBackupHistory().Count==2,"unified storage change preserves historical backups");
+   changedBackupReopen.Logout();
    var startupProfile=Directory.CreateDirectory(Path.Combine(parent,"ps")).FullName;
    var startupProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"ps-projects"));
    var startupBackups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"ps-backups"));
@@ -290,6 +353,7 @@ internal static class ProductionStorageBoundaryTests
    firstRun.Service.BootstrapConfiguredFirm("Independent synthetic firm","owner",pw,"ENG","Standard");
    check(firstRun.Service.Login("owner",pw)&&firstRun.Service.FirmName()=="Independent synthetic firm","first-run retains operator-supplied company and credentials");
    firstRun.Service.Logout();
+   try{_=firstRun.Service.ReadManagedBackupDestination();throw new Exception("FAIL: signed-out backup location");}catch(UnauthorizedAccessException){check(true,"signed-out session cannot inspect protected backup destination");}
    var startupDatabase=Path.Combine(startupData,"practice.db");
    var startupBytes=File.ReadAllBytes(startupDatabase);
    Refuse(()=>ProductionWorkspaceStartupCandidate.CreateNew(startupProfile,startupProjects,startupBackups),"existing fixed profile cannot be reinitialized");
@@ -300,6 +364,19 @@ internal static class ProductionStorageBoundaryTests
    var standardBackup=firstReopen.Service.CreateConfiguredAcceptanceBackup();var standardRestore=firstReopen.Service.VerifyConfiguredAcceptanceBackup(standardBackup.Path,standardBackup.Sha256);
    check(standardRestore.Sha256==standardBackup.Sha256&&standardRestore.Projects==0,"standard workspace backup and isolated restore verified");
    check(firstReopen.Service.ReadManagedBackupHistory().Count==0,"legacy backups do not gain invented original digests");
+   check(firstReopen.Service.ReadManagedBackupDestination()==startupBackups,"authorized owner sees exact verified backup location");
+   var backupPeer=ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Service;
+   check(backupPeer.Login("owner",pw),"independent authorized backup session for coordination");
+   using(firstReopen.Service.AcquireManagedBackupOperation())
+   {
+    void Busy(Action action,string label){try{action();throw new Exception("FAIL: "+label);}catch(IOException){check(true,label);}}
+    Busy(()=>backupPeer.CreateManagedBackup(),"second session cannot create competing managed manual backup");
+    Busy(()=>backupPeer.CreateManagedBackupIfDue(),"second session cannot execute competing automatic backup slot");
+    Busy(()=>backupPeer.SaveManagedBackupSchedule(0,BackupSchedule.Suggested),"second session cannot change schedule during backup operation");
+    check(backupPeer.ReadManagedBackupHistory().Count==0&&backupPeer.ReadManagedBackupSchedule().Revision==0,"contended backup leaves history and settings unchanged");
+   }
+   backupPeer.Logout();
+   check(File.Exists(Path.Combine(startupData,"managed-backup.lock"))&&new FileInfo(Path.Combine(startupData,"managed-backup.lock")).Length==0,"backup coordination file survives handle release without recording stale busy state");
    var managed=firstReopen.Service.CreateManagedBackupIfDue();
    check(managed!=null&&firstReopen.Service.ReadManagedBackupHistory().Count==1,"due managed backup saves original digest in protected history");
    check(firstReopen.Service.CreateManagedBackupIfDue()==null,"daily backup avoids duplicate copy within interval");
@@ -387,6 +464,17 @@ internal static class ProductionStorageBoundaryTests
 
 
 
+   var manualFixture=customManaged with{FileName="manual-fixture"};
+   var unknownFixture=autoNewest with{FileName="unclassified-fixture",WorkflowSha256=null};
+   var countRemoved=ManagedBackupRetention.Candidates(syntheticHistory.Concat(new[]{manualFixture,unknownFixture}),7);
+   check(countRemoved.Count==35&&syntheticHistory.Take(7).All(x=>!countRemoved.Contains(x))&&!countRemoved.Contains(manualFixture)&&!countRemoved.Contains(unknownFixture),"keep last seven counts only eligible automatic copies");
+   var initialPolicy=folderService.ReadManagedBackupSchedule();
+   check(initialPolicy.Revision==0,"existing workspace backup policy not silently replaced");
+   var disabledPolicy=folderService.SaveManagedBackupSchedule(initialPolicy.Revision,BackupSchedule.Suggested with{Enabled=false});
+   check(folderService.ReadManagedBackupSchedule()==disabledPolicy&&folderService.CreateManagedBackupIfDue()==null,"administrator can save and disable automatic scheduling without deleting backups");
+   check(folderService.ReadManagedBackupHistory().SequenceEqual(afterRetention),"saving policy does not retire existing copies");
+   Refuse(()=>folderService.SaveManagedBackupSchedule(0,BackupSchedule.Suggested),"stale backup settings revision rejected");
+   Refuse(()=>folderService.SaveManagedBackupSchedule(disabledPolicy.Revision,BackupSchedule.Suggested with{KeepCount=0}),"invalid retention count rejected before persistence");
    var proposedRoot=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"new-project-root"));
    var rootReview=folderService.ReviewNewProjectStorageRoot(proposedRoot);
    check(rootReview.CurrentRoot==startupProjects&&rootReview.ProposedRoot==proposedRoot&&rootReview.ProjectRecords==1,"administrator can preflight a separate proposed local project root");
@@ -473,7 +561,16 @@ internal static class ProductionStorageBoundaryTests
    var newProject=folderService.RecordProposalDecision(newProposal,newHash,true,"Synthetic accepted").ProjectId!.Value;
    var newAgreement=folderService.RecordSignedAgreement(newProject,newHash,"test.pdf","%PDF-1.7\nSynthetic new project\n%%EOF"u8.ToArray(),"Synthetic reviewed",true);
    ConflictReviewTests.Clear(folderService,newProject);
+   var pendingNumber=folderService.SearchPendingProjects().Single(x=>x.Id==newProject).Number;
+   var unmarked=ProjectFolderPolicy.ResolveReference(newEngineeringRoot,ProductionProjectFolderPolicy.RelativeProjectDirectory(pendingNumber,true));
+   WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.GetDirectoryName(unmarked)!);
+   WorkspaceConfidentiality.EnsureWorkspaceDirectory(unmarked);
+   var unrelatedProjectFile=Path.Combine(unmarked,"unrelated.txt");File.WriteAllText(unrelatedProjectFile,"retain");
+   Refuse(()=>folderService.AuthorizeProjectStart(newProject,newHash,newAgreement.Id,newAgreement.PdfHash,true,"Synthetic start"),"automatic folder preflight refuses an unmarked target before authorization");
+   check(folderService.ReadProjectHandoff(newProject).State=="Pending"&&!folderService.ReadProjectHandoff(newProject).HasAuthorization&&File.ReadAllText(unrelatedProjectFile)=="retain","failed start preflight retains pending state and unrelated content");
+   File.Delete(unrelatedProjectFile);Directory.Delete(unmarked); // disposable fixture only
    check(folderService.AuthorizeProjectStart(newProject,newHash,newAgreement.Id,newAgreement.PdfHash,true,"Synthetic start")=="Active","new project authorized");
+   check(!Directory.Exists(unmarked),"successful start preflight does not create the engineering folder");
    var newPath=folderService.SetupProductionAcceptanceFolders(newProject,folderService.ReadProjectFolderPreferences(newProject).Template).ProjectDirectory;
    check(ProjectFolderPolicy.Overlaps(newPath,newEngineeringRoot)&&!ProjectFolderPolicy.Overlaps(newPath,startupProjects),"new project provisions under new approved root");
    check(folderService.ReadConfiguredProjectFolder(newProject)==newPath&&folderService.ReadConfiguredProjectFolder(folderProject)==folderPath,"new and original project roots resolved independently");
@@ -511,6 +608,7 @@ internal static class ProductionStorageBoundaryTests
    var historyReopen=ProductionWorkspaceStartupCandidate.Reopen(startupProfile).Service;
    try{historyReopen.ReadManagedBackupHistory();throw new Exception("FAIL: unauthenticated backup history");}catch(UnauthorizedAccessException){check(true,"managed backup history requires authorization");}
    check(historyReopen.Login("owner",pw)&&historyReopen.ReadManagedBackupHistory().Count==4&&historyReopen.ReadManagedBackupHistory().Any(x=>x.FileName==managed.FileName&&x.Sha256==managed.Sha256)&&historyReopen.ReadManagedBackupHistory().Contains(customManaged),"managed original digest survives restart and offline backup media");
+    check(historyReopen.ReadManagedBackupSchedule()==disabledPolicy,"backup schedule revision survives workspace restart");
    historyReopen.Logout();
 
    check(!Directory.Exists(startupBackups),"offline backup path is not recreated");

@@ -5,7 +5,8 @@ namespace PracticeManager.Persistence;
 // Local development edition. No caller-supplied user identity or role; recheck active grants in every transaction.
 public sealed partial class LocalPractice
 {
- readonly bool qualifiedSchema53; readonly ProductionStorageBoundary? productionFixtureLayout; readonly string? productionFixtureIdentity;
+ readonly DevelopmentWorkspace? integratedWorkspace;readonly string? integratedProfile;
+ readonly string? configuredAcceptanceRoot;readonly bool qualifiedSchema54;readonly bool qualifiedSchema53; readonly ProductionStorageBoundary? productionFixtureLayout; readonly string? productionFixtureIdentity;
  readonly string connectionString; readonly bool budgetAcceptance; readonly bool documentAcceptance; long? userId; DateTimeOffset expires; long sessionGeneration; long sessionCredentialRevision; long sessionStarted; long sessionLastActivity;
  static readonly string[] Grants=["Clients.View","Clients.Edit","Contacts.View","Contacts.Edit","Accounting.Connection.Test","Accounting.Connection.Manage","Accounting.Customers.Map","Accounting.Identity.Manage","Accounting.Directory.Sync","Accounting.Posting.Rehearse","Accounting.Posting.RehearseApprove","Accounting.WireDraft.Prepare","Accounting.WireDraft.Approve","Accounting.WireDraft.Rehearse","Engagements.View","Engagements.Edit","Engagements.Issue","Engagements.Accept","Projects.View","Agreements.Record","Agreements.View","Projects.Authorize","Projects.Setup","Administration.Manage","Employees.View","Employees.Edit","Projects.Plan","Work.Own","Work.Review","Billing.Classify","Documents.View","Documents.Record","Documents.Restricted","QA.View","QA.Edit","QA.Close","Scope.Authorize","Billing.Rates","Billing.Invoices.View","Billing.Invoices.Edit","Billing.Invoices.Approve","Billing.Invoices.Export","Reports.Operations","Reports.Financial","Administration.RecoveryCopy","Compliance.View","Compliance.Record","Compliance.Policy","Engagements.Export","Administration.LegacyCrmImport","Projects.Closeout","Work.Correct","HistoricalProjects.View","Administration.HistoricalProjectImport"];
  public LocalPractice(string path):this(path,false){}
@@ -23,13 +24,19 @@ public sealed partial class LocalPractice
   if(ProductionWorkspaceIdentityCandidate.VerifyExisting(layout,true)!=expectedIdentity)throw new ArgumentException("Unexpected qualified upgrade identity.");
   return new LocalPractice(layout,expectedIdentity,true);
  }
- private LocalPractice(ProductionStorageBoundary layout,string expectedIdentity,bool qualified=false)
+ // Explicit internal qualification only. Installed authorization never calls this route.
+ internal static LocalPractice OpenQualifiedSchema54Fixture(ProductionStorageBoundary layout,string expectedIdentity,string? acceptanceRoot=null)
  {
-  qualifiedSchema53=qualified;
+  if(ProductionWorkspaceIdentityCandidate.VerifyExisting(layout,false,true)!=expectedIdentity)throw new ArgumentException("Unexpected schema-54 qualification identity.");
+  return new LocalPractice(layout,expectedIdentity,false,true,acceptanceRoot);
+ }
+ private LocalPractice(ProductionStorageBoundary layout,string expectedIdentity,bool qualified=false,bool schema54=false,string? acceptanceRoot=null)
+ {
+  qualifiedSchema53=qualified;qualifiedSchema54=schema54;configuredAcceptanceRoot=acceptanceRoot;
   productionFixtureLayout=layout;productionFixtureIdentity=expectedIdentity;
   connectionString=new SqliteConnectionStringBuilder{DataSource=layout.DatabasePath,ForeignKeys=true,DefaultTimeout=10,Pooling=false,Mode=SqliteOpenMode.ReadWrite}.ToString();
   using var c=Open();
-  if(qualified&&Convert.ToInt64(Scalar(c,null,"PRAGMA user_version"))!=53)throw new ArgumentException("Exact upgraded schema required.");
+  if((qualified||schema54)&&Convert.ToInt64(Scalar(c,null,"PRAGMA user_version"))!=(schema54?54:53))throw new ArgumentException("Exact upgraded schema required.");
  }
  // The desktop calls this only for a resolver-identified new default DEV
  // directory. Reserve the database name exclusively before SQLite opens it.
@@ -56,7 +63,7 @@ public sealed partial class LocalPractice
  }
  public static LocalPractice ReopenDevelopmentWorkspace(string localAppData,DevelopmentWorkspace workspace)
  {
-  if(workspace.IsBudgetAcceptance||workspace.IsDocumentAcceptance)throw new ArgumentException("Use the exact synthetic acceptance opener.");
+  if(workspace.IsBudgetAcceptance||workspace.IsDocumentAcceptance||workspace.IsIntegratedAcceptance)throw new ArgumentException("Use the exact synthetic acceptance opener.");
   var current=workspace.RevalidateExisting(localAppData);
   return new LocalPractice(current.DatabasePath,false,existingOnly:true,currentOnly:true);
  }
@@ -674,8 +681,15 @@ public sealed partial class LocalPractice
   Exec(c,t,@"CREATE TRIGGER invoice_candidate_observation_guard BEFORE INSERT ON invoice_candidate_observations WHEN NOT EXISTS(SELECT 1 FROM invoice_drafts d JOIN invoice_draft_decisions x ON x.draft_id=d.id JOIN projects p ON p.id=d.project_id JOIN engagements e ON e.id=p.engagement_id JOIN proposals s ON s.id=e.proposal_id AND s.state='Accepted' JOIN users u ON u.id=NEW.actor_id JOIN accounting_profiles f ON f.user_id=u.id AND f.revision=NEW.profile_revision JOIN accounting_business_marker m ON m.id=1 AND m.marker_key=NEW.marker_key JOIN accounting_directory_scopes q ON q.user_id=u.id AND q.revision=f.revision AND q.marker_key=m.marker_key AND q.business_name=NEW.business_name JOIN accounting_link_scopes b ON b.user_id=u.id AND b.revision=f.revision AND b.business_name=NEW.business_name JOIN accounting_customer_links l ON l.user_id=u.id AND l.revision=f.revision AND l.client_id=s.client_id AND l.customer_key=NEW.customer_key JOIN accounting_customer_directory z ON z.user_id=l.user_id AND z.revision=l.revision AND z.customer_key=l.customer_key AND z.present=1 JOIN clients k ON k.id=l.client_id AND k.status='Active' WHERE d.id=NEW.draft_id AND d.payload_hash=NEW.payload_hash AND x.decision='Approved' AND d.total_cents=NEW.total_cents AND d.invoice_date=NEW.issue_date AND u.active=1 AND u.force_password_change=0 AND NOT EXISTS(SELECT 1 FROM permissions g WHERE g.code IN ('Clients.View','Projects.View','Billing.Invoices.View','Billing.Invoices.Edit','Reports.Financial','Accounting.Identity.Manage','Accounting.Connection.Test','Accounting.Connection.Manage','Accounting.Customers.Map','Accounting.Directory.Sync') AND NOT EXISTS(SELECT 1 FROM role_permissions rp WHERE rp.role_id=u.role_id AND rp.permission_code=g.code AND rp.allowed=1)) AND julianday(NEW.observed_utc)<=julianday('now','+5 seconds')) BEGIN SELECT RAISE(ABORT,'Exact current synthetic invoice observation scope required'); END");
   Exec(c,t,"PRAGMA user_version=46");
  }
+ void RequireAcceptanceStorageRoot(string path)
+ {
+  if(configuredAcceptanceRoot==null)return;
+  var normalized=LocalStoragePath.Normalize(path);
+  if(!normalized.StartsWith(configuredAcceptanceRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Synthetic configured acceptance storage must remain within its session directory.");
+ }
  SqliteConnection Open()
  {
+  if(integratedWorkspace!=null)integratedWorkspace.RevalidateExisting(integratedProfile!);
   if(productionFixtureLayout!=null)ProductionWorkspaceIdentityCandidate.VerifyMarkerAndLayout(productionFixtureLayout,productionFixtureIdentity!);
   var c=new SqliteConnection(connectionString);
   try
@@ -688,11 +702,13 @@ public sealed partial class LocalPractice
     throw new InvalidOperationException("Required SQLite connection safeguards unavailable.");
    if(productionFixtureLayout!=null)
    {
-    ProductionWorkspaceIdentityCandidate.VerifyConnectionIdentity(c,null,productionFixtureIdentity!,qualifiedSchema53);
+    ProductionWorkspaceIdentityCandidate.VerifyConnectionIdentity(c,null,productionFixtureIdentity!,qualifiedSchema53,qualifiedSchema54);
+    if(qualifiedSchema54&&Convert.ToInt64(Scalar(c,null,"PRAGMA user_version"))!=54)throw new ArgumentException("Exact schema-54 qualification required.");
     ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(c,null,productionFixtureLayout);
    }
    else if(Convert.ToInt64(Scalar(c,null,"PRAGMA application_id")) is ProductionWorkspaceIdentityCandidate.ApplicationId or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId)
     throw new InvalidOperationException("Production identity candidate cannot be opened by the development application.");
+   if(integratedWorkspace!=null&&(Convert.ToInt64(Scalar(c,null,"PRAGMA user_version"))!=54||Convert.ToInt64(Scalar(c,null,"PRAGMA application_id"))!=0||Convert.ToInt64(Scalar(c,null,"SELECT count(*) FROM sqlite_schema WHERE name IN ('production_workspace_identity','production_storage_settings')"))!=0))throw new InvalidOperationException("Integrated acceptance identity changed.");
    return c;
   }
   catch{c.Dispose();throw;}
@@ -703,15 +719,30 @@ public sealed partial class LocalPractice
  static long Last(SqliteConnection c,SqliteTransaction t)=>Convert.ToInt64(Scalar(c,t,"SELECT last_insert_rowid()"));
  public bool IsInitialized(){using var c=Open();return Convert.ToInt64(Scalar(c,null,"SELECT count(*) FROM firms"))==1;}
  public string FirmName(){using var c=Open();using var t=c.BeginTransaction();RequireAuthenticatedSession(c,t);return Convert.ToString(Scalar(c,t,"SELECT name FROM firms WHERE id=1"))??"";}
- public void Bootstrap(string firm,string username,string password,string prefix){if(qualifiedSchema53)throw new ArgumentException("Select Standard or Enhanced screening for a new company.");BootstrapCore(firm,username,password,prefix,null);}
- public void BootstrapConfiguredFirm(string firm,string username,string password,string prefix,string mode)
+ public void Bootstrap(string firm,string username,string password,string prefix){if(qualifiedSchema53||qualifiedSchema54||integratedWorkspace!=null)throw new ArgumentException("Select Standard or Enhanced screening for a new company.");BootstrapCore(firm,username,password,prefix,null);}
+ public string SuggestedInitialAdministrativeRoot()
  {
-  if(productionFixtureLayout==null)throw new UnauthorizedAccessException("Installed first-run workspace required.");
-  if(mode is not ("Standard" or "Enhanced"))throw new ArgumentException("Select a compliance policy.");
-  BootstrapCore(firm,username,password,prefix,mode);
+  if(productionFixtureLayout==null||IsInitialized())throw new ArgumentException("New configured workspace required.");
+  return Path.Combine(Path.GetDirectoryName(productionFixtureLayout.ProjectRoot)!,"Administration");
  }
- private void BootstrapCore(string firm,string username,string password,string prefix,string? complianceMode){firm=Validation.Text(firm,150,"Company",true);var normalized=Validation.Username(username);prefix=Validation.Text(prefix,10,"Client prefix",true).ToUpperInvariant();if(prefix.Any(x=>!char.IsAsciiLetterOrDigit(x)))throw new ArgumentException("Prefix must be alphanumeric.");var hash=PasswordCodec.Hash(password);using var c=Open();using var t=c.BeginTransaction(deferred:false);if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM firms"))!=0)throw new ArgumentException("Company already initialized.");Exec(c,t,"INSERT INTO firms(id,name,client_prefix) VALUES(1,$n,$p)",("$n",firm),("$p",prefix));Exec(c,t,"INSERT INTO roles(id,name) VALUES(1,'Administrator')");Exec(c,t,"INSERT OR IGNORE INTO roles(name) VALUES('Engineer'),('Administrative'),('Project Manager'),('Financial / Accounting')");foreach(var grant in Grants){Exec(c,t,"INSERT OR IGNORE INTO permissions(code) VALUES($g)",("$g",grant));Exec(c,t,"INSERT INTO role_permissions VALUES(1,$g,1)",("$g",grant));}Exec(c,t,"INSERT INTO users(username,normalized_username,password_hash,role_id,active) VALUES($u,$n,$h,1,1)",("$u",username.Trim()),("$n",normalized),("$h",hash));var id=Last(c,t);Exec(c,t,"INSERT INTO sequences VALUES('Client',1)");Audit(c,t,id,"Bootstrap","Firm",1);if(complianceMode!=null)InitializeFirmCompliance(c,t,id,complianceMode,qualifiedSchema53);if(budgetAcceptance||documentAcceptance)_=EffortBudgetMigrationCandidate.Apply(c,t);if(documentAcceptance)_=DocumentRegisterMigrationCandidate.Apply(c,t);t.Commit();}
- public bool Login(string username,string password){Logout();string n;try{n=Validation.Username(username);}catch(ArgumentException){return false;}using var c=Open();using var t=c.BeginTransaction(deferred:false);long id,locked,attempts,revision;string hash;bool active,force;using(var q=Command(c,t,"SELECT id,password_hash,active,failed_attempts,locked_until,force_password_change,credential_revision FROM users WHERE normalized_username=$n",("$n",n)))using(var r=q.ExecuteReader()){if(!r.Read())return false;id=r.GetInt64(0);hash=r.GetString(1);active=r.GetInt64(2)==1;attempts=r.GetInt64(3);locked=r.GetInt64(4);force=r.GetInt64(5)==1;revision=r.GetInt64(6);}var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();if(!active||force||locked>now)return false;if(!PasswordCodec.Verify(password,hash)){attempts=locked>0&&locked<=now?1:attempts+1;Exec(c,t,"UPDATE users SET failed_attempts=$a,locked_until=$l WHERE id=$i",("$a",attempts),("$l",attempts>=5?now+300:0),("$i",id));Audit(c,t,id,"LoginFailed","User",id);t.Commit();return false;}Exec(c,t,"UPDATE users SET failed_attempts=0,locked_until=0 WHERE id=$i",("$i",id));Audit(c,t,id,"Login","User",id);t.Commit();userId=id;sessionCredentialRevision=revision;sessionStarted=sessionLastActivity=Stopwatch.GetTimestamp();expires=DateTimeOffset.UtcNow.AddHours(8);return true;}
+ public (string Projects,string Administration,string Backups) SuggestedInitialStorageLocations()
+ {
+  var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured first-run workspace required.");
+  return(layout.ProjectRoot,SuggestedInitialAdministrativeRoot(),layout.BackupRoot);
+ }
+ public void BootstrapConfiguredFirm(string firm,string username,string password,string prefix,string mode,bool automaticProjectFolders=false,string? administrativeRoot=null,bool automaticAdministrativeFolders=true,string? initialProjectRoot=null,string? initialBackupRoot=null,bool initialOrganizeByYear=true)
+ {
+  if(productionFixtureLayout==null&&integratedWorkspace==null)throw new UnauthorizedAccessException("Configured first-run workspace required.");
+  if(mode is not ("Standard" or "Enhanced"))throw new ArgumentException("Select a compliance policy.");
+  if(automaticProjectFolders&&productionFixtureLayout==null)throw new ArgumentException("Configured project storage is required for automatic folders.");
+  if(administrativeRoot!=null&&productionFixtureLayout==null)throw new ArgumentException("Configured automatic folders required.");
+  if((initialProjectRoot!=null||initialBackupRoot!=null)&&(productionFixtureLayout==null||string.IsNullOrWhiteSpace(initialProjectRoot)||string.IsNullOrWhiteSpace(initialBackupRoot)||string.IsNullOrWhiteSpace(administrativeRoot)))throw new ArgumentException("Enter all three initial storage locations.");
+  BootstrapCore(firm,username,password,prefix,mode,automaticProjectFolders,administrativeRoot,automaticAdministrativeFolders,initialProjectRoot,initialBackupRoot,initialOrganizeByYear);
+ }
+ private void BootstrapCore(string firm,string username,string password,string prefix,string? complianceMode,bool automaticProjectFolders=false,string? administrativeRoot=null,bool automaticAdministrativeFolders=true,string? initialProjectRoot=null,string? initialBackupRoot=null,bool initialOrganizeByYear=true){firm=Validation.Text(firm,150,"Company",true);var normalized=Validation.Username(username);prefix=Validation.Text(prefix,10,"Client prefix",true).ToUpperInvariant();if(prefix.Any(x=>!char.IsAsciiLetterOrDigit(x)))throw new ArgumentException("Prefix must be alphanumeric.");var hash=PasswordCodec.Hash(password);using var c=Open();using var t=c.BeginTransaction(deferred:false);if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM firms"))!=0)throw new ArgumentException("Company already initialized.");Exec(c,t,"INSERT INTO firms(id,name,client_prefix) VALUES(1,$n,$p)",("$n",firm),("$p",prefix));Exec(c,t,"INSERT INTO roles(id,name) VALUES(1,'Administrator')");Exec(c,t,"INSERT OR IGNORE INTO roles(name) VALUES('Engineer'),('Administrative'),('Project Manager'),('Financial / Accounting')");foreach(var grant in Grants){Exec(c,t,"INSERT OR IGNORE INTO permissions(code) VALUES($g)",("$g",grant));Exec(c,t,"INSERT INTO role_permissions VALUES(1,$g,1)",("$g",grant));}Exec(c,t,"INSERT INTO users(username,normalized_username,password_hash,role_id,active) VALUES($u,$n,$h,1,1)",("$u",username.Trim()),("$n",normalized),("$h",hash));var id=Last(c,t);Exec(c,t,"INSERT INTO sequences VALUES('Client',1)");Audit(c,t,id,"Bootstrap","Firm",1);if(qualifiedSchema53||qualifiedSchema54)SeedSuggestedRoles(c,t,id);if(automaticProjectFolders)Audit(c,t,id,"InitializeAutomaticProjectFolders","Firm",1);if(complianceMode!=null)InitializeFirmCompliance(c,t,id,complianceMode,qualifiedSchema53,integratedWorkspace!=null||qualifiedSchema54,qualifiedSchema54);if(budgetAcceptance||documentAcceptance)_=EffortBudgetMigrationCandidate.Apply(c,t);if(documentAcceptance)_=DocumentRegisterMigrationCandidate.Apply(c,t);if(initialProjectRoot!=null&&initialBackupRoot!=null&&administrativeRoot!=null){_=SaveUnifiedStorageSettingsCore(c,t,id,0,0,initialProjectRoot,administrativeRoot,initialBackupRoot,automaticProjectFolders,automaticAdministrativeFolders,initialOrganizeByYear);return;}if(administrativeRoot!=null){_=SaveAdministrativeFolderSettingsCore(c,t,id,0,administrativeRoot,automaticAdministrativeFolders);return;}t.Commit();}
+ public bool Login(string username,string password)=>Authenticate(username,password,false)==SignInResult.Authenticated;
+ public SignInResult InteractiveSignIn(string username,string password)=>Authenticate(username,password,true);
+ private SignInResult Authenticate(string username,string password,bool allowPasswordChange){Logout();string n;try{n=Validation.Username(username);}catch(ArgumentException){return SignInResult.Denied;}using var c=Open();using var t=c.BeginTransaction(deferred:false);long id,locked,attempts,revision;string hash;bool active,force;using(var q=Command(c,t,"SELECT id,password_hash,active,failed_attempts,locked_until,force_password_change,credential_revision FROM users WHERE normalized_username=$n",("$n",n)))using(var r=q.ExecuteReader()){if(!r.Read())return SignInResult.Denied;id=r.GetInt64(0);hash=r.GetString(1);active=r.GetInt64(2)==1;attempts=r.GetInt64(3);locked=r.GetInt64(4);force=r.GetInt64(5)==1;revision=r.GetInt64(6);}var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();if(!active||(!allowPasswordChange&&force)||locked>now)return SignInResult.Denied;if(!PasswordCodec.Verify(password,hash)){attempts=locked>0&&locked<=now?1:attempts+1;Exec(c,t,"UPDATE users SET failed_attempts=$a,locked_until=$l WHERE id=$i",("$a",attempts),("$l",attempts>=5?now+300:0),("$i",id));Audit(c,t,id,"LoginFailed","User",id);t.Commit();return SignInResult.Denied;}if(force){t.Commit();return SignInResult.PasswordChangeRequired;}Exec(c,t,"UPDATE users SET failed_attempts=0,locked_until=0 WHERE id=$i",("$i",id));Audit(c,t,id,"Login","User",id);t.Commit();userId=id;sessionCredentialRevision=revision;sessionStarted=sessionLastActivity=Stopwatch.GetTimestamp();expires=DateTimeOffset.UtcNow.AddHours(8);return SignInResult.Authenticated;}
  public void Logout(){userId=null;sessionCredentialRevision=0;sessionStarted=sessionLastActivity=0;expires=default;sessionGeneration++;}
  private long SessionActor()
  {
@@ -740,7 +771,7 @@ public sealed partial class LocalPractice
   var bytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{Actor=actor,Role=role,Revision=sessionCredentialRevision,Grants=grants});
   return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
  }
- long Require(SqliteConnection c,SqliteTransaction t,string permission){var id=SessionActor();var allowed=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM users u JOIN role_permissions rp ON rp.role_id=u.role_id WHERE u.id=$i AND u.active=1 AND u.force_password_change=0 AND u.credential_revision=$v AND rp.permission_code=$p AND rp.allowed=1",("$i",id),("$p",permission),("$v",sessionCredentialRevision)));if(allowed!=1)throw new UnauthorizedAccessException("Permission denied.");return id;}
+ long Require(SqliteConnection c,SqliteTransaction t,string permission){if((integratedWorkspace!=null||qualifiedSchema54)&&(permission.StartsWith("Accounting.",StringComparison.Ordinal)||permission is "Administration.LegacyCrmImport" or "Administration.HistoricalProjectImport"))throw new UnauthorizedAccessException("External accounting and historical imports are disabled in integrated acceptance.");var id=SessionActor();var allowed=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM users u JOIN role_permissions rp ON rp.role_id=u.role_id WHERE u.id=$i AND u.active=1 AND u.force_password_change=0 AND u.credential_revision=$v AND rp.permission_code=$p AND rp.allowed=1",("$i",id),("$p",permission),("$v",sessionCredentialRevision)));if(allowed!=1)throw new UnauthorizedAccessException("Permission denied.");return id;}
  public bool Can(string permission){using var c=Open();using var t=c.BeginTransaction();try{Require(c,t,permission);return true;}catch(UnauthorizedAccessException){return false;}}
  // Accounting permissions are separate from CRM permissions and checked for each operation.
  public bool CanTestAccountingConnection()=>Can("Accounting.Connection.Test");

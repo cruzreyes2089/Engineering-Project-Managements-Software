@@ -20,20 +20,30 @@ public sealed partial class LocalPractice
  public ConfiguredFolderPreferences SaveAdministrativeFolderSettings(int expectedRevision,string proposed,bool automatic)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);
+  return SaveAdministrativeFolderSettingsCore(c,t,actor,expectedRevision,proposed,automatic);
+ }
+ // First-run setup and authenticated settings share the same location checks.
+ // PublishWorkflowPreferences commits the transaction, including bootstrap.
+ ConfiguredFolderPreferences SaveAdministrativeFolderSettingsCore(SqliteConnection c,SqliteTransaction t,long actor,int expectedRevision,string proposed,bool automatic)
+ {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
   var prior=LoadFolderPreferences(c,t);
   if(prior.Revision!=expectedRevision||prior.Revision>=MaxWorkflowPreferenceRevisions)throw new ArgumentException("Company settings changed. Reload.");
-  var root=AdministrativeFolderPolicy.ReviewRoot(layout,proposed);
-  if(EngineeringRootHistory(c,t).Any(x=>ProjectFolderPolicy.Overlaps(x,root)))throw new ArgumentException("Administrative storage overlaps an engineering root.");
+  var root=ProductionStorageBoundary.ReviewProposedProjectDirectory(Path.GetDirectoryName(layout.DataRoot)!,proposed,layout.BackupRoot).ProjectRoot;
+  RequireAcceptanceStorageRoot(root);
+  if(EngineeringRootHistory(c,t).Concat(BackupRootHistory(c,t)).Any(x=>ProjectFolderPolicy.Overlaps(x,root)))throw new ArgumentException("Administrative storage overlaps an engineering root.");
   var history=AdministrativeRootHistory(c,t);
   if(prior.AdministrativeRoot!=null&&(history.Count==0||history[^1]!=prior.AdministrativeRoot))throw new ArgumentException("Administrative root history requires review.");
   if(!string.Equals(prior.AdministrativeRoot,root,StringComparison.OrdinalIgnoreCase))
   {
-   if(history.Any(x=>ProjectFolderPolicy.Overlaps(x,root))||Directory.EnumerateFileSystemEntries(root).Any())
+   if(history.Any(x=>ProjectFolderPolicy.Overlaps(x,root))||Directory.Exists(root)&&Directory.EnumerateFileSystemEntries(root).Any())
     throw new ArgumentException("Choose a separate empty administrative root. Previously assigned folders remain in place.");
+   if(!Directory.Exists(root))WorkspaceConfidentiality.EnsureWorkspaceDirectory(root);
+   root=AdministrativeFolderPolicy.ReviewRoot(layout,root);
+   if(Directory.EnumerateFileSystemEntries(root).Any())throw new ArgumentException("New administrative directory is not empty.");
    Audit(c,t,actor,AdminRootPrefix+root,"Firm",1);
   }
-  else root=prior.AdministrativeRoot!;
+  else root=AdministrativeFolderPolicy.ReviewRoot(layout,prior.AdministrativeRoot!);
   return PublishWorkflowPreferences(c,t,actor,prior with{Revision=prior.Revision+1,AdministrativeRoot=root,AutomaticAdministrativeFolders=automatic});
  }
  string AdministrativeRecordNumber(SqliteConnection c,SqliteTransaction t,string kind,long id)

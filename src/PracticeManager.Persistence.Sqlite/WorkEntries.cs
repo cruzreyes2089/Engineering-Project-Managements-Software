@@ -3,8 +3,18 @@ using PracticeManager.Core;
 namespace PracticeManager.Persistence;
 public sealed record WorkReplacement(long OriginalId,long ReplacementId,string RecordedUtc);
 public sealed record WorkInvalidation(long SubmissionId,string Reason,long ActorId,string RecordedUtc,long? ClosureId=null,string? AllocationReviewHash=null);
-public sealed record AttendanceCorrection(long Id,long SessionId,DateTimeOffset ClockIn,DateTimeOffset ClockOut,string Reason,long ActorId,string RecordedUtc);
-public sealed record AttendanceReviewRow(long Id,long EmployeeId,string Employee,DateTimeOffset OriginalIn,DateTimeOffset? OriginalOut,DateTimeOffset ClockIn,DateTimeOffset? ClockOut,long? CorrectionId,string EntrySource="Clock",string State="Closed",string? ManualReason=null,long? OriginalActorId=null,string? ManualRecordedUtc=null);
+public sealed record AttendanceCorrection(long Id,long SessionId,DateTimeOffset ClockIn,DateTimeOffset ClockOut,string Reason,long ActorId,string RecordedUtc)
+{
+ public string ClockInLocal=>AttendanceLocalTime.Format(ClockIn,TimeZoneInfo.Local);
+ public string ClockOutLocal=>AttendanceLocalTime.Format(ClockOut,TimeZoneInfo.Local);
+}
+public sealed record AttendanceReviewRow(long Id,long EmployeeId,string Employee,DateTimeOffset OriginalIn,DateTimeOffset? OriginalOut,DateTimeOffset ClockIn,DateTimeOffset? ClockOut,long? CorrectionId,string EntrySource="Clock",string State="Closed",string? ManualReason=null,long? OriginalActorId=null,string? ManualRecordedUtc=null)
+{
+ public string OriginalInLocal=>AttendanceLocalTime.Format(OriginalIn,TimeZoneInfo.Local);
+ public string OriginalOutLocal=>OriginalOut.HasValue?AttendanceLocalTime.Format(OriginalOut.Value,TimeZoneInfo.Local):"Missing";
+ public string ClockInLocal=>AttendanceLocalTime.Format(ClockIn,TimeZoneInfo.Local);
+ public string ClockOutLocal=>ClockOut.HasValue?AttendanceLocalTime.Format(ClockOut.Value,TimeZoneInfo.Local):"Open";
+}
 public sealed record AttendanceVoid(long SessionId,long? CorrectionId,string Reason,long ActorId,string RecordedUtc);
 public sealed partial class LocalPractice
 {
@@ -50,6 +60,17 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction();RequireWorkCorrection(c,t);DateRange(start,end,366);
   var a=new DateTimeOffset(start.ToDateTime(TimeOnly.MinValue),TimeSpan.Zero).ToUnixTimeSeconds();var b=new DateTimeOffset(end.ToDateTime(TimeOnly.MaxValue),TimeSpan.Zero).ToUnixTimeSeconds();
+  return ReadAttendanceReviewInterval(c,t,a,b);
+ }
+ public IReadOnlyList<AttendanceReviewRow> ReadLocalAttendanceReview(DateOnly start,DateOnly end)
+ {
+  using var c=Open();using var t=c.BeginTransaction();RequireWorkCorrection(c,t);DateRange(start,end,366);
+  var a=new DateTimeOffset(start.ToDateTime(TimeOnly.MinValue,DateTimeKind.Local)).ToUnixTimeSeconds();
+  var b=new DateTimeOffset(end.ToDateTime(TimeOnly.MaxValue,DateTimeKind.Local)).ToUnixTimeSeconds();
+  return ReadAttendanceReviewInterval(c,t,a,b);
+ }
+ private IReadOnlyList<AttendanceReviewRow> ReadAttendanceReviewInterval(SqliteConnection c,SqliteTransaction t,long a,long b)
+ {
   using var q=Command(c,t,@"SELECT a.id,a.employee_id,trim(e.first_name||' '||e.last_name),a.original_in,a.original_out,a.clock_in,a.clock_out,a.correction_id,a.entry_source,a.state,a.manual_reason,a.actor_id,a.manual_recorded_utc FROM attendance_history a JOIN employees e ON e.id=a.employee_id WHERE (a.clock_in<=$b AND (a.clock_out IS NULL OR a.clock_out>=$a)) OR (a.original_in<=$b AND coalesce(a.original_out,CASE WHEN a.clock_out IS NULL THEN 9223372036854775807 ELSE a.original_in END)>=$a) ORDER BY a.clock_in DESC,a.id DESC LIMIT 501",("$a",a),("$b",b));
   using var r=q.ExecuteReader();var rows=new List<AttendanceReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow attendance review date range.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),r.GetString(2),AttendanceTime(r,3),OptionalAttendanceTime(r,4),AttendanceTime(r,5),OptionalAttendanceTime(r,6),ReadOptionalId(r,7),r.GetString(8),r.GetString(9),ReadCategory(r,10),ReadOptionalId(r,11),ReadCategory(r,12)));}return rows.AsReadOnly();
  }
@@ -57,6 +78,16 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction();RequireWorkCorrection(c,t);
   if(Scalar(c,t,"SELECT id FROM employee_attendance WHERE id=$i",("$i",session))==null)throw new ArgumentException("Attendance session unavailable.");
+  return ReadAttendanceCorrections(c,t,session);
+ }
+ public IReadOnlyList<AttendanceCorrection> ReadMyAttendanceCorrections(long session)
+ {
+  using var c=Open();using var t=c.BeginTransaction();var employee=OwnEmployee(c,t);
+  if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM employee_attendance WHERE id=$i AND employee_id=$e",("$i",session),("$e",employee)))!=1)throw new ArgumentException("Own attendance session unavailable.");
+  return ReadAttendanceCorrections(c,t,session);
+ }
+ private IReadOnlyList<AttendanceCorrection> ReadAttendanceCorrections(SqliteConnection c,SqliteTransaction t,long session)
+ {
   using var q=Command(c,t,"SELECT id,session_id,clock_in,clock_out,reason,actor_id,recorded_utc FROM attendance_corrections WHERE session_id=$i ORDER BY id DESC LIMIT 501",("$i",session));using var r=q.ExecuteReader();var rows=new List<AttendanceCorrection>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Attendance history exceeds development limit.");rows.Add(new(r.GetInt64(0),r.GetInt64(1),AttendanceTime(r,2),AttendanceTime(r,3),r.GetString(4),r.GetInt64(5),r.GetString(6)));}return rows.AsReadOnly();
  }
  public AttendanceCorrection CorrectAttendance(long session,long? expectedCorrection,DateTimeOffset clockIn,DateTimeOffset clockOut,string reason,bool confirmed)
@@ -175,7 +206,7 @@ public sealed partial class LocalPractice
   Exec(c,t,"INSERT INTO work_submissions(operation_key,employee_id,task_id,kind,work_date,minutes,amount_cents,category,description,submitted_by,submitted_utc,replaces_submission_id,historical_closure_id,historical_reason) VALUES($k,$e,$t,$kind,$d,$m,$c,$cat,$n,$a,$u,$o,$closure,$why)",("$k",key),("$e",employee),("$t",input.TaskId),("$kind",input.Kind),("$d",date),("$m",input.Minutes),("$c",cents),("$cat",input.Category),("$n",note),("$a",actor),("$u",UtcNow()),("$o",original),("$closure",closure),("$why",historicalReason));var id=Last(c,t);Audit(c,t,actor,closure.HasValue?(original.HasValue?"ReplaceClosedProjectWork":"SubmitHistorical"+input.Kind):original.HasValue?(invalidated?"ReplaceInvalidatedWork":"ReplaceRejectedWork"):"Submit"+input.Kind,"WorkSubmission",id);t.Commit();return id;
  }
  private static string SubmissionJoin(SqliteConnection c,SqliteTransaction t)=>" FROM work_submissions s"+WorkSubmissionTargetJoin(c,t)+" JOIN projects p ON p.id=h.project_id JOIN employees e ON e.id=s.employee_id LEFT JOIN work_reviews r ON r.submission_id=s.id";
- private static string OwnDirectAccessColumn(SqliteConnection c,SqliteTransaction t)=>Convert.ToInt64(Scalar(c,t,"PRAGMA user_version")) is DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version?",(SELECT d.access_id FROM direct_work_activities d WHERE d.id=s.direct_activity_id)":",NULL";
+ private static string OwnDirectAccessColumn(SqliteConnection c,SqliteTransaction t)=>Convert.ToInt64(Scalar(c,t,"PRAGMA user_version")) is DirectWorkLedgerMigrationCandidate.Version or ProposalIntakeMigrationCandidate.Version or DirectExpenseMigrationCandidate.Version?",(SELECT d.access_id FROM direct_work_activities d WHERE d.id=s.direct_activity_id)":",NULL";
  private const string SubmissionColumns="s.id,p.project_no,h.activity,s.kind,s.work_date,s.minutes,s.amount_cents,s.category,s.description";
  private const string ReplacementColumns=",s.task_id,s.replaces_submission_id,(SELECT n.id FROM work_submissions n WHERE n.replaces_submission_id=s.id),s.historical_closure_id,s.historical_reason,(SELECT l.id FROM project_lifecycle_events l JOIN project_closure_dates d ON d.event_id=l.id WHERE l.project_id=p.id AND l.id=(SELECT max(x.id) FROM project_lifecycle_events x WHERE x.project_id=p.id)),p.id";
  private static long? ReadOptionalId(SqliteDataReader r,int i)=>r.IsDBNull(i)?null:r.GetInt64(i);
@@ -185,42 +216,70 @@ public sealed partial class LocalPractice
  public IReadOnlyList<OwnWorkSubmission> ReadMySubmissions(DateOnly start,DateOnly end)
  {
   using var c=Open();using var t=c.BeginTransaction();var employee=OwnEmployee(c,t);DateRange(start,end,366);
-  using var q=Command(c,t,"SELECT "+SubmissionColumns+",CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END"+ReplacementColumns+OwnDirectAccessColumn(c,t)+SubmissionJoin(c,t)+" WHERE s.employee_id=$e AND s.work_date BETWEEN $s AND $d ORDER BY s.work_date DESC,s.id DESC LIMIT 501",("$e",employee),("$s",PlanDate(start)),("$d",PlanDate(end)));using var r=q.ExecuteReader();var rows=new List<OwnWorkSubmission>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9),ReadOptionalId(r,10)??0,ReadOptionalId(r,11),ReadOptionalId(r,12),ReadOptionalId(r,13),ReadCategory(r,14),ReadOptionalId(r,15),r.GetInt64(16)){DirectAccessId=ReadOptionalId(r,17)});}return rows.AsReadOnly();
+  return ReadMySubmissions(c,t,employee,start,end);
+ }
+ private IReadOnlyList<OwnWorkSubmission> ReadMySubmissions(SqliteConnection c,SqliteTransaction t,long employee,DateOnly start,DateOnly end)
+ {
+  using var q=Command(c,t,"SELECT "+SubmissionColumns+",CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END"+ReplacementColumns+OwnDirectAccessColumn(c,t)+SubmissionJoin(c,t)+" WHERE s.employee_id=$e AND s.work_date BETWEEN $s AND $d ORDER BY s.work_date DESC,s.id DESC LIMIT 501",("$e",employee),("$s",PlanDate(start)),("$d",PlanDate(end)));using var r=q.ExecuteReader();var rows=new List<OwnWorkSubmission>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");var entry=new OwnWorkSubmission(r.GetInt64(0),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9),ReadOptionalId(r,10)??0,ReadOptionalId(r,11),ReadOptionalId(r,12),ReadOptionalId(r,13),ReadCategory(r,14),ReadOptionalId(r,15),r.GetInt64(16)){DirectAccessId=ReadOptionalId(r,17)};rows.Add(entry.ExpenseDisplayCategory=="Mileage"?entry with{Amount=null}:entry);}r.Close();if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==DirectExpenseMigrationCandidate.Version){RequireWeeklyDraftCandidate(c,t);for(var j=0;j<rows.Count;j++){var entry=rows[j];if(entry.ExpenseDisplayCategory!="Mileage")continue;var evidence=ReadMileageEvidence(c,t,entry.Id);if(evidence!=null)rows[j]=entry with{MileageMiles=evidence.Miles,Amount=null};}}return rows.AsReadOnly();
  }
  private long RequireWorkReview(SqliteConnection c,SqliteTransaction t,string grant)
  {
   var actor=Require(c,t,grant);RequireProjectView(c,t);Require(c,t,"Employees.View");return actor;
  }
- public IReadOnlyList<WorkReviewRow> ReadWorkReview(DateOnly start,DateOnly end,bool pendingOnly=true)
+ private bool CanReadMileageFinancialAmounts(SqliteConnection c,SqliteTransaction t)
  {
-  using var c=Open();using var t=c.BeginTransaction();RequireWorkReview(c,t,"Work.Review");DateRange(start,end,366);
-  using var q=Command(c,t,"SELECT "+SubmissionColumns+",CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END,trim(e.first_name||' '||e.last_name)"+ReplacementColumns+SubmissionJoin(c,t)+" WHERE s.work_date BETWEEN $s AND $d AND ($pending=0 OR r.submission_id IS NULL) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",pendingOnly?1:0));using var r=q.ExecuteReader();var rows=new List<WorkReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9),ReadOptionalId(r,11)??0,ReadOptionalId(r,12),ReadOptionalId(r,13),ReadOptionalId(r,14),ReadCategory(r,15),ReadOptionalId(r,16),r.GetInt64(17)));}return rows.AsReadOnly();
+  try{Require(c,t,"Billing.Rates");return true;}catch(UnauthorizedAccessException){return false;}
+ }
+ public IReadOnlyList<WorkReviewRow> ReadWorkReview(DateOnly start,DateOnly end,bool pendingOnly=true,bool includeUnclassified=false)
+ {
+  using var c=Open();using var t=c.BeginTransaction();RequireWorkReview(c,t,"Work.Review");if(includeUnclassified)RequireWorkReview(c,t,"Billing.Classify");DateRange(start,end,366);
+  using var q=Command(c,t,"SELECT "+SubmissionColumns+",CASE WHEN EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) THEN 'Invalidated' ELSE coalesce(r.decision,'Submitted') END,trim(e.first_name||' '||e.last_name)"+ReplacementColumns+SubmissionJoin(c,t)+" WHERE s.work_date BETWEEN $s AND $d AND ($pending=0 OR r.submission_id IS NULL OR ($classify=1 AND r.decision='Approved' AND NOT EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) AND NOT EXISTS(SELECT 1 FROM work_billing_classifications b WHERE b.submission_id=s.id))) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",pendingOnly?1:0),("$classify",includeUnclassified?1:0));using var r=q.ExecuteReader();var rows=new List<WorkReviewRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9),ReadOptionalId(r,11)??0,ReadOptionalId(r,12),ReadOptionalId(r,13),ReadOptionalId(r,14),ReadCategory(r,15),ReadOptionalId(r,16),r.GetInt64(17)));}
+  r.Close();
+  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==DirectExpenseMigrationCandidate.Version){RequireWeeklyDraftCandidate(c,t);var financial=CanReadMileageFinancialAmounts(c,t);for(var j=0;j<rows.Count;j++){var x=rows[j];if(x.Kind!="Expense")continue;var e=ReadMileageEvidence(c,t,x.Id);if(e!=null)rows[j]=x with{Category="Mileage",MileageMiles=e.Miles,Amount=financial?x.Amount:null};}}
+  return rows.AsReadOnly();
  }
  public string ReviewWork(long id,bool approved,string note,bool confirmOwnerException=false)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireWorkReview(c,t,"Work.Review");
+  var result=ReviewWorkCore(c,t,actor,id,approved,note,confirmOwnerException);t.Commit();return result;
+ }
+ private string ReviewWorkCore(SqliteConnection c,SqliteTransaction t,long actor,long id,bool approved,string note,bool confirmOwnerException)
+ {
   var submitter=Scalar(c,t,"SELECT submitted_by FROM work_submissions WHERE id=$i",("$i",id));
   if(submitter is not long owner)return "NotRecorded";
   long? exception=null;if(owner==actor){if(!approved)throw new UnauthorizedAccessException("Self rejection not authorized.");exception=RequireOwnerException(c,t,actor,confirmOwnerException);}
   if(Scalar(c,t,"SELECT submission_id FROM work_invalidations WHERE submission_id=$i",("$i",id))!=null)return "Invalidated";
   if(Scalar(c,t,"SELECT decision FROM work_reviews WHERE submission_id=$i",("$i",id)) is string prior)return "Already"+prior;
   var n=Validation.Text(note,1000,"Review evidence",true);var state=approved?"Approved":"Rejected";
-  Exec(c,t,"INSERT INTO work_reviews(submission_id,decision,note,reviewed_by,reviewed_utc,owner_exception_event_id) VALUES($i,$s,$n,$a,$u,$x)",("$i",id),("$s",state),("$n",n),("$a",actor),("$u",UtcNow()),("$x",exception));Audit(c,t,actor,exception.HasValue?"OwnerSelfReview"+state:"Review"+state,"WorkSubmission",id);t.Commit();return state;
+  Exec(c,t,"INSERT INTO work_reviews(submission_id,decision,note,reviewed_by,reviewed_utc,owner_exception_event_id) VALUES($i,$s,$n,$a,$u,$x)",("$i",id),("$s",state),("$n",n),("$a",actor),("$u",UtcNow()),("$x",exception));Audit(c,t,actor,exception.HasValue?"OwnerSelfReview"+state:"Review"+state,"WorkSubmission",id);return state;
  }
  public IReadOnlyList<WorkBillingRow> ReadBillingWork(DateOnly start,DateOnly end,bool unclassifiedOnly=true)
  {
   using var c=Open();using var t=c.BeginTransaction();RequireWorkReview(c,t,"Billing.Classify");DateRange(start,end,366);
-  using var q=Command(c,t,"SELECT "+SubmissionColumns+",coalesce(b.classification,'Unclassified'),trim(e.first_name||' '||e.last_name)"+SubmissionJoin(c,t)+" LEFT JOIN work_billing_classifications b ON b.submission_id=s.id WHERE r.decision='Approved' AND NOT EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) AND s.work_date BETWEEN $s AND $d AND ($pending=0 OR b.submission_id IS NULL) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",unclassifiedOnly?1:0));using var r=q.ExecuteReader();var rows=new List<WorkBillingRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9)));}return rows.AsReadOnly();
+  using var q=Command(c,t,"SELECT "+SubmissionColumns+",coalesce(b.classification,'Unclassified'),trim(e.first_name||' '||e.last_name)"+SubmissionJoin(c,t)+" LEFT JOIN work_billing_classifications b ON b.submission_id=s.id WHERE r.decision='Approved' AND NOT EXISTS(SELECT 1 FROM work_invalidations z WHERE z.submission_id=s.id) AND s.work_date BETWEEN $s AND $d AND ($pending=0 OR b.submission_id IS NULL) ORDER BY s.work_date,s.id LIMIT 501",("$s",PlanDate(start)),("$d",PlanDate(end)),("$pending",unclassifiedOnly?1:0));using var r=q.ExecuteReader();var rows=new List<WorkBillingRow>();while(r.Read()){if(rows.Count==500)throw new ArgumentException("Narrow date range.");rows.Add(new(r.GetInt64(0),r.GetString(10),r.GetString(1),r.GetString(2),r.GetString(3),ReadPlanDate(r.GetString(4)),ReadMinutes(r,5),ReadAmount(r,6),ReadCategory(r,7),r.GetString(8),r.GetString(9)));}
+  r.Close();
+  if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))==DirectExpenseMigrationCandidate.Version){RequireWeeklyDraftCandidate(c,t);var financial=CanReadMileageFinancialAmounts(c,t);for(var j=0;j<rows.Count;j++){var x=rows[j];if(x.Kind!="Expense")continue;var e=ReadMileageEvidence(c,t,x.Id);if(e!=null)rows[j]=x with{Category="Mileage",MileageMiles=e.Miles,Amount=financial?x.Amount:null};}}
+  return rows.AsReadOnly();
  }
  public string ClassifyWork(long id,bool billable,string note,bool confirmOwnerException=false)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireWorkReview(c,t,"Billing.Classify");
+  var result=ClassifyWorkCore(c,t,actor,id,billable,note,confirmOwnerException);if(result is "Billable" or "Nonbillable")t.Commit();return result;
+ }
+ public string ApproveAndClassifyWork(long id,bool billable,string note,bool confirmOwnerException=false)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireWorkReview(c,t,"Work.Review");RequireWorkReview(c,t,"Billing.Classify");
+  var review=ReviewWorkCore(c,t,actor,id,true,note,confirmOwnerException);if(review!="Approved")throw new ArgumentException("Review already decided or unavailable. Refresh before retrying.");
+  var result=ClassifyWorkCore(c,t,actor,id,billable,note,confirmOwnerException);if(result!=(billable?"Billable":"Nonbillable"))throw new ArgumentException("Billing classification not recorded; approval was not saved. Refresh.");t.Commit();return "Approved — "+result;
+ }
+ private string ClassifyWorkCore(SqliteConnection c,SqliteTransaction t,long actor,long id,bool billable,string note,bool confirmOwnerException)
+ {
   if(Scalar(c,t,"SELECT submitted_by FROM work_submissions WHERE id=$i",("$i",id)) is not long owner)return "NotRecorded";
   long? exception=owner==actor?RequireOwnerException(c,t,actor,confirmOwnerException):null;
   if(Scalar(c,t,"SELECT submission_id FROM work_invalidations WHERE submission_id=$i",("$i",id))!=null)return "Invalidated";
   if(!Equals(Scalar(c,t,"SELECT decision FROM work_reviews WHERE submission_id=$i",("$i",id)),"Approved"))return "ApprovalRequired";
   if(Scalar(c,t,"SELECT classification FROM work_billing_classifications WHERE submission_id=$i",("$i",id)) is string prior)return "Already"+prior;
   var n=Validation.Text(note,1000,"Billing classification evidence",true);var state=billable?"Billable":"Nonbillable";
-  Exec(c,t,"INSERT INTO work_billing_classifications(submission_id,classification,note,classified_by,classified_utc,owner_exception_event_id) VALUES($i,$s,$n,$a,$u,$x)",("$i",id),("$s",state),("$n",n),("$a",actor),("$u",UtcNow()),("$x",exception));Audit(c,t,actor,exception.HasValue?"OwnerSelfClassify"+state:"Classify"+state,"WorkSubmission",id);t.Commit();return state;
+  Exec(c,t,"INSERT INTO work_billing_classifications(submission_id,classification,note,classified_by,classified_utc,owner_exception_event_id) VALUES($i,$s,$n,$a,$u,$x)",("$i",id),("$s",state),("$n",n),("$a",actor),("$u",UtcNow()),("$x",exception));Audit(c,t,actor,exception.HasValue?"OwnerSelfClassify"+state:"Classify"+state,"WorkSubmission",id);return state;
  }
 }

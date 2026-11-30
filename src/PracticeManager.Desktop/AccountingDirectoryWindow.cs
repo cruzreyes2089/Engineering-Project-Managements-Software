@@ -31,7 +31,7 @@ internal sealed class AccountingDirectoryWindow:Window
   panel.Children.Add(grid);panel.Children.Add(report);
   panel.Children.Add(new TextBlock{Text="Provisional account roles (manual classification)",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
   panel.Children.Add(new TextBlock{Text="Choose the income or office expense account only after checking its classification in Manager. CRC cannot yet verify account type. No posting uses these assignments.",TextWrapping=TextWrapping.Wrap});
-  panel.Children.Add(load);panel.Children.Add(role);panel.Children.Add(accounts);panel.Children.Add(save);panel.Children.Add(remove);panel.Children.Add(assignments);
+  panel.Children.Add(load);RequiredFields.Add(panel,"Account role",role);RequiredFields.Add(panel,"Account (when saving a role)",accounts);panel.Children.Add(save);panel.Children.Add(remove);panel.Children.Add(assignments);
   var close=new Button{Content="Close",Margin=new Thickness(0,12,0,0)};close.Click+=(_,_)=>Close();panel.Children.Add(close);Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
   sync.Click+=async (_,_)=>await Run("sync");load.Click+=async (_,_)=>await Run("accounts");save.Click+=async (_,_)=>await Run("save");remove.Click+=async (_,_)=>await Run("remove");
   accounts.SelectionChanged+=(_,_)=>Enable();role.SelectionChanged+=(_,_)=>Enable();
@@ -57,6 +57,7 @@ internal sealed class AccountingDirectoryWindow:Window
  async Task Run(string action)
  {
   if(pending!=null||closed)return;
+  if(action=="save"&&!RequiredFields.Check(status,(role,RequiredFields.Present(role),"Select role."),(accounts,RequiredFields.Present(accounts),"Select account.")))return;
   var selection=accounts.SelectedItem as Choice;var selectedRole=role.SelectedItem as string;var revision=current?.Revision;
   if(action=="save"&&(selection==null||selectedRole==null||MessageBox.Show(this,"Save this provisional local role only? Confirm that the account classification is correct in Manager.","Confirm role",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes))return;
   using var cts=new CancellationTokenSource();pending=cts;Enable();status.Text="Working...";

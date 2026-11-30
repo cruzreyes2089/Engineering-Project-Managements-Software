@@ -12,13 +12,13 @@ public sealed partial class LocalPractice
  {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured acceptance backup unavailable.");
   if(!Can("Administration.RecoveryCopy"))throw new UnauthorizedAccessException();
-  var root=layout.VerifyBackupDestination();
+  var root=CurrentManagedBackupRoot();
   return CreateRecoveryCopy(Path.Combine(root,"CRC-recovery-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N")+".db"));
  }
  void VerifyProductionRecoveryDestination(string target)
  {
   if(productionFixtureLayout==null)return;
-  var root=productionFixtureLayout.VerifyBackupDestination();
+  var root=CurrentManagedBackupRoot();
   if(!string.Equals(Path.GetDirectoryName(target),root,StringComparison.OrdinalIgnoreCase))
    throw new ArgumentException("Use the configured backup directory.");
  }
@@ -36,7 +36,7 @@ public sealed partial class LocalPractice
   using(var t=c.BeginTransaction(deferred:false)){
    actor=Require(c,t,"Administration.RecoveryCopy");
    schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
-   if(schema is not (47 or 48 or 49 or 50)&&!(qualifiedSchema53&&schema==53))throw new ArgumentException("Unsupported recovery schema.");if(schema==50)firmPolicy=VerifyFirmComplianceLayout(c,t);
+   if(schema is not (47 or 48 or 49 or 50)&&!(qualifiedSchema53&&schema==53)&&!(qualifiedSchema54&&schema==54))throw new ArgumentException("Unsupported recovery schema.");if(schema==50)firmPolicy=VerifyFirmComplianceLayout(c,t);
    Audit(c,t,actor,"RecoveryCopyRequested","Firm",1);
    t.Commit();
   }
@@ -57,10 +57,10 @@ public sealed partial class LocalPractice
      if(schema==49){DocumentRegisterMigrationCandidate.VerifyLayout(copy,t);documentRegister=DocumentRegisterVerification.Verify(copy,t);}
      if(productionFixtureLayout!=null)
      {
-      ProductionWorkspaceIdentityCandidate.VerifyConnectionIdentity(copy,t,productionFixtureIdentity!,qualifiedSchema53);
+      ProductionWorkspaceIdentityCandidate.VerifyConnectionIdentity(copy,t,productionFixtureIdentity!,qualifiedSchema53,qualifiedSchema54);
       ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(copy,t,productionFixtureLayout);
       Exec(copy,t,$"PRAGMA application_id={ProductionWorkspaceIdentityCandidate.RecoveryApplicationId}");
-      ProductionWorkspaceIdentityCandidate.VerifyRecoveryIdentity(copy,t,productionFixtureIdentity!,qualifiedSchema53);
+      ProductionWorkspaceIdentityCandidate.VerifyRecoveryIdentity(copy,t,productionFixtureIdentity!,qualifiedSchema53,qualifiedSchema54);
      }
      Exec(copy,t,"PRAGMA secure_delete=ON");
      Exec(copy,t,"DELETE FROM accounting_profiles");

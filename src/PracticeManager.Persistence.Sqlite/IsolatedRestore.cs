@@ -18,18 +18,18 @@ public sealed partial class LocalPractice
  {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured acceptance recovery unavailable.");
   if(!Can("Administration.Manage")||!Can("Administration.RecoveryCopy"))throw new UnauthorizedAccessException();
-  var root=layout.VerifyBackupDestination();
+  var root=CurrentManagedBackupRoot();
   return RestoreRecoveryCopyToNewFile(source,expectedSha256,Path.Combine(root,"CRC-isolated-"+Guid.NewGuid().ToString("N")+".db"));
  }
  public IsolatedRestoreResult RestoreRecoveryCopyToNewFile(string source,string expectedSha256,string destination)
  {
   using var active=Open();long actor;long schema;string? firmPolicy=null;var generation=sessionGeneration;
-  using(var t=active.BeginTransaction()){actor=RequireAdministration(active,t);Require(active,t,"Administration.RecoveryCopy");schema=Convert.ToInt64(Scalar(active,t,"PRAGMA user_version"));if(schema is not (47 or 48 or 49 or 50)&&!(qualifiedSchema53&&schema==53))throw new ArgumentException("Unsupported active recovery schema.");if(schema==50)firmPolicy=VerifyFirmComplianceLayout(active,t);}
+  using(var t=active.BeginTransaction()){actor=RequireAdministration(active,t);Require(active,t,"Administration.RecoveryCopy");schema=Convert.ToInt64(Scalar(active,t,"PRAGMA user_version"));if(schema is not (47 or 48 or 49 or 50)&&!(qualifiedSchema53&&schema==53)&&!(qualifiedSchema54&&schema==54))throw new ArgumentException("Unsupported active recovery schema.");if(schema==50)firmPolicy=VerifyFirmComplianceLayout(active,t);}
   if(!Regex.IsMatch(expectedSha256??"",@"\A[0-9A-Fa-f]{64}\z"))throw new ArgumentException("Enter the original recorded SHA-256.");
   var input=LocalStoragePath.FilePath(source,mustExist:true,rejectSidecars:true);var target=LocalStoragePath.FilePath(destination,mustExist:false,mustBeNew:true,rejectSidecars:true);
   RecoveryStaging.ReviewDatabasePathLength(input);
   RecoveryStaging.ReviewDatabasePathLength(target);
-  VerifyProductionRecoveryDestination(input);
+  VerifyHistoricalRecoverySource(input);
   VerifyProductionRecoveryDestination(target);
   if(productionFixtureLayout!=null&&!WorkspaceConfidentiality.HasRestrictedFileAcl(input))
    throw new ArgumentException("Recovery source permissions require review.");
@@ -59,7 +59,7 @@ public sealed partial class LocalPractice
     if(Convert.ToInt64(Scalar(db,null,"PRAGMA user_version"))!=schema)throw new ArgumentException("Recovery schema must match the active schema; a different version requires reviewed migration.");
     if(productionFixtureLayout!=null)
     {
-     ProductionWorkspaceIdentityCandidate.VerifyRecoveryIdentity(db,null,productionFixtureIdentity!,qualifiedSchema53);
+     ProductionWorkspaceIdentityCandidate.VerifyRecoveryIdentity(db,null,productionFixtureIdentity!,qualifiedSchema53,qualifiedSchema54);
      ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(db,null,productionFixtureLayout);
     }
     else if(Convert.ToInt64(Scalar(db,null,"PRAGMA application_id")) is ProductionWorkspaceIdentityCandidate.ApplicationId or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId)
@@ -69,7 +69,7 @@ public sealed partial class LocalPractice
     long Count(string sql)=>Convert.ToInt64(Scalar(db,null,sql));
     if(Count("SELECT count(*) FROM firms WHERE id=1")!=1||Count("SELECT count(*) FROM audit_events WHERE action='RecoveryCopyIsolated' AND entity='Firm' AND entity_id=1")<1||Count("SELECT count(*) FROM accounting_profiles")!=0||Count("SELECT count(*) FROM accounting_lifecycle_hold WHERE id=1")!=1||Count("SELECT coalesce((SELECT enabled FROM owner_approval_events ORDER BY id DESC LIMIT 1),0)")!=0)throw new ArgumentException("Recovery isolation evidence missing or invalid.");
     using(var archiveCheck=db.BeginTransaction(deferred:true)){historicalProjects=HistoricalRows(db,archiveCheck).Count;if(schema==50&&VerifyFirmComplianceLayout(db,archiveCheck)!=firmPolicy)throw new ArgumentException("Recovery firm policy does not match active workspace.");if(schema is 48 or 49){EffortBudgetMigrationCandidate.VerifyLayout(db,archiveCheck);_=EffortBudgetStore.VerifyDatabase(db,archiveCheck);}if(schema==49){DocumentRegisterMigrationCandidate.VerifyLayout(db,archiveCheck);_=DocumentRegisterVerification.Verify(db,archiveCheck);}}
-    clients=Count("SELECT count(*) FROM clients");projects=Count("SELECT count(*) FROM projects");documents=Count("SELECT count(*) FROM project_documents")+Count("SELECT count(*) FROM project_agreements")+Count("SELECT count(*) FROM generated_review_documents")+(schema==53?Count("SELECT count(*) FROM proposal_external_pdfs"):0);
+    clients=Count("SELECT count(*) FROM clients");projects=Count("SELECT count(*) FROM projects");documents=Count("SELECT count(*) FROM project_documents")+Count("SELECT count(*) FROM project_agreements")+Count("SELECT count(*) FROM generated_review_documents")+(schema is 53 or 54?Count("SELECT count(*) FROM proposal_external_pdfs"):0);
    }
    using(var fs=new FileStream(staging,FileMode.Open,FileAccess.Read,FileShare.Read)){
     if(fs.Length!=bytes||!Same(Convert.ToHexString(SHA256.HashData(fs)),hash))throw new InvalidOperationException("Validated recovery copy changed.");

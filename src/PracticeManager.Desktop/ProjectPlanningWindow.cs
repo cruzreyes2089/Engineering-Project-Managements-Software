@@ -9,7 +9,7 @@ internal sealed class ProjectPlanningWindow:Window
 {
  public ProjectPlanningWindow(LocalPractice service,long project)
  {
-  Title="Project phases and tasks";Width=1000;Height=670;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Title="Project phases and tasks";Width=1000;Height=670;MinHeight=480;MinWidth=560;WindowStartupLocation=WindowStartupLocation.CenterOwner;
   Content=new ProjectPlanningPage(service,project,this);
  }
 }
@@ -24,20 +24,20 @@ internal sealed class ProjectPlanningPage:UserControl
  public ProjectPlanningPage(LocalPractice service,long project,Window owner)
  {
   this.service=service;this.project=project;this.owner=owner;
-  var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();head.Children.Add(new TextBlock{Text="Project planning",FontSize=24,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Planning is allowed while Pending; employees may start work only after explicit project authorization. Estimate is original total task hours, not allocated daily capacity. Cancelled and discontinued assignments remain visible for history and are excluded from operational estimate totals.",TextWrapping=TextWrapping.Wrap});head.Children.Add(status);
-  var buttons=new WrapPanel();void Add(string label,Action a){var b=new Button{Content=label,Margin=new Thickness(2)};b.Click+=(_,_)=>Run(a);buttons.Children.Add(b);actions.Add(label,b);}
-  if(service.SupportsDirectWork)Add("Project time access",OpenTimeAccess);Add("New phase",()=>EditPhase(null));Add("Edit phase",()=>EditPhase(phases.SelectedItem as ProjectPhase??throw new ArgumentException("Select phase.")));Add("New task",()=>EditTask(null));Add("Edit planned task",()=>EditTask(tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.")));Add("Cancel planned task",CancelTask);Add("Cancellation evidence",ViewCancellation);Add("Discontinue started task",DiscontinueTask);Add("Discontinuation evidence",ViewDiscontinuation);if(service.SupportsProposalIntake){Add("Reopen completed task",ReopenTask);Add("Reopen history",ViewReopenHistory);}Add("Refresh",Refresh);head.Children.Add(buttons);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+  var root=new Grid{Margin=new Thickness(12)};root.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto,MaxHeight=152});root.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});var head=new StackPanel();head.Children.Add(new TextBlock{Text="Project planning (optional)",FontSize=20,FontWeight=FontWeights.SemiBold});head.Children.Add(new TextBlock{Text="Plan phases and tasks here. Project start and access remain separate; cancelled and discontinued work stays in history.",TextWrapping=TextWrapping.Wrap});head.Children.Add(status);
+  var buttons=new WrapPanel();var secondary=new WrapPanel();void Add(string label,Action a){var b=new Button{Content=label,Margin=new Thickness(2)};b.Click+=(_,_)=>Run(a);(label is "New phase" or "Edit phase" or "New task" or "Edit planned task" or "Refresh"?buttons:secondary).Children.Add(b);actions.Add(label,b);}
+  if(service.SupportsDirectWork)Add("Project time access",()=>OpenTimeAccess(service,project,owner));Add("New phase",()=>EditPhase(null));Add("Edit phase",()=>EditPhase(phases.SelectedItem as ProjectPhase??throw new ArgumentException("Select phase.")));Add("New task",()=>EditTask(null));Add("Edit planned task",()=>EditTask(tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.")));Add("Cancel planned task",CancelTask);Add("Cancellation evidence",ViewCancellation);Add("Discontinue started task",DiscontinueTask);Add("Discontinuation evidence",ViewDiscontinuation);if(service.SupportsProposalIntake){Add("Reopen completed task",ReopenTask);Add("Reopen history",ViewReopenHistory);}Add("Refresh",Refresh);head.Children.Add(buttons);head.Children.Add(new Expander{Header="Project access, task lifecycle and history",Content=secondary,IsExpanded=false});var headerScroll=new ScrollViewer{Content=head,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Grid.SetRow(headerScroll,0);root.Children.Add(headerScroll);
   void Col(DataGrid g,string title,string prop)=>g.Columns.Add(new DataGridTextColumn{Header=title,Binding=new Binding(prop),Width=DataGridLength.Auto});
   foreach(var (label,prop) in new[]{("Phase","Name"),("Start","Start"),("End","End")})Col(phases,label,prop);
   foreach(var (label,prop) in new[]{("Task","Title"),("Phase","Phase"),("Employee","Employee"),("Start","Start"),("End","End"),("Estimated hours","EstimatedHours"),("Scope status","ScopeState"),("Conflict screening","ConflictStatus"),("State","State"),("Stopped on","StoppedOn")})Col(tasks,label,prop);
-  var split=new Grid();split.RowDefinitions.Add(new RowDefinition());split.RowDefinitions.Add(new RowDefinition{Height=new GridLength(2,GridUnitType.Star)});Grid.SetRow(phases,0);Grid.SetRow(tasks,1);split.Children.Add(phases);split.Children.Add(tasks);root.Children.Add(split);Content=root;phases.SelectionChanged+=(_,_)=>UpdateActions();tasks.SelectionChanged+=(_,_)=>UpdateActions();Run(Refresh);
+  var split=new Grid();split.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star),MinHeight=88});split.RowDefinitions.Add(new RowDefinition{Height=new GridLength(8)});split.RowDefinitions.Add(new RowDefinition{Height=new GridLength(2,GridUnitType.Star),MinHeight=110});var phaseGroup=new GroupBox{Header="Phases",Content=phases};var taskGroup=new GroupBox{Header="Tasks",Content=tasks};var splitter=new GridSplitter{Height=8,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Center,ResizeDirection=GridResizeDirection.Rows,ResizeBehavior=GridResizeBehavior.PreviousAndNext};Grid.SetRow(phaseGroup,0);Grid.SetRow(splitter,1);Grid.SetRow(taskGroup,2);split.Children.Add(phaseGroup);split.Children.Add(splitter);split.Children.Add(taskGroup);Grid.SetRow(split,1);root.Children.Add(split);Content=root;phases.SelectionChanged+=(_,_)=>UpdateActions();tasks.SelectionChanged+=(_,_)=>UpdateActions();Run(Refresh);
  }
- void OpenTimeAccess()
+ internal static void OpenTimeAccess(LocalPractice service,long project,Window owner)
  {
   var w=new Window{Owner=owner,Title="Project time access",Width=850,Height=530,WindowStartupLocation=WindowStartupLocation.CenterOwner};
   var root=new DockPanel{Margin=new Thickness(16)};var head=new StackPanel();
-  head.Children.Add(new TextBlock{Text="Employees authorized to record time",FontSize=22,FontWeight=FontWeights.SemiBold});
-  head.Children.Add(new TextBlock{Text="Grant project access without assigning tasks. Revoking access retains all previously recorded time.",TextWrapping=TextWrapping.Wrap});
+  head.Children.Add(new TextBlock{Text="Employees authorized to record project time and expenses",FontSize=22,FontWeight=FontWeights.SemiBold});
+  head.Children.Add(new TextBlock{Text="Grant project access without assigning tasks. Revoking access retains all previously recorded time and expenses.",TextWrapping=TextWrapping.Wrap});
   var message=new TextBlock{TextWrapping=TextWrapping.Wrap};head.Children.Add(message);var actions=new WrapPanel();head.Children.Add(actions);
   var grid=WorkWindowFields.Grid();WorkWindowFields.Columns(grid,("Employee","Employee"),("Scope","Scope"),("From","From"),("Through","Through"),("Status","Status"),("Reason","Reason"),("Revocation reason","RevocationReason"));
   void Reload(){grid.ItemsSource=null;grid.ItemsSource=service.ReadProjectTimeAccess(project);}
@@ -47,10 +47,10 @@ internal sealed class ProjectPlanningPage:UserControl
    var p=new StackPanel{Margin=new Thickness(16)};var staff=new ComboBox{ItemsSource=service.ReadEligibleDirectWorkEmployees(project),DisplayMemberPath="Name"};if(staff.Items.Count==1)staff.SelectedIndex=0;
    var scope=new ComboBox{ItemsSource=service.ReadTaskScopeOptions(project).Where(x=>x.State is "Base scope" or "Authorized").ToArray(),DisplayMemberPath="Label",SelectedIndex=0};
    var from=new DatePicker{SelectedDate=DateTime.Today};var through=new DatePicker();var note=new TextBox{MaxLength=1000,Text="Project work access"};
-   void Field(string label,Control control){p.Children.Add(new TextBlock{Text=label});p.Children.Add(control);}
+   void Field(string label,Control control)=>RequiredFields.Add(p,label,control,!label.Contains("(optional)",StringComparison.Ordinal));
    Field("Employee",staff);Field("Scope",scope);Field("Access begins",from);Field("Access ends (optional)",through);Field("Reason",note);
    var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var save=new Button{Content="Grant access"};p.Children.Add(save);
-   save.Click+=(_,_)=>{try{if(staff.SelectedItem is not EmployeeRecord employee||scope.SelectedItem is not TaskScopeOption option)throw new ArgumentException("Select an eligible employee and authorized scope.");service.GrantDirectWorkCandidate(project,employee.Id,option.Id,Day(from),through.SelectedDate.HasValue?Day(through):null,note.Text);dialog.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Grant not confirmed. Close and refresh.";save.IsEnabled=false;}};
+   save.Click+=(_,_)=>{try{if(!RequiredFields.CheckRegistered(feedback,p))return;if(staff.SelectedItem is not EmployeeRecord employee||scope.SelectedItem is not TaskScopeOption option)throw new ArgumentException("Select an eligible employee and authorized scope.");service.GrantDirectWorkCandidate(project,employee.Id,option.Id,Day(from),through.SelectedDate.HasValue?Day(through):null,note.Text);dialog.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Grant not confirmed. Close and refresh.";save.IsEnabled=false;}};
    dialog.Content=new ScrollViewer{Content=p};if(dialog.ShowDialog()==true)Reload();
   }));
   WorkWindowFields.Button(actions,"Revoke selected",()=>Safe(()=>{if(grid.SelectedItem is not ProjectTimeAccess row||row.Status=="Revoked")throw new ArgumentException("Select an unrecalled access grant.");var reason=WorkWindowFields.Note(w,"Revoke project time access");if(reason==null)return;service.RevokeDirectWorkCandidate(row.Id,reason);Reload();}));
@@ -79,12 +79,12 @@ internal sealed class ProjectPlanningPage:UserControl
   phases.ItemsSource=snapshot.Phases;tasks.ItemsSource=snapshot.Tasks;planningState=snapshot.State;UpdateActions();
   status.Text=planningState=="OperationalClosed"?"Project closed. Planning is read-only; history remains available.":"Select a phase or task to see available actions.";
  }
- TextBox Field(StackPanel p,string label,string value){p.Children.Add(new TextBlock{Text=label});var b=new TextBox{Text=value,MaxLength=200};p.Children.Add(b);return b;}
- DatePicker DateField(StackPanel p,string label,DateOnly day){p.Children.Add(new TextBlock{Text=label});var d=new DatePicker{SelectedDate=day.ToDateTime(TimeOnly.MinValue)};p.Children.Add(d);return d;}
+ TextBox Field(StackPanel p,string label,string value){var b=new TextBox{Text=value,MaxLength=200};RequiredFields.Add(p,label,b);return b;}
+ DatePicker DateField(StackPanel p,string label,DateOnly day){var d=new DatePicker{SelectedDate=day.ToDateTime(TimeOnly.MinValue)};RequiredFields.Add(p,label,d);return d;}
  static DateOnly Day(DatePicker d)=>d.SelectedDate.HasValue?DateOnly.FromDateTime(d.SelectedDate.Value):throw new ArgumentException("Select a date.");
  void Editor(string title,StackPanel panel,Action save)
  {
-  var w=new Window{Owner=owner,Title=title,Width=500,Height=500,WindowStartupLocation=WindowStartupLocation.CenterOwner};var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=System.Windows.Media.Brushes.DarkRed};panel.Children.Add(feedback);var b=new Button{Content="Save"};panel.Children.Add(b);w.Content=new ScrollViewer{Content=panel};b.Click+=(_,_)=>{feedback.Text="";try{save();w.DialogResult=true;}catch(UnauthorizedAccessException){w.DialogResult=false;ClearPlanning();status.Text="Access denied.";}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed. Refresh before retrying.";}};if(w.ShowDialog()==true)Refresh();
+  var w=new Window{Owner=owner,Title=title,Width=500,Height=500,WindowStartupLocation=WindowStartupLocation.CenterOwner};var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=System.Windows.Media.Brushes.DarkRed};panel.Children.Add(feedback);var b=new Button{Content="Save"};panel.Children.Add(b);w.Content=new ScrollViewer{Content=panel};b.Click+=(_,_)=>{feedback.Text="";try{if(!RequiredFields.CheckRegistered(feedback,panel))return;save();w.DialogResult=true;}catch(UnauthorizedAccessException){w.DialogResult=false;ClearPlanning();status.Text="Access denied.";}catch(ArgumentException e){feedback.Text=e.Message;}catch(Exception){feedback.Text="Save failed. Refresh before retrying.";}};if(w.ShowDialog()==true)Refresh();
  }
  void ReopenTask()
  {
@@ -97,7 +97,7 @@ internal sealed class ProjectPlanningPage:UserControl
  {
   var task=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.");
   var rows=service.ReadTaskReopenHistory(project,task.Id);
-  MessageBox.Show(owner,rows.Count==0?"No reopening recorded.":string.Join("\n\n",rows.Select(x=>$"Completed revision {x.CompletedRevision} | Actor {x.ActorId} | {x.RecordedUtc}\n{x.Reason}")),"Task reopening history");
+  MessageBox.Show(owner,rows.Count==0?"No reopening recorded.":string.Join("\n\n",rows.Select(x=>$"Completed revision {x.CompletedRevision} | Actor {x.ActorId} | {LocalTimestampConverter.Display(x.RecordedUtc)}\n{x.Reason}")),"Task reopening history");
  }
  void CancelTask()
  {
@@ -112,7 +112,7 @@ internal sealed class ProjectPlanningPage:UserControl
  {
   var x=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.");
   var evidence=service.ReadTaskCancellation(project,x.Id)??throw new ArgumentException("No cancellation recorded.");
-  MessageBox.Show(owner,$"Task: {x.Title}\nPlan revision: {evidence.PlanRevision}\nRecorded by ID: {evidence.ActorId}\nUTC: {evidence.RecordedUtc}\nReason: {evidence.Reason}","Cancellation evidence");
+  MessageBox.Show(owner,$"Task: {x.Title}\nPlan revision: {evidence.PlanRevision}\nRecorded by ID: {evidence.ActorId}\nRecorded (local): {LocalTimestampConverter.Display(evidence.RecordedUtc)}\nReason: {evidence.Reason}","Cancellation evidence");
  }
  void DiscontinueTask()
  {
@@ -127,12 +127,11 @@ internal sealed class ProjectPlanningPage:UserControl
  {
   var x=tasks.SelectedItem as ProjectTask??throw new ArgumentException("Select task.");
   var evidence=service.ReadTaskDiscontinuation(project,x.Id)??throw new ArgumentException("No discontinuation recorded.");
-  MessageBox.Show(owner,$"Task: {x.Title}\nRevision: {evidence.TaskRevision}\nStop date: {evidence.StoppedOn:yyyy-MM-dd}\nRecorded by ID: {evidence.ActorId}\nUTC: {evidence.RecordedUtc}\nReason: {evidence.Reason}","Discontinuation evidence");
+  MessageBox.Show(owner,$"Task: {x.Title}\nRevision: {evidence.TaskRevision}\nStop date: {evidence.StoppedOn:yyyy-MM-dd}\nRecorded by ID: {evidence.ActorId}\nRecorded (local): {LocalTimestampConverter.Display(evidence.RecordedUtc)}\nReason: {evidence.Reason}","Discontinuation evidence");
  }
  ComboBox SuggestedName(StackPanel p,string label,string value,IReadOnlyList<string> suggestions)
  {
-  p.Children.Add(new TextBlock{Text=label+" — select or type your own"});
-  var box=new ComboBox{IsEditable=true,IsTextSearchEnabled=false,ItemsSource=suggestions,Text=value};p.Children.Add(box);return box;
+  var box=new ComboBox{IsEditable=true,IsTextSearchEnabled=false,ItemsSource=suggestions,Text=value};RequiredFields.Add(p,label+" — select or type your own",box);return box;
  }
  void EditPhase(ProjectPhase? x)
  {
@@ -141,9 +140,9 @@ internal sealed class ProjectPlanningPage:UserControl
  void EditTask(ProjectTask? x)
  {
   if(x!=null&&x.State!="Planned")throw new ArgumentException("Select an unstarted planned task.");
-  var p=new StackPanel{Margin=new Thickness(18)};var phase=new ComboBox{ItemsSource=service.ReadProjectPhases(project),DisplayMemberPath="Name",SelectedValuePath="Id",IsEnabled=x==null};phase.SelectedValue=x?.PhaseId??(phases.SelectedItem as ProjectPhase)?.Id;if(x==null&&phase.SelectedItem==null&&phase.Items.Count==1)phase.SelectedIndex=0;p.Children.Add(new TextBlock{Text="Phase"});p.Children.Add(phase);
-  var staff=new ComboBox{ItemsSource=service.ReadEmployees().Where(e=>e.Active).ToArray(),DisplayMemberPath="Name",SelectedValuePath="Id"};if(x!=null)staff.SelectedValue=x.EmployeeId;else if(staff.Items.Count==1)staff.SelectedIndex=0;p.Children.Add(new TextBlock{Text="Assigned employee"});p.Children.Add(staff);
-  var options=service.ReadTaskScopeOptions(project);var scope=new ComboBox{ItemsSource=options,DisplayMemberPath="Label",IsEnabled=x==null};scope.SelectedItem=options.FirstOrDefault(o=>o.Id==x?.ScopeChangeId);p.Children.Add(new TextBlock{Text="Authorized base scope or additional scope request"});p.Children.Add(scope);
+  var p=new StackPanel{Margin=new Thickness(18)};var phase=new ComboBox{ItemsSource=service.ReadProjectPhases(project),DisplayMemberPath="Name",SelectedValuePath="Id",IsEnabled=x==null};phase.SelectedValue=x?.PhaseId??(phases.SelectedItem as ProjectPhase)?.Id;if(x==null&&phase.SelectedItem==null&&phase.Items.Count==1)phase.SelectedIndex=0;RequiredFields.Add(p,"Phase",phase);
+  var staff=new ComboBox{ItemsSource=service.ReadEmployees().Where(e=>e.Active).ToArray(),DisplayMemberPath="Name",SelectedValuePath="Id"};if(x!=null)staff.SelectedValue=x.EmployeeId;else if(staff.Items.Count==1)staff.SelectedIndex=0;RequiredFields.Add(p,"Assigned employee",staff);
+  var options=service.ReadTaskScopeOptions(project);var scope=new ComboBox{ItemsSource=options,DisplayMemberPath="Label",IsEnabled=x==null};scope.SelectedItem=options.FirstOrDefault(o=>o.Id==x?.ScopeChangeId);RequiredFields.Add(p,"Authorized base scope or additional scope request",scope);
   var name=SuggestedName(p,"Task",x?.Title??"",service.ReadConfiguredPlanningSuggestions().Activities);var today=DateOnly.FromDateTime(DateTime.Today);var s=DateField(p,"Start",x?.Start??today);var e=DateField(p,"End",x?.End??today);var estimate=Field(p,"Estimated hours (decimal)",x==null?"1":(x.EstimateMinutes/60m).ToString("0.######",CultureInfo.InvariantCulture));
   var range=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(range);
   void ShowPhaseRange(bool reset)
@@ -153,6 +152,7 @@ internal sealed class ProjectPlanningPage:UserControl
    if(reset){var day=today<h.Start?h.Start:today>h.End?h.End:today;s.SelectedDate=day.ToDateTime(TimeOnly.MinValue);e.SelectedDate=day.ToDateTime(TimeOnly.MinValue);}
   }
   phase.SelectionChanged+=(_,_)=>ShowPhaseRange(x==null);ShowPhaseRange(x==null);
+  RequiredFields.Register(estimate,()=>decimal.TryParse(estimate.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var v)&&v>=1m/60m&&v<=int.MaxValue/60m,"Enter a positive estimate of at least one minute.");
   Editor("Task plan",p,()=>{if(phase.SelectedItem is not ProjectPhase h||staff.SelectedItem is not EmployeeRecord emp)throw new ArgumentException("Phase and active employee required.");if(!decimal.TryParse(estimate.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var hours)||hours<=0||hours>int.MaxValue/60m)throw new ArgumentException("Enter a positive estimate in decimal hours.");var minutes=(int)decimal.Round(hours*60m,0,MidpointRounding.AwayFromZero);if(minutes<=0)throw new ArgumentException("Estimate must be at least one minute.");if(Day(s)<h.Start||Day(e)>h.End||Day(e)<Day(s))throw new ArgumentException("Task dates must fall within the selected phase, with end on or after start.");if(scope.SelectedItem is not TaskScopeOption option)throw new ArgumentException("Select scope.");var input=new ProjectTaskPlan(h.Id,emp.Id,name.Text,Day(s),Day(e),minutes,option.Id);if(x==null)service.CreateProjectTask(project,input);else service.EditProjectTask(project,x.Id,x.Revision,input);});
  }
 }

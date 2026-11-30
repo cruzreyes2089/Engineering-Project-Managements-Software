@@ -60,6 +60,9 @@ internal static class WorkEntriesTests
   Invalid(()=>admin.CorrectAttendance(open.Id,null,correction.ClockIn,correction.ClockOut,"Stale correction",true),"stale attendance correction denied");
   var revised=admin.CorrectAttendance(open.Id,correction.Id,correction.ClockIn.AddMinutes(1),correction.ClockOut,"Verified further correction",true);
   check(admin.ReadAttendanceCorrections(open.Id).Count==2&&worker.ReadMyAttendance(utc.AddDays(-1),utc).Single().CorrectionId==revised.Id,"append-only attendance revision history");
+   check(worker.ReadMyAttendanceCorrections(open.Id).SequenceEqual(admin.ReadAttendanceCorrections(open.Id)),"employee can inspect own immutable attendance corrections");
+   Invalid(()=>worker.ReadMyAttendanceCorrections(long.MaxValue),"employee cannot read unavailable attendance correction history");
+   check(admin.ReadLocalAttendanceReview(localAttendanceDay.AddDays(-1),localAttendanceDay).Any(x=>x.Id==open.Id&&x.CorrectionId==revised.Id),"manager local range includes corrected attendance");
   check(worker.ClockIn()=="ClockedIn","corrected closed session does not block clock-in");
   var missed=worker.ReadMyOpenAttendance()!;
   Invalid(()=>admin.CorrectAttendance(missed.Id,null,revised.ClockIn,revised.ClockOut,"Overlapping",true),"attendance overlap rejected");
@@ -225,6 +228,7 @@ internal static class WorkEntriesTests
   Denied(()=>admin.RecordMissingAttendance(Guid.NewGuid(),own,missingIn,missingOut,"Own historical interval",true),"administrator cannot manually record own attendance");
   check(admin.ClockIn()=="ClockedIn","synthetic owner attendance opened");var ownClock=admin.ReadMyOpenAttendance()!;check(admin.ClockOut(ownClock.Id)=="ClockedOut","synthetic owner attendance closed");
   Denied(()=>admin.VoidAttendance(ownClock.Id,null,"Own clock",true),"administrator cannot void own attendance");
+   Invalid(()=>worker.ReadMyAttendanceCorrections(ownClock.Id),"employee cannot inspect another employee attendance correction history");
   Invalid(()=>admin.ReadMyWorkReplacement(expenseId),"cross-employee replacement history denied");
   Invalid(()=>admin.ReplaceRejectedWork(expenseId,corrected with{OperationKey=Guid.NewGuid()}),"cross-employee replacement creation denied");
   Invalid(()=>admin.ReadMyOverheadReplacement(rejected),"cross-employee overhead replacement history denied");
@@ -250,6 +254,15 @@ internal static class WorkEntriesTests
   check(admin.ReadProjectOperations(project,day,day).ApprovedMinutes==90,"overhead excluded from project report");
   var timeDetail=admin.ReadEmployeeTimeReport(new(employee,null,day,day,"All"));
   check(timeDetail.ApprovedMinutes==210&&timeDetail.ApprovedProjectMinutes==90&&timeDetail.ApprovedOverheadMinutes==120&&timeDetail.PendingMinutes==60&&timeDetail.RejectedMinutes==1260&&timeDetail.Rows.All(x=>x.EmployeeId==employee),"employee time detail excludes owner time and expenses");
+  var paySettings=admin.ReadPayPeriodSettings();var newPay=admin.SavePayPeriodSettings(paySettings.Revision,new("Biweekly",day));
+  check(admin.ReadPayPeriodSettings()==newPay&&worker.ReadPayPeriodSettings()==newPay,"pay period settings persist and are available to signed-in employees");
+  Invalid(()=>admin.SavePayPeriodSettings(paySettings.Revision,new("Monthly",day)),"stale pay period change rejected");
+  Denied(()=>worker.SavePayPeriodSettings(newPay.Revision,new("Weekly",day)),"ordinary employee cannot change pay period");
+  var comparison=admin.ReadEmployeeDayComparison(new(employee,null,day,day,"All")).Single();
+  check(comparison.ApprovedProjectMinutes==90&&comparison.ApprovedOfficeMinutes==120&&comparison.PendingMinutes==60&&comparison.RecordedHours==4.5m&&comparison.RejectedMinutes==1260,"attendance comparison separates reviewed and pending project and office time from rejected records");
+  Denied(()=>worker.ReadEmployeeDayComparison(new(employee,null,day,day,"All")),"ordinary employee cannot read management attendance comparison");
+  Invalid(()=>admin.ReadEmployeeDayComparison(new(employee,project,day,day,"All")),"partial project report cannot imply attendance discrepancy");
+  check(admin.PrepareEmployeeTimeReportCsv(new(employee,null,day,day,"All"),true).Contains("ATTENDANCE COMPARISON"),"authorized comparison export includes attendance summary");
   var ownerTimeDetail=admin.ReadEmployeeTimeReport(new(own,null,day,day,"All"));
   check(ownerTimeDetail.ApprovedMinutes==15&&ownerTimeDetail.ApprovedProjectMinutes==0&&ownerTimeDetail.ApprovedOverheadMinutes==15&&ownerTimeDetail.PendingMinutes==0&&ownerTimeDetail.RejectedMinutes==0&&ownerTimeDetail.Rows.Count==1&&ownerTimeDetail.Rows.All(x=>x.EmployeeId==own),"owner time detail includes only the owner overhead");
   var allTimeDetail=admin.ReadEmployeeTimeReport(new(null,null,day,day,"All"));
@@ -261,6 +274,14 @@ internal static class WorkEntriesTests
   Invalid(()=>admin.ReadEmployeeTimeReport(new(long.MaxValue,null,day,day,"All")),"employee report rejects unknown employee");
   Invalid(()=>admin.ReadEmployeeTimeReport(new(employee,null,day,day,"Other")),"employee report rejects unknown status");
   Denied(()=>worker.ReadEmployeeTimeReport(new(employee,project,day,day,"All")),"own-work access cannot read management time report");
+  var employeeSummary=EmployeeHoursSummary.From(timeDetail).Single();check(employeeSummary.ProjectHours==1.5m&&employeeSummary.OfficeHours==2m&&employeeSummary.ApprovedHours==3.5m&&employeeSummary.PendingHours==1m,"employee hours summary separates approved project and office hours from pending");
+  check(admin.PrepareEmployeeTimeReportCsv(new(employee,null,day,day,"All"),false,true).Contains("EMPLOYEE HOURS SUMMARY"),"employee summary export available");
+  admin.SetStaffGrant(role.Id,"Reports.EmployeeTime",true,false);
+  check(worker.CanReadEmployeeTimeReport()&&!worker.Can("Work.Review")&&!worker.Can("Billing.Classify"),"dedicated report grant requires no review or billing authority");
+  check(worker.ReadEmployeeHoursSummary(new(employee,null,day,day,"All")).Single().ApprovedHours==3.5m,"read-only payroll preparation sees approved hours");
+  Denied(()=>worker.ReadEmployeeDayComparison(new(employee,null,day,day,"All")),"employee report grant cannot access restricted attendance comparison");
+  admin.SetStaffGrant(role.Id,"Reports.EmployeeTime",false,true);
+  Denied(()=>worker.ReadEmployeeHoursSummary(new(employee,null,day,day,"All")),"revoked report grant immediately denies payroll hours");
   var timeCsv=admin.PrepareEmployeeTimeReportCsv(new(employee,project,day,day,"Approved"));
   check(timeCsv.Contains("EMPLOYEE TIME")&&timeCsv.Contains("\"90\",\"0\",\"0\",\"0\"")&&timeCsv.Contains("Record ID")&&!timeCsv.Contains("Overhead")&&!timeCsv.Contains("Billing rate"),"time export preserves filtered minutes and excludes overhead and compensation");
   check(!timeCsv.Contains("Actual work before discontinuation"),"employee export contains no work narrative");

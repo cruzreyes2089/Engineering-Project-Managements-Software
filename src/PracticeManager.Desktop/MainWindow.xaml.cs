@@ -8,11 +8,12 @@ using PracticeManager.Persistence;
 namespace PracticeManager.Desktop;
 public partial class MainWindow : Window
 {
- LocalPractice? service; bool setup; DevelopmentWorkspace? workspace; string? productionAcceptanceId;
+ LocalPractice? service; bool setup; DevelopmentWorkspace? workspace; string? productionAcceptanceId;bool configured54Acceptance;
  bool workspaceSetupAcceptance;
  InstalledReleaseAuthorization? productionAuthorization;
  bool IsProduction=>productionAuthorization!=null;
  WorkspaceSetupAcceptance.Prepared? preparedWorkspace;
+ string? selectedInitialAdministration;
  readonly DispatcherTimer sessionGuard=new(){Interval=TimeSpan.FromSeconds(5)};
  bool authenticated,locking,lockFault,renewService;
  int operationDepth;
@@ -20,23 +21,26 @@ public partial class MainWindow : Window
  EngagementPage? engagementPage;
  DateTimeOffset nextManagedBackupCheck;
  LocalPractice S=>service??throw new InvalidOperationException("Local store unavailable.");
- public MainWindow(){InitializeComponent();sessionGuard.Tick+=(_,_)=>{if(CheckSession())TryManagedBackup();};InputManager.Current.PreProcessInput+=OnSessionInput;Activated+=(_,_)=>CheckSession();Closed+=(_,_)=>{sessionGuard.Stop();InputManager.Current.PreProcessInput-=OnSessionInput;service?.Logout();};try{var args=Environment.GetCommandLineArgs().Skip(1).ToArray();if(Application.Current is App app&&app.ProductionAuthorization!=null){productionAuthorization=app.ProductionAuthorization;StartInstalledPractice();return;}if(args.SequenceEqual(new[]{"--workspace-acceptance-new"})){StartWorkspaceSetup();return;}if(args.Length==2&&args[0]=="--workspace-acceptance-session"){workspaceSetupAcceptance=true;ShowWorkspaceSession(WorkspaceSetupAcceptance.Reopen(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),args[1]));return;}if(args.Length>0&&args[0] is "--production-acceptance-new" or "--production-acceptance-session"){var session=ProductionAcceptanceStartup.Open(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),args);productionAcceptanceId=session.SessionId;service=session.Service;Title="CRC Practice Manager — SYNTHETIC PRODUCTION ACCEPTANCE — "+productionAcceptanceId;BuildLabel.Text="SYNTHETIC PRODUCTION ACCEPTANCE · "+productionAcceptanceId;Status.Text=AcceptanceStatus();ShowLogin();LoginMessage.Text="Synthetic test data only. Retain the session ID to reopen.";return;}workspace=DevelopmentWorkspace.Resolve(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Environment.GetCommandLineArgs().Skip(1).ToArray(),out var freshDev);if(workspace.IsAcceptance){Title="CRC Practice Manager — "+(workspace.IsDocumentAcceptance?"SYNTHETIC DOCUMENT ACCEPTANCE":workspace.IsBudgetAcceptance?"SYNTHETIC BUDGET ACCEPTANCE":"SYNTHETIC ACCEPTANCE")+" — "+workspace.AcceptanceId;BuildLabel.Text=(workspace.IsDocumentAcceptance?"SYNTHETIC DOCUMENT ACCEPTANCE":workspace.IsBudgetAcceptance?"SYNTHETIC BUDGET ACCEPTANCE":"SYNTHETIC ACCEPTANCE")+" · "+workspace.AcceptanceId;Status.Text=AcceptanceStatus();}service=workspace.IsDocumentAcceptance?LocalPractice.OpenDocumentAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,Environment.GetCommandLineArgs().Skip(1).SequenceEqual(new[]{"--document-acceptance-new"})):workspace.IsBudgetAcceptance?LocalPractice.OpenBudgetAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,Environment.GetCommandLineArgs().Skip(1).SequenceEqual(new[]{"--budget-acceptance-new"})):workspace.IsAcceptance&&Environment.GetCommandLineArgs().Skip(1).SequenceEqual(new[]{"--acceptance-new"})?new LocalPractice(workspace.DatabasePath):freshDev?LocalPractice.InitializeDefaultDevelopmentWorkspace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace):LocalPractice.ReopenDevelopmentWorkspace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace);ShowLogin();if(workspace.IsAcceptance)LoginMessage.Text="Synthetic test data only. Session ID is in the title; retain it to reopen."; }catch(ArgumentException e){LoginMessage.Text=e.Message;LoginButton.IsEnabled=false;RequiredPasswordButton.IsEnabled=false;}catch(Exception){LoginMessage.Text="Cannot open requested workspace. No fallback database opened.";LoginButton.IsEnabled=false;RequiredPasswordButton.IsEnabled=false;}}
+ public MainWindow():this(null,null){}
+ internal MainWindow(string[]? syntheticArguments,string? syntheticProfile){InitializeComponent();sessionGuard.Tick+=(_,_)=>{if(CheckSession()){TryManagedBackup();if(operationDepth==0&&DateTimeOffset.UtcNow>=nextRequestRefresh)RefreshEmployeeRequestAlerts();}};InputManager.Current.PreProcessInput+=OnSessionInput;Activated+=(_,_)=>CheckSession();Closed+=(_,_)=>{sessionGuard.Stop();InputManager.Current.PreProcessInput-=OnSessionInput;service?.Logout();};try{var args=syntheticArguments??Environment.GetCommandLineArgs().Skip(1).ToArray();if(syntheticArguments!=null&&(!args.SequenceEqual(new[]{"--configured-acceptance-new"})||string.IsNullOrWhiteSpace(syntheticProfile)))throw new ArgumentException("Explicit synthetic UI test required.");if(Application.Current is App app&&app.ProductionAuthorization!=null){productionAuthorization=app.ProductionAuthorization;StartInstalledPractice();return;}if(args.SequenceEqual(new[]{"--workspace-acceptance-new"})){StartWorkspaceSetup();return;}if(args.Length==2&&args[0]=="--workspace-acceptance-session"){workspaceSetupAcceptance=true;ShowWorkspaceSession(WorkspaceSetupAcceptance.Reopen(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),args[1]));return;}if(args.Length>0&&args[0] is "--production-acceptance-new" or "--production-acceptance-session" or "--configured-acceptance-new" or "--configured-acceptance-session"){var session=ProductionAcceptanceStartup.Open(syntheticProfile??Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),args);productionAcceptanceId=session.SessionId;configured54Acceptance=args[0].StartsWith("--configured-acceptance-",StringComparison.Ordinal);service=session.Service;var acceptanceLabel=configured54Acceptance?"SYNTHETIC CONFIGURED ACCEPTANCE 54":"SYNTHETIC PRODUCTION ACCEPTANCE";Title="CRC Practice Manager — "+acceptanceLabel+" — "+productionAcceptanceId;BuildLabel.Text=acceptanceLabel+" · "+productionAcceptanceId;Status.Text=AcceptanceStatus();ShowLogin();LoginMessage.Text="Synthetic test data only. Retain the session ID to reopen.";return;}workspace=DevelopmentWorkspace.Resolve(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),Environment.GetCommandLineArgs().Skip(1).ToArray(),out var freshDev);if(workspace.IsAcceptance){Title="CRC Practice Manager — "+(workspace.IsIntegratedAcceptance?"SYNTHETIC INTEGRATED ACCEPTANCE":workspace.IsDocumentAcceptance?"SYNTHETIC DOCUMENT ACCEPTANCE":workspace.IsBudgetAcceptance?"SYNTHETIC BUDGET ACCEPTANCE":"SYNTHETIC ACCEPTANCE")+" — "+workspace.AcceptanceId;BuildLabel.Text=(workspace.IsIntegratedAcceptance?"SYNTHETIC INTEGRATED ACCEPTANCE":workspace.IsDocumentAcceptance?"SYNTHETIC DOCUMENT ACCEPTANCE":workspace.IsBudgetAcceptance?"SYNTHETIC BUDGET ACCEPTANCE":"SYNTHETIC ACCEPTANCE")+" · "+workspace.AcceptanceId;Status.Text=AcceptanceStatus();}service=workspace.IsIntegratedAcceptance?LocalPractice.OpenIntegratedAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,args.SequenceEqual(new[]{"--integrated-acceptance-new"})):workspace.IsDocumentAcceptance?LocalPractice.OpenDocumentAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,Environment.GetCommandLineArgs().Skip(1).SequenceEqual(new[]{"--document-acceptance-new"})):workspace.IsBudgetAcceptance?LocalPractice.OpenBudgetAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,Environment.GetCommandLineArgs().Skip(1).SequenceEqual(new[]{"--budget-acceptance-new"})):workspace.IsAcceptance&&Environment.GetCommandLineArgs().Skip(1).SequenceEqual(new[]{"--acceptance-new"})?new LocalPractice(workspace.DatabasePath):freshDev?LocalPractice.InitializeDefaultDevelopmentWorkspace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace):LocalPractice.ReopenDevelopmentWorkspace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace);ShowLogin();if(workspace.IsAcceptance)LoginMessage.Text="Synthetic test data only. Session ID is in the title; retain it to reopen."; }catch(ArgumentException e){LoginMessage.Text=e.Message;LoginButton.IsEnabled=false;RequiredPasswordButton.IsEnabled=false;}catch(Exception){LoginMessage.Text="Cannot open requested workspace. No fallback database opened.";LoginButton.IsEnabled=false;RequiredPasswordButton.IsEnabled=false;}}
  void StartInstalledPractice()
  {
   var state=InstalledPracticeStartup.Open(productionAuthorization!);
   Title="CRC Practice Manager";BuildLabel.Text="NATIVE WINDOWS · LOCAL PRACTICE";
   Status.Text=AcceptanceStatus();
   if(!state.NeedsSetup){service=state.Service;ShowLogin();return;}
-  SetupInstructions.Text="Choose dedicated project and backup locations. New folders are created only when you continue.";
+  SetupInstructions.Text="Choose separate project, administrative and backup locations. Existing files will not be moved or deleted.";
+  SetupAdministrativePanel.Visibility=Visibility.Visible;SetupProjectsPath.IsReadOnly=SetupBackupsPath.IsReadOnly=false;
+  SetupAdministrationPath.Text=Path.Combine(Path.GetDirectoryName(state.Projects)!,"CRC Practice Manager Administration");
   SetupBackupInstructions.Text="Keep a separate protected backup on another supported fixed drive. A copy on the same disk is not disaster recovery.";
   SetupProjectsPath.Text=state.Projects;SetupBackupsPath.Text=state.Backups;
   LoginPanel.Visibility=Visibility.Collapsed;WorkspaceSetupPanel.Visibility=Visibility.Visible;
  }
  void BrowseInstalled(TextBox field,string name)
  {
-  var picker=new Microsoft.Win32.OpenFolderDialog{Title="Choose a parent folder for "+name,Multiselect=false};
+  var picker=new Microsoft.Win32.OpenFolderDialog{Title="Choose the exact folder for "+name,Multiselect=false};
   if(picker.ShowDialog(this)!=true)return;
-  field.Text=Path.Combine(picker.FolderName,name);WorkspaceSetupMessage.Text="";
+  field.Text=picker.FolderName;WorkspaceSetupMessage.Text="";
  }
  void StartWorkspaceSetup()
  {
@@ -60,21 +64,35 @@ public partial class MainWindow : Window
  }
  void BrowseSetupProjects_Click(object sender,RoutedEventArgs e)
  {if(IsProduction)BrowseInstalled(SetupProjectsPath,"CRC Practice Manager Projects");else if(preparedWorkspace!=null)BrowsePrepared(SetupProjectsPath,preparedWorkspace.Projects);}
+ void BrowseInitialLocation(TextBox field,string label)
+ {
+  if(!setup||(!IsProduction&&!configured54Acceptance))return;
+  var picker=new Microsoft.Win32.OpenFolderDialog{Title="Choose the exact "+label+" folder",Multiselect=false};
+  if(Directory.Exists(field.Text))picker.InitialDirectory=field.Text;
+  if(picker.ShowDialog(this)==true){field.Text=picker.FolderName;LoginMessage.Text="";}
+ }
+ void BrowseInitialProjects_Click(object sender,RoutedEventArgs e)=>BrowseInitialLocation(InitialProjectStorage,"project files");
+ void BrowseInitialAdministration_Click(object sender,RoutedEventArgs e)=>BrowseInitialLocation(InitialAdminStorage,"administrative documents");
+ void BrowseInitialBackups_Click(object sender,RoutedEventArgs e)=>BrowseInitialLocation(InitialBackupStorage,"backup");
+ void BrowseSetupAdministration_Click(object sender,RoutedEventArgs e){if(IsProduction)BrowseInstalled(SetupAdministrationPath,"administrative documents");}
  void BrowseSetupBackups_Click(object sender,RoutedEventArgs e)
  {if(IsProduction)BrowseInstalled(SetupBackupsPath,"CRC Practice Manager Backups");else if(preparedWorkspace!=null)BrowsePrepared(SetupBackupsPath,preparedWorkspace.Backups);}
  void CancelWorkspaceSetup_Click(object sender,RoutedEventArgs e)=>Close();
  void CompleteWorkspaceSetup_Click(object sender,RoutedEventArgs e)
  {
   if((!IsProduction&&preparedWorkspace==null)||service!=null)return;
+  var checks=new List<(Control Field,bool Valid,string Message)>{(SetupProjectsPath,RequiredFields.Present(SetupProjectsPath),"Enter project files location."),(SetupBackupsPath,RequiredFields.Present(SetupBackupsPath),"Enter backup location.")};if(IsProduction)checks.Add((SetupAdministrationPath,RequiredFields.Present(SetupAdministrationPath),"Enter administrative documents location."));foreach(var field in new[]{SetupProjectsPath,SetupBackupsPath,SetupAdministrationPath})RequiredFields.Register(field,()=>RequiredFields.Present(field),"Enter storage location.");if(!RequiredFields.Check(WorkspaceSetupMessage,checks.ToArray()))return;
   CompleteWorkspaceSetup.IsEnabled=false;
   try
   {
-   if(IsProduction){service=InstalledPracticeStartup.Create(productionAuthorization!,SetupProjectsPath.Text,SetupBackupsPath.Text);WorkspaceSetupPanel.Visibility=Visibility.Collapsed;ShowLogin();return;}
+   if(IsProduction){selectedInitialAdministration=InstalledPracticeStartup.ReviewInitialAdministrativeDirectory(productionAuthorization!,SetupProjectsPath.Text,SetupAdministrationPath.Text,SetupBackupsPath.Text);service=InstalledPracticeStartup.Create(productionAuthorization!,SetupProjectsPath.Text,SetupBackupsPath.Text);WorkspaceSetupPanel.Visibility=Visibility.Collapsed;ShowLogin();return;}
    var session=WorkspaceSetupAcceptance.Complete(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
     preparedWorkspace!.SessionId,SetupProjectsPath.Text,SetupBackupsPath.Text);
    ShowWorkspaceSession(session);
    preparedWorkspace=null;
   }
+  catch(ArgumentException ex) when(IsProduction&&service==null&&selectedInitialAdministration==null)
+  {WorkspaceSetupMessage.Text=ex.Message;CompleteWorkspaceSetup.IsEnabled=true;}
   catch(Exception)
   {
    // An interrupted creation must never be retried over existing data.
@@ -90,7 +108,7 @@ public partial class MainWindow : Window
   Status.Text=AcceptanceStatus();WorkspaceSetupPanel.Visibility=Visibility.Collapsed;
   ShowLogin();LoginMessage.Text="Synthetic test data only. Retain the session ID to reopen.";
  }
- string AcceptanceStatus()=>IsProduction?"Local practice · Accounting remains external":productionAcceptanceId!=null?"SYNTHETIC PRODUCTION ACCEPTANCE · "+productionAcceptanceId+" · No real data or accounting credentials":workspace?.IsAcceptance==true?"SYNTHETIC ACCEPTANCE · "+workspace.AcceptanceId+" · No real data or accounting credentials":"Development preview · Local database · No live data";
+ string AcceptanceStatus()=>IsProduction?"Local practice · Accounting remains external":productionAcceptanceId!=null?(configured54Acceptance?"SYNTHETIC CONFIGURED ACCEPTANCE 54 · ":"SYNTHETIC PRODUCTION ACCEPTANCE · ")+productionAcceptanceId+" · No real data or accounting credentials":workspace?.IsAcceptance==true?"SYNTHETIC ACCEPTANCE · "+workspace.AcceptanceId+" · No real data or accounting credentials":"Development preview · Local database · No live data";
  void OnSessionInput(object sender,PreProcessInputEventArgs e)
  {
   if(!authenticated||locking)return;
@@ -109,6 +127,7 @@ public partial class MainWindow : Window
   ModuleHost.Content=null;ModuleHost.Visibility=Visibility.Collapsed;engagementPage=null;IdentityLabel.Text="";IdentityLabel.Visibility=ProfileNav.Visibility=Visibility.Collapsed;BackupHealth.Text="";BackupHealth.Visibility=Visibility.Collapsed;nextManagedBackupCheck=default;
   Workspace.Visibility=Visibility.Collapsed;CrmPanel.Visibility=Visibility.Collapsed;AdvancedNav.IsExpanded=false;AdvancedNav.Visibility=Visibility.Collapsed;
   ClientGrid.ItemsSource=null;ContactGrid.ItemsSource=null;Search.Clear();
+  EmployeeRequestsText.Text="";EmployeeRequestsPanel.Visibility=Visibility.Collapsed;EmployeeRequestsNav.IsEnabled=false;EmployeeRequestsNav.Content="Pending requests";nextRequestRefresh=DateTimeOffset.MinValue;
   LicenseReminderText.Text="";LicenseReminderPanel.Visibility=Visibility.Collapsed;WorkProfileText.Text="";WorkProfilePanel.Visibility=WorkProfileButton.Visibility=Visibility.Collapsed;
   ClientCount.Text=ProjectSummaryText.Text="";ClientSummaryPanel.Visibility=ProjectSummaryPanel.Visibility=Visibility.Collapsed;ContactsHeading.Text="Select a client to view contacts";FirmLabel.Text="";
   Status.Text=AcceptanceStatus();Password.Clear();Confirm.Clear();Username.Clear();Firm.Clear();Prefix.Text="CL";
@@ -153,8 +172,8 @@ public partial class MainWindow : Window
   catch(Exception){if(CheckSession())MessageBox.Show(this,"Operation failed. No successful change is assumed.","Development application",MessageBoxButton.OK,MessageBoxImage.Error);}
   finally{operationDepth--;if(authenticated)CheckSession();else UpdateLoginAvailability();}
  }
- void ShowLogin(){S.Logout();Workspace.Visibility=Visibility.Collapsed;SignOut.Visibility=Visibility.Collapsed;LoginPanel.Visibility=Visibility.Visible;setup=!S.IsInitialized();ComplianceSetupPanel.Visibility=setup&&IsProduction?Visibility.Visible:Visibility.Collapsed;RequiredPasswordButton.Visibility=setup?Visibility.Collapsed:Visibility.Visible;SetupPanel.Visibility=ConfirmPanel.Visibility=setup?Visibility.Visible:Visibility.Collapsed;LoginHeading.Text=setup?"Set up your practice":"Sign in";LoginButton.Content=setup?"Create company":"Sign in";Password.Clear();Confirm.Clear();LoginMessage.Text="";Username.Focus();UpdateLoginAvailability();}
- void Login_Click(object sender,RoutedEventArgs e){if(authenticated||locking||lockFault||operationDepth!=0)return;try{if(renewService){if(IsProduction){service=InstalledPracticeStartup.Open(productionAuthorization!).Service??throw new InvalidOperationException("Existing practice required.");}else if(productionAcceptanceId!=null){service=workspaceSetupAcceptance?WorkspaceSetupAcceptance.Reopen(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),productionAcceptanceId).Service:ProductionAcceptanceStartup.Open(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),new[]{"--production-acceptance-session",productionAcceptanceId}).Service;}else{workspace=workspace!.RevalidateExisting(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));service=workspace.IsDocumentAcceptance?LocalPractice.OpenDocumentAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,false):workspace.IsBudgetAcceptance?LocalPractice.OpenBudgetAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,false):LocalPractice.ReopenDevelopmentWorkspace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace);}renewService=false;}if(setup){if(Password.Password!=Confirm.Password)throw new ArgumentException("Passwords do not match.");if(IsProduction){if(FirmComplianceChoice.SelectedItem is not ComboBoxItem choice||choice.Tag is not string mode)throw new ArgumentException("Select Standard or Enhanced conflict screening.");S.BootstrapConfiguredFirm(Firm.Text,Username.Text,Password.Password,Prefix.Text,mode);}else S.Bootstrap(Firm.Text,Username.Text,Password.Password,Prefix.Text);setup=false;ShowLogin();LoginMessage.Text="Company created. Sign in with your new credentials.";return;}if(!S.Login(Username.Text,Password.Password)){LoginMessage.Text="Sign-in unsuccessful. Check credentials or try later.";return;}authenticated=true;accessStamp=S.ReadSessionAccessStamp();FirmLabel.Text=S.FirmName();RefreshIdentity();CrmNav.IsEnabled=S.Can("Clients.View");AccountingNav.IsEnabled=!IsProduction&&productionAcceptanceId==null&&S.CanTestAccountingConnection();EngagementNav.IsEnabled=S.Can("Clients.View")&&(S.Can("Engagements.View")||S.Can("Projects.View"));StaffNav.IsEnabled=S.Can("Administration.Manage")||S.Can("Employees.View");WorkNav.IsEnabled=S.Can("Work.Own");ScheduleNav.IsEnabled=S.Can("Projects.Plan")&&S.Can("Projects.View")&&S.Can("Clients.View")&&S.Can("Employees.View");TimeNav.IsEnabled=S.Can("Work.Own");ReviewNav.IsEnabled=S.Can("Work.Review")||S.Can("Billing.Classify");InvoiceNav.IsEnabled=S.Can("Billing.Invoices.View")||S.Can("Billing.Rates");var reportAccess=S.ReadProjectReportAccess();ReportsNav.IsEnabled=reportAccess.Operations||reportAccess.Financial;CompanyNav.IsEnabled=S.Can("Administration.RecoveryCopy")||S.Can("Administration.Manage");LegacyNav.IsEnabled=!IsProduction&&productionAcceptanceId==null&&S.Can("Administration.LegacyCrmImport")&&S.Can("Administration.Manage");HistoricalNav.IsEnabled=!IsProduction&&productionAcceptanceId==null&&S.Can("HistoricalProjects.View")&&S.Can("Clients.View");AdvancedNav.IsExpanded=false;AdvancedNav.Visibility=new[]{AccountingNav,CompanyNav,LegacyNav,HistoricalNav}.Any(b=>b.IsEnabled)?Visibility.Visible:Visibility.Collapsed;Dashboard();if(CheckSession()){LoginPanel.Visibility=Visibility.Collapsed;Workspace.Visibility=Visibility.Visible;SignOut.Visibility=Visibility.Visible;nextManagedBackupCheck=DateTimeOffset.UtcNow.AddSeconds(30);sessionGuard.Start();}}catch(ArgumentException ex){if(authenticated)LockSession("Sign-in setup failed. Sign in again.");else LoginMessage.Text=ex.Message;}catch(Exception){if(authenticated)LockSession("Sign-in setup failed. Sign in again.");else LoginMessage.Text="Operation failed. Check the local development database.";}finally{Password.Clear();Confirm.Clear();}}
+ void ShowLogin(){RequiredFields.Register(Firm,()=>!string.IsNullOrWhiteSpace(Firm.Text),"Enter company name.");RequiredFields.Register(Prefix,()=>!string.IsNullOrWhiteSpace(Prefix.Text)&&Prefix.Text.Trim().All(char.IsAsciiLetterOrDigit),"Enter an alphanumeric client prefix.");RequiredFields.Register(Username,()=>!string.IsNullOrWhiteSpace(Username.Text),"Enter username.");RequiredFields.Register(Password,()=>Password.Password.Length>=(setup?14:1),"Enter password.");RequiredFields.Register(Confirm,()=>Confirm.Password.Length>0&&Confirm.Password==Password.Password,"Confirm password.");RequiredFields.Register(FirmComplianceChoice,()=>FirmComplianceChoice.SelectedItem!=null,"Select conflict screening policy.");foreach(var field in new[]{InitialProjectStorage,InitialAdminStorage,InitialBackupStorage})RequiredFields.Register(field,()=>!string.IsNullOrWhiteSpace(field.Text),"Enter a storage location.");S.Logout();Workspace.Visibility=Visibility.Collapsed;SignOut.Visibility=Visibility.Collapsed;LoginPanel.Visibility=Visibility.Visible;setup=!S.IsInitialized();InitialAdminStoragePanel.Visibility=setup&&(IsProduction||configured54Acceptance)?Visibility.Visible:Visibility.Collapsed;if(InitialAdminStoragePanel.Visibility==Visibility.Visible){var locations=S.SuggestedInitialStorageLocations();InitialProjectStorage.Text=locations.Projects;InitialAdminStorage.Text=selectedInitialAdministration??locations.Administration;InitialBackupStorage.Text=locations.Backups;InitialAutoProject.IsChecked=InitialAutoAdmin.IsChecked=InitialOrganizeByYear.IsChecked=true;}ComplianceSetupPanel.Visibility=setup&&(IsProduction||configured54Acceptance||workspace?.IsIntegratedAcceptance==true)?Visibility.Visible:Visibility.Collapsed;RequiredPasswordButton.Visibility=Visibility.Collapsed;SetupPanel.Visibility=ConfirmPanel.Visibility=setup?Visibility.Visible:Visibility.Collapsed;LoginHeading.Text=setup?"Set up your practice":"Sign in";LoginButton.Content=setup?"Create company":"Sign in";Password.Clear();Confirm.Clear();LoginMessage.Text="";Username.Focus();UpdateLoginAvailability();}
+ void Login_Click(object sender,RoutedEventArgs e){if(authenticated||locking||lockFault||operationDepth!=0)return;try{if(renewService){if(IsProduction){service=InstalledPracticeStartup.Open(productionAuthorization!).Service??throw new InvalidOperationException("Existing practice required.");}else if(productionAcceptanceId!=null){service=workspaceSetupAcceptance?WorkspaceSetupAcceptance.Reopen(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),productionAcceptanceId).Service:ProductionAcceptanceStartup.Open(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),new[]{configured54Acceptance?"--configured-acceptance-session":"--production-acceptance-session",productionAcceptanceId}).Service;}else{workspace=workspace!.RevalidateExisting(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));service=workspace.IsIntegratedAcceptance?LocalPractice.OpenIntegratedAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,false):workspace.IsDocumentAcceptance?LocalPractice.OpenDocumentAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,false):workspace.IsBudgetAcceptance?LocalPractice.OpenBudgetAcceptance(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace.AcceptanceId!,false):LocalPractice.ReopenDevelopmentWorkspace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),workspace);}renewService=false;}if(setup){var checks=new List<(Control Field,bool Valid,string Message)>{(Firm,!string.IsNullOrWhiteSpace(Firm.Text),"Enter company name."),(Prefix,!string.IsNullOrWhiteSpace(Prefix.Text)&&Prefix.Text.Trim().All(char.IsAsciiLetterOrDigit),"Enter an alphanumeric client prefix."),(Username,!string.IsNullOrWhiteSpace(Username.Text),"Enter username."),(Password,Password.Password.Length>=14,"Enter a password of at least 14 characters."),(Confirm,Confirm.Password.Length>0&&Confirm.Password==Password.Password,"Confirm password.")};if(IsProduction||configured54Acceptance||workspace?.IsIntegratedAcceptance==true)checks.Add((FirmComplianceChoice,FirmComplianceChoice.SelectedItem!=null,"Select conflict screening policy."));if(IsProduction||configured54Acceptance){checks.Add((InitialProjectStorage,!string.IsNullOrWhiteSpace(InitialProjectStorage.Text),"Enter project files location."));checks.Add((InitialAdminStorage,!string.IsNullOrWhiteSpace(InitialAdminStorage.Text),"Enter administrative documents location."));checks.Add((InitialBackupStorage,!string.IsNullOrWhiteSpace(InitialBackupStorage.Text),"Enter backup location."));}if(!RequiredFields.Check(LoginMessage,checks.ToArray()))return;if(Password.Password!=Confirm.Password)throw new ArgumentException("Passwords do not match.");if(IsProduction||configured54Acceptance||workspace?.IsIntegratedAcceptance==true){if(FirmComplianceChoice.SelectedItem is not ComboBoxItem choice||choice.Tag is not string mode)throw new ArgumentException("Select Standard or Enhanced conflict screening.");S.BootstrapConfiguredFirm(Firm.Text,Username.Text,Password.Password,Prefix.Text,mode,automaticProjectFolders:(IsProduction||configured54Acceptance)&&InitialAutoProject.IsChecked==true,administrativeRoot:(IsProduction||configured54Acceptance)?InitialAdminStorage.Text.Trim():null,automaticAdministrativeFolders:InitialAutoAdmin.IsChecked==true,initialProjectRoot:(IsProduction||configured54Acceptance)?InitialProjectStorage.Text.Trim():null,initialBackupRoot:(IsProduction||configured54Acceptance)?InitialBackupStorage.Text.Trim():null,initialOrganizeByYear:InitialOrganizeByYear.IsChecked==true);}else S.Bootstrap(Firm.Text,Username.Text,Password.Password,Prefix.Text);setup=false;ShowLogin();LoginMessage.Text="Company created. Sign in with your new credentials.";return;}if(!RequiredFields.Check(LoginMessage,(Username,!string.IsNullOrWhiteSpace(Username.Text),"Enter username."),(Password,Password.Password.Length>0,"Enter password.")))return;var signIn=S.InteractiveSignIn(Username.Text,Password.Password);if(signIn==SignInResult.PasswordChangeRequired){ShowRequiredPasswordChange(Username.Text,Password.Password);return;}if(signIn!=SignInResult.Authenticated){LoginMessage.Text="Sign-in unsuccessful. Check credentials or try later.";return;}authenticated=true;accessStamp=S.ReadSessionAccessStamp();FirmLabel.Text=S.FirmName();RefreshIdentity();CrmNav.IsEnabled=S.Can("Clients.View");AccountingNav.IsEnabled=!IsProduction&&productionAcceptanceId==null&&S.CanTestAccountingConnection();EngagementNav.IsEnabled=S.Can("Clients.View")&&(S.Can("Engagements.View")||S.Can("Projects.View"));StaffNav.IsEnabled=S.Can("Administration.Manage")||S.Can("Employees.View");WorkNav.IsEnabled=S.Can("Work.Own");ScheduleNav.IsEnabled=S.Can("Projects.Plan")&&S.Can("Projects.View")&&S.Can("Clients.View")&&S.Can("Employees.View");TimeNav.IsEnabled=S.Can("Work.Own");ReviewNav.IsEnabled=S.Can("Work.Review")||S.Can("Billing.Classify");InvoiceNav.IsEnabled=S.Can("Billing.Invoices.View");var reportAccess=S.ReadProjectReportAccess();ReportsNav.IsEnabled=reportAccess.Operations||reportAccess.Financial||S.CanReadEmployeeTimeReport();CompanyNav.IsEnabled=S.Can("Administration.RecoveryCopy")||S.Can("Administration.Manage");LegacyNav.IsEnabled=!IsProduction&&productionAcceptanceId==null&&S.Can("Administration.LegacyCrmImport")&&S.Can("Administration.Manage");HistoricalNav.IsEnabled=!IsProduction&&productionAcceptanceId==null&&S.Can("HistoricalProjects.View")&&S.Can("Clients.View");AdvancedNav.IsExpanded=false;AdvancedNav.Visibility=new[]{AccountingNav,CompanyNav,LegacyNav,HistoricalNav}.Any(b=>b.IsEnabled)?Visibility.Visible:Visibility.Collapsed;Dashboard();if(CheckSession()){LoginPanel.Visibility=Visibility.Collapsed;Workspace.Visibility=Visibility.Visible;SignOut.Visibility=Visibility.Visible;nextManagedBackupCheck=DateTimeOffset.UtcNow.AddSeconds(30);sessionGuard.Start();}}catch(ArgumentException ex){if(authenticated)LockSession("Sign-in setup failed. Sign in again.");else LoginMessage.Text=ex.Message;}catch(Exception){if(authenticated)LockSession("Sign-in setup failed. Sign in again.");else LoginMessage.Text="Operation failed. Check the local development database.";}finally{Password.Clear();Confirm.Clear();}}
  void SignOut_Click(object sender,RoutedEventArgs e)=>LockSession("Signed out.");
  void RefreshIdentity()
  {
@@ -185,7 +204,7 @@ public partial class MainWindow : Window
   }
   if(!CheckSession())return false;ModuleHost.Visibility=Visibility.Collapsed;ModuleHost.Content=null;return true;
  }
- void Dashboard(){if(!LeaveModule())return;DashboardSubtitle.Text=IsProduction?"Local practice workspace":"Local practice workspace — development preview";DashboardPanel.Visibility=Visibility.Visible;CrmPanel.Visibility=Visibility.Collapsed;Status.Text=AcceptanceStatus();RefreshDashboardCounts();RefreshWorkProfile();RefreshIdentity();RefreshLicenseReminders();}
+ void Dashboard(){if(!LeaveModule())return;DashboardSubtitle.Text=IsProduction?"Local practice workspace":"Local practice workspace — development preview";DashboardPanel.Visibility=Visibility.Visible;CrmPanel.Visibility=Visibility.Collapsed;Status.Text=AcceptanceStatus();RefreshDashboardCounts();RefreshWorkProfile();RefreshIdentity();RefreshLicenseReminders();RefreshEmployeeRequestAlerts();}
  void RefreshDashboardCounts(){ClientCount.Text=ProjectSummaryText.Text="";ClientSummaryPanel.Visibility=ProjectSummaryPanel.Visibility=Visibility.Collapsed;if(!authenticated)return;
   try{if(S.Can("Clients.View")){ClientCount.Text=S.ReadClientCount().ToString();ClientSummaryPanel.Visibility=Visibility.Visible;}}catch(UnauthorizedAccessException){}catch(Exception){Status.Text="Client summary unavailable.";}
   try{if(S.Can("Clients.View")&&S.Can("Projects.View")){var counts=S.ReadProjectDashboardCounts();ProjectSummaryText.Text=$"{counts.Active} active · {counts.Pending} pending";ProjectSummaryPanel.Visibility=Visibility.Visible;}}catch(UnauthorizedAccessException){}catch(Exception){Status.Text="Project summary unavailable.";}
@@ -202,20 +221,20 @@ public partial class MainWindow : Window
  void WorkProfile_Click(object sender,RoutedEventArgs e)=>Run(()=>{
   if(!S.ReadOwnWorkProfileStatus().CanCreate)throw new UnauthorizedAccessException();
   var w=new Window{Owner=this,Title="Set up my work profile",Width=480,Height=380,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(18)};
-  TextBox Field(string label,int length,string value=""){p.Children.Add(new TextBlock{Text=label});var box=new TextBox{MaxLength=length,Text=value};p.Children.Add(box);return box;}
-  var first=Field("First name",60);var last=Field("Last name",60);var email=Field("Email (optional)",150);var title=Field("Job title (optional)",100);var save=new Button{Content="Save profile"};p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
-  save.Click+=(_,_)=>{try{S.CreateOwnEmployeeProfile(new(first.Text,last.Text,email.Text,title.Text,true));w.DialogResult=true;}catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){w.DialogResult=false;}catch(Exception){MessageBox.Show(w,"Profile not confirmed. Close and refresh before retrying.");}};
+  TextBox Field(string label,int length,string value=""){var box=new TextBox{MaxLength=length,Text=value};RequiredFields.Add(p,label,box,label is "First name" or "Last name");return box;}
+  var first=Field("First name",60);var last=Field("Last name",60);var email=Field("Email (optional)",150);var title=Field("Job title (optional)",100);var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var save=new Button{Content="Save profile"};p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
+  save.Click+=(_,_)=>{try{if(!RequiredFields.CheckRegistered(feedback,p))return;S.CreateOwnEmployeeProfile(new(first.Text,last.Text,email.Text,title.Text,true));w.DialogResult=true;}catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){w.DialogResult=false;}catch(Exception){MessageBox.Show(w,"Profile not confirmed. Close and refresh before retrying.");}};
   w.ShowDialog();if(authenticated){RefreshWorkProfile();RefreshIdentity();}
  });
  void RefreshAttendance(string? result=null)
  {
   ClockInButton.IsEnabled=ClockOutButton.IsEnabled=false;AttendanceStatus.Text="Attendance unavailable.";
   if(!authenticated||!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active"){AttendancePanel.Visibility=Visibility.Collapsed;return;}
-  var open=S.ReadMyOpenAttendance();ClockInButton.IsEnabled=open==null;ClockOutButton.IsEnabled=open!=null;
+  var open=S.ReadMyOpenAttendance();var enabled=S.ReadAttendancePreference().Enabled;var show=enabled||open!=null;DashboardClocks.Visibility=AttendanceStatus.Visibility=show?Visibility.Visible:Visibility.Collapsed;ClockInButton.IsEnabled=enabled&&open==null;ClockOutButton.IsEnabled=open!=null;
   var state=open==null?"Clocked out":"Clocked in since "+open.ClockIn.ToLocalTime().ToString("g");
   AttendanceStatus.Text=(result==null?"":result+" — ")+state;
  }
- void ClockIn_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance(S.ClockIn()));
+ void ClockIn_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.ReadAttendancePreference().Enabled)throw new ArgumentException("Optional attendance tracking is disabled by the company.");RefreshAttendance(S.ClockIn());});
  void ClockOut_Click(object sender,RoutedEventArgs e)=>Run(()=>{var open=S.ReadMyOpenAttendance();RefreshAttendance(open==null?"No open session":S.ClockOut(open.Id));});
  void AttendanceRefresh_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance());
  void ShowWorkEntries(string? entry=null)
@@ -226,8 +245,19 @@ public partial class MainWindow : Window
   DashboardPanel.Visibility=CrmPanel.Visibility=Visibility.Collapsed;ModuleHost.Content=page;ModuleHost.Visibility=Visibility.Visible;
   if(entry!=null&&CheckSession())page.OpenEntry(entry);
  }
- void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries("project"));
- void RecordOfficeTime_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries("office"));
+ void OpenDashboardTimeEntry(string kind)
+ {
+  if(!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active")throw new UnauthorizedAccessException();
+  if(!CheckSession())return;
+  // Reuse the same validated entry dialog without replacing the current module.
+  var page=new WorkEntriesPage(S,this);
+  page.OpenEntry(kind);
+  if(CheckSession()){RefreshWorkProfile();RefreshIdentity();}
+ }
+ void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>OpenDashboardTimeEntry("project"));
+ void RecordOfficeTime_Click(object sender,RoutedEventArgs e)=>Run(()=>OpenDashboardTimeEntry("office"));
+ void RecordExpense_Click(object sender,RoutedEventArgs e)=>Run(()=>OpenDashboardTimeEntry("expense"));
+ void RequestTimeOff_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Work.Own"))throw new UnauthorizedAccessException();new EmployeeRequestsWindow(S,openTimeOff:true){Owner=this}.ShowDialog();RefreshEmployeeRequestAlerts();});
  void Time_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries());
  void Legacy_Click(object sender,RoutedEventArgs e)=>Run(()=>new LegacyCrmImportWindow(S){Owner=this}.ShowDialog());
  void Historical_Click(object sender,RoutedEventArgs e)=>Run(()=>new HistoricalProjectWindow(S,workspace?.IsAcceptance==true){Owner=this}.ShowDialog());
@@ -242,47 +272,31 @@ public partial class MainWindow : Window
    BackupHealth.Visibility=Visibility.Visible;BackupHealth.Text="Checking backup";
    var receipt=S.CreateManagedBackupIfDue();
    if(!CheckSession())return;
-   BackupHealth.Text=receipt==null?"Managed backup is current":"Backup verified "+receipt.CreatedUtc.ToLocalTime().ToString("g");
+   var policy=S.ReadManagedBackupSchedule();
+   BackupHealth.Text=receipt!=null?"Backup verified "+LocalTimestampConverter.Display(receipt.CreatedUtc):policy.Revision==0?"Managed backup is current":!policy.Schedule.Enabled?"Automatic backups off":"No automatic backup due; see backup history.";
   }
   catch(Exception){if(CheckSession()){BackupHealth.Visibility=Visibility.Visible;BackupHealth.Text="Backup needs attention";}}
  }
  void AddProjectFolderSettings(StackPanel panel)
  {
-  var settings=S.ReadConfiguredFolderPreferences();
+  var settings=S.ReadConfiguredFolderPreferences();var backupSettings=S.ReadBackupDestinationSettings();
   var content=new StackPanel{Margin=new Thickness(4)};
-  content.Children.Add(new TextBlock{Text="Project storage location"});
-  var currentRoot=new TextBox{Text=S.ReadConfiguredProjectRoot(),IsReadOnly=true,TextWrapping=TextWrapping.Wrap};content.Children.Add(currentRoot);
-  var locationReview=new StackPanel();
-  locationReview.Children.Add(new TextBlock{Text="Review a proposed new project root. This check does not change the active root or move any files.",TextWrapping=TextWrapping.Wrap});
-  var proposedRoot=new TextBox{ToolTip="Existing empty protected local folder"};
-  var locationStatus=new TextBlock{TextWrapping=TextWrapping.Wrap};
-  var reviewRoot=new Button{Content="Check proposed location",HorizontalAlignment=HorizontalAlignment.Left};
-  reviewRoot.Click+=(_,_)=>Run(()=>{try{var result=S.ReviewNewProjectStorageRoot(proposedRoot.Text);locationStatus.Text=$"Location preflight passed: {result.ProposedRoot}. {result.ProjectRecords} existing project records require retained location bindings. No location changed."; }catch(ArgumentException ex){locationStatus.Text=ex.Message;}catch(Exception){locationStatus.Text="Location review unavailable. No location changed.";}});
-  var browseRoot=new Button{Content="Browse...",HorizontalAlignment=HorizontalAlignment.Left};browseRoot.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFolderDialog{Title="Select new engineering storage directory"};if(picker.ShowDialog(this)==true)proposedRoot.Text=picker.FolderName;};
-  var changeRoot=new Button{Content="Use for new projects",HorizontalAlignment=HorizontalAlignment.Left};changeRoot.Click+=(_,_)=>Run(()=>{try{var result=S.ReviewNewProjectStorageRoot(proposedRoot.Text);if(MessageBox.Show(this,"Use this location for future project records? Existing projects keep their original locations. No files will be moved.","Change project storage",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;settings=S.ChangeConfiguredEngineeringRoot(settings.Revision,result.ProposedRoot,true);currentRoot.Text=S.ReadConfiguredProjectRoot();locationStatus.Text="New project default saved. Existing projects unchanged.";}catch(ArgumentException ex){locationStatus.Text=ex.Message;}catch(Exception){locationStatus.Text="Storage change not confirmed. Reopen settings before retrying.";}});
-  locationReview.Children.Add(proposedRoot);locationReview.Children.Add(browseRoot);locationReview.Children.Add(reviewRoot);locationReview.Children.Add(changeRoot);locationReview.Children.Add(locationStatus);
-  content.Children.Add(new Expander{Header="Change default project storage location",Content=locationReview,Margin=new Thickness(0,4,0,8)});
-
-  var automatic=new CheckBox{Content="Automatically create folders when projects are authorized to start",IsChecked=settings.Automatic};
-  content.Children.Add(automatic);
-  var byYear=new CheckBox{Content="Organize new project folders by assigned project year (recommended)",IsChecked=settings.OrganizeByYear};content.Children.Add(byYear);
-  content.Children.Add(new TextBlock{Text=@"Example: Projects\2026\26-0001. Existing project folder locations remain unchanged.",TextWrapping=TextWrapping.Wrap});
-  content.Children.Add(new TextBlock{Text="Preferred folder names — one per line. Existing folders are never renamed or deleted.",TextWrapping=TextWrapping.Wrap});
-  var names=new TextBox{AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Height=170,Text=string.Join("\n",settings.Template.Where(x=>x.IncludedByDefault).Select(x=>x.Name))};content.Children.Add(names);
-  var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var buttons=new WrapPanel();
-  var defaults=new Button{Content="Use suggested names"};defaults.Click+=(_,_)=>names.Text=string.Join("\n",ProjectFolderTemplate.Defaults.Where(x=>x.IncludedByDefault).Select(x=>x.Name));buttons.Children.Add(defaults);
-  var save=new Button{Content="Save folder preferences"};save.Click+=(_,_)=>Run(()=>{try{var template=names.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(x=>new ProjectFolderTemplateItem(x.Trim(),true)).Where(x=>x.Name.Length>0).ToArray();settings=S.SaveConfiguredFolderPreferences(settings.Revision,automatic.IsChecked==true,template,byYear.IsChecked==true);feedback.Text="Folder preferences saved. Applies to future provisioning; existing files remain unchanged.";}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Folder settings not confirmed. Reopen this page before retrying.";}});buttons.Children.Add(save);
-  content.Children.Add(buttons);content.Children.Add(feedback);
-  panel.Children.Add(new Expander{Header="Project folder settings",Content=content,Margin=new Thickness(0,12,0,4)});
-  var adminFolders=new StackPanel{Margin=new Thickness(4)};
-  adminFolders.Children.Add(new TextBlock{Text="Administrative documents location (separate from engineering and backups)"});
-  var adminRoot=new TextBox{Text=settings.AdministrativeRoot??"",ToolTip="Existing empty protected local directory"};adminFolders.Children.Add(adminRoot);
-  var browseAdmin=new Button{Content="Browse...",HorizontalAlignment=HorizontalAlignment.Left};browseAdmin.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFolderDialog{Title="Select administrative documents directory"};if(picker.ShowDialog(this)==true)adminRoot.Text=picker.FolderName;};adminFolders.Children.Add(browseAdmin);
-  var autoAdmin=new CheckBox{Content="Automatically create administrative folders",IsChecked=settings.AutomaticAdministrativeFolders};adminFolders.Children.Add(autoAdmin);
-  adminFolders.Children.Add(new TextBlock{Text=@"Example: Administration\2026\26-0001 (proposal number). Awarded projects use that same administrative folder, even when their project number differs. Existing folder locations remain unchanged.",TextWrapping=TextWrapping.Wrap});
-  var adminStatus=new TextBlock{TextWrapping=TextWrapping.Wrap};var saveAdmin=new Button{Content="Save administrative folder settings",HorizontalAlignment=HorizontalAlignment.Left};
-  saveAdmin.Click+=(_,_)=>Run(()=>{try{settings=S.SaveAdministrativeFolderSettings(settings.Revision,adminRoot.Text,autoAdmin.IsChecked==true);adminRoot.Text=settings.AdministrativeRoot;adminStatus.Text="Administrative storage saved. Existing folders unchanged.";}catch(ArgumentException ex){adminStatus.Text=ex.Message;}catch(Exception){adminStatus.Text="Administrative settings not confirmed. Reopen before retrying.";}});adminFolders.Children.Add(saveAdmin);adminFolders.Children.Add(adminStatus);
-  panel.Children.Add(new Expander{Header="Administrative folder settings",Content=adminFolders,Margin=new Thickness(0,4,0,4)});
+  panel.Children.Add(new TextBlock{Text="Storage settings",FontSize=20,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,4)});
+  TextBox PathField(string label,string value){content.Children.Add(RequiredFields.Label(label));var row=new DockPanel();var field=new TextBox{Text=value,TextWrapping=TextWrapping.Wrap};var browse=new Button{Content="Browse..."};DockPanel.SetDock(browse,Dock.Right);row.Children.Add(browse);row.Children.Add(field);browse.Click+=(_,_)=>{var picker=new Microsoft.Win32.OpenFolderDialog{Title=label};if(picker.ShowDialog(this)==true)field.Text=picker.FolderName;};content.Children.Add(row);RequiredFields.Register(field,()=>!string.IsNullOrWhiteSpace(field.Text),"Enter "+label+".");return field;}
+  var currentRoot=PathField("Project files location",S.ReadConfiguredProjectRoot());
+  var adminRoot=PathField("Administrative documents location",settings.AdministrativeRoot??"");
+  var backupRoot=PathField("Backup location",backupSettings.Root);
+  var automatic=new CheckBox{Content="Automatically create engineering project folders",IsChecked=settings.Automatic};content.Children.Add(automatic);
+  var autoAdmin=new CheckBox{Content="Automatically create administrative folders",IsChecked=settings.AutomaticAdministrativeFolders};content.Children.Add(autoAdmin);
+  var byYear=new CheckBox{Content="Organize new project folders by year",IsChecked=settings.OrganizeByYear};content.Children.Add(byYear);
+  content.Children.Add(new TextBlock{Text="Existing project and administrative files and backup receipts stay in their original locations. New locations must be separate, dedicated and protected.",TextWrapping=TextWrapping.Wrap});
+  var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content="Save settings"};
+  save.Click+=(_,_)=>Run(()=>{try{if(!RequiredFields.CheckRegistered(feedback,content))return;if(MessageBox.Show(this,"Save these storage settings? Existing files will not be moved or deleted.","Storage settings",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;var saved=S.SaveUnifiedStorageSettings(settings.Revision,backupSettings.Revision,currentRoot.Text,adminRoot.Text,backupRoot.Text,automatic.IsChecked==true,autoAdmin.IsChecked==true,byYear.IsChecked==true,true);settings=saved.Folders;backupSettings=saved.Backup;currentRoot.Text=S.ReadConfiguredProjectRoot();adminRoot.Text=settings.AdministrativeRoot;backupRoot.Text=backupSettings.Root;feedback.Text="Storage settings saved. Refresh backup history to see the new location.";}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Settings save not confirmed. Reopen Company & backups before retrying.";save.IsEnabled=false;}});
+  content.Children.Add(save);content.Children.Add(feedback);panel.Children.Add(content);
+  var templatePanel=new StackPanel{Margin=new Thickness(4)};templatePanel.Children.Add(new TextBlock{Text="Preferred folder names — one per line. Existing folders remain unchanged.",TextWrapping=TextWrapping.Wrap});
+  var names=new TextBox{AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Height=170,Text=string.Join("\n",settings.Template.Where(x=>x.IncludedByDefault).Select(x=>x.Name))};templatePanel.Children.Add(names);
+  var templateFeedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var defaults=new Button{Content="Use suggested names"};defaults.Click+=(_,_)=>names.Text=string.Join("\n",ProjectFolderTemplate.Defaults.Where(x=>x.IncludedByDefault).Select(x=>x.Name));templatePanel.Children.Add(defaults);
+  var saveTemplate=new Button{Content="Save folder template"};saveTemplate.Click+=(_,_)=>Run(()=>{try{var template=names.Text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(n=>new ProjectFolderTemplateItem(n.Trim(),true)).Where(n=>n.Name.Length>0).ToArray();settings=S.SaveConfiguredFolderPreferences(settings.Revision,settings.Automatic,template,settings.OrganizeByYear);templateFeedback.Text="Folder template saved.";}catch(ArgumentException ex){templateFeedback.Text=ex.Message;}});templatePanel.Children.Add(saveTemplate);templatePanel.Children.Add(templateFeedback);panel.Children.Add(new Expander{Header="Folder template (optional)",Content=templatePanel});
   var library=new StackPanel{Margin=new Thickness(4)};
   library.Children.Add(new TextBlock{Text="Suggested phases and activities — one per line. These are optional choices, not automatically created tasks.",TextWrapping=TextWrapping.Wrap});
   TextBox ListField(string label,IEnumerable<string> values){library.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,8,0,2)});var field=new TextBox{AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Height=120,Text=string.Join("\n",values)};library.Children.Add(field);return field;}
@@ -298,25 +312,54 @@ public partial class MainWindow : Window
   if(!LeaveModule())return;
   var p=new StackPanel{Margin=new Thickness(4)};
   p.Children.Add(new TextBlock{Text="Company & backups",FontSize=28,FontWeight=FontWeights.SemiBold});
-  if(admin){var settings=S.ReadCompanySettings();p.Children.Add(new TextBlock{Text="Registered company name"});p.Children.Add(new TextBox{Text=settings.Name,IsReadOnly=true});p.Children.Add(new TextBlock{Text="Client number prefix"});p.Children.Add(new TextBox{Text=settings.ClientPrefix,IsReadOnly=true});var compliance=S.ReadFirmComplianceStatus();p.Children.Add(new TextBlock{Text="Conflict screening: "+compliance.Mode});p.Children.Add(new TextBlock{Text=$"{compliance.Source} (database schema {compliance.Schema})",TextWrapping=TextWrapping.Wrap});p.Children.Add(new TextBlock{Text="Identity, numbering and screening policy are established at company setup; changes require a reviewed procedure.",TextWrapping=TextWrapping.Wrap});}
+  if(admin){var settings=S.ReadCompanySettings();p.Children.Add(new TextBlock{Text="Registered company name"});p.Children.Add(new TextBox{Text=settings.Name,IsReadOnly=true});p.Children.Add(new TextBlock{Text="Client number prefix"});p.Children.Add(new TextBox{Text=settings.ClientPrefix,IsReadOnly=true});var compliance=S.ReadFirmComplianceStatus();p.Children.Add(new TextBlock{Text="Conflict screening: "+compliance.Mode});p.Children.Add(new TextBlock{Text=$"{compliance.Source} (database schema {compliance.Schema})",TextWrapping=TextWrapping.Wrap});p.Children.Add(new TextBlock{Text="Identity, numbering and screening policy are established at company setup; changes require a reviewed procedure.",TextWrapping=TextWrapping.Wrap});}if(admin&&S.SupportsDirectExpenses){var mileage=new Button{Content="Mileage reimbursement settings"};mileage.Click+=(_,_)=>Run(()=>new MileageRateWindow(S){Owner=this}.ShowDialog());p.Children.Add(mileage);}
   else p.Children.Add(new TextBlock{Text=S.FirmName(),TextWrapping=TextWrapping.Wrap});
-  if(admin&&S.IsProductionAcceptance)AddProjectFolderSettings(p);
+  if(admin&&recovery&&S.IsProductionAcceptance)AddProjectFolderSettings(p);
+  if(admin){var pay=new Button{Content="Pay period settings"};pay.Click+=(_,_)=>Run(()=>new PayPeriodSettingsWindow(S){Owner=this}.ShowDialog());p.Children.Add(pay);
+   var attendance=S.ReadAttendancePreference();var enabled=new CheckBox{Content="Enable optional clock in / clock out",IsChecked=attendance.Enabled};p.Children.Add(enabled);p.Children.Add(new TextBlock{Text="Employees may use attendance tracking if enabled. Manual timesheets remain available; only authorized managers can correct attendance.",TextWrapping=TextWrapping.Wrap});var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content="Save attendance preference"};save.Click+=(_,_)=>Run(()=>{try{attendance=S.SaveAttendancePreference(attendance.Revision,enabled.IsChecked==true);feedback.Text="Attendance preference saved.";}catch(ArgumentException ex){feedback.Text=ex.Message;}});p.Children.Add(save);p.Children.Add(feedback);}
+
   if(recovery)
   {
    p.Children.Add(new TextBlock{Text="Backups",FontSize=20,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,16,0,4)});
    if(S.IsProductionAcceptance)
    {
-    p.Children.Add(new TextBlock{Text="Managed backups run daily while an authorized backup user is signed in. Automatic retention keeps seven daily and four weekly recovery points; manual and older unclassified backups are retained. Keep an independent protected copy on another drive. Recovery copies never replace the active database.",TextWrapping=TextWrapping.Wrap});
+    p.Children.Add(new TextBlock{Text="Choose when to back up and how many recent automatic backups to keep. Backups currently require an authorized idle signed-in session; the application checks about every 15 minutes. Manual backups are kept separately. Database backups do not include external project and administrative files.",TextWrapping=TextWrapping.Wrap});
+    var backupLocation=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,2)};p.Children.Add(backupLocation);
+    BackupDestinationSettings? destinationSettings=null;
+    var backupTiming=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,8)};p.Children.Add(backupTiming);
     var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)};
     var history=new DataGrid{AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,Height=210,SelectionMode=DataGridSelectionMode.Single};
-    history.Columns.Add(new DataGridTextColumn{Header="Created (UTC)",Binding=new System.Windows.Data.Binding("CreatedUtc"){StringFormat="g"},Width=150});
+    history.Columns.Add(new DataGridTextColumn{Header="Created (local)",Binding=LocalTimestampConverter.Bind("CreatedUtc"),Width=220});
     history.Columns.Add(new DataGridTextColumn{Header="Backup file",Binding=new System.Windows.Data.Binding("FileName"),Width=new DataGridLength(1,DataGridLengthUnitType.Star),MinWidth=200});
     history.Columns.Add(new DataGridCheckBoxColumn{Header="Automatic",Binding=new System.Windows.Data.Binding("Automatic"),Width=85});
     history.Columns.Add(new DataGridTextColumn{Header="Status",Binding=new System.Windows.Data.Binding("RetirementState"),Width=145});
+    history.Columns.Add(new DataGridTextColumn{Header="Original location",Binding=new System.Windows.Data.Binding("DestinationRoot"){TargetNullValue="Original configured location"},Width=200});
     var bar=new WrapPanel();var restore=new Button{Content="Verify selected backup",IsEnabled=false};
-    void LoadHistory(){history.ItemsSource=null;restore.IsEnabled=false;try{history.ItemsSource=S.ReadManagedBackupHistory();}catch(Exception){feedback.Text="Backup history unavailable; review storage or access.";}}
-    var backup=new Button{Content="Backup now"};backup.Click+=(_,_)=>Run(()=>{try{var saved=S.CreateManagedBackup();feedback.Text="Backup saved and verified: "+saved.FileName;BackupHealth.Text="Backup verified "+saved.CreatedUtc.ToLocalTime().ToString("g");BackupHealth.Visibility=Visibility.Visible;LoadHistory();}catch(Exception){feedback.Text="Backup not confirmed. Check storage and history before retrying.";BackupHealth.Text="Backup needs attention";BackupHealth.Visibility=Visibility.Visible;}});bar.Children.Add(backup);
+    void LoadHistory()
+    {
+     history.ItemsSource=null;restore.IsEnabled=false;backupLocation.Text="Backup location unavailable.";backupTiming.Text="Backup timing unavailable.";
+     destinationSettings=null;try{destinationSettings=S.ReadBackupDestinationSettings();backupLocation.Text="Backup location: "+S.ReadManagedBackupDestination();}catch(Exception){backupLocation.Text="Backup location unavailable or requires permission/storage review. An administrator can select a new location.";}
+     try
+     {
+      var records=S.ReadManagedBackupHistory();history.ItemsSource=records;
+      var latest=records.FirstOrDefault(x=>x.RetirementState=="Active"&&destinationSettings!=null&&(x.DestinationRoot==destinationSettings.Root||x.DestinationRoot==null&&destinationSettings.Revision==0));
+      var policy=S.ReadManagedBackupSchedule();var now=DateTimeOffset.UtcNow;
+      var lastText=latest==null?"No active backup recorded at current location.":"Last backup recorded at current location: "+LocalTimestampConverter.Display(latest.CreatedUtc);
+      if(policy.Revision==0)
+       backupTiming.Text=lastText+"\nExisting daily backup policy remains active until new settings are saved.";
+      else if(!policy.Schedule.Enabled)backupTiming.Text=lastText+"\nAutomatic backups are off.";
+      else
+      {
+       var due=policy.Schedule.LatestDue(now,policy.EffectiveUtc,TimeZoneInfo.Local);
+       var next=policy.Schedule.NextSlot(now,TimeZoneInfo.Local);
+       backupTiming.Text=lastText+"\nNext scheduled backup: "+LocalTimestampConverter.Display(next)+"\nKeep last "+policy.Schedule.KeepCount+" automatic backups.";
+       if(due.HasValue&&(latest==null||latest.CreatedUtc<due.Value))backupTiming.Text+="\nA scheduled backup is due; awaiting an available authorized session.";
+      }
+     }catch(Exception){feedback.Text="Backup history unavailable; review storage or access.";}
+    }
+    var backup=new Button{Content="Backup now"};backup.Click+=(_,_)=>Run(()=>{try{var saved=S.CreateManagedBackup();feedback.Text="Backup saved and verified: "+saved.FileName;BackupHealth.Text="Backup verified "+LocalTimestampConverter.Display(saved.CreatedUtc);BackupHealth.Visibility=Visibility.Visible;LoadHistory();}catch(Exception){feedback.Text="Backup not confirmed. Check storage and history before retrying.";BackupHealth.Text="Backup needs attention";BackupHealth.Visibility=Visibility.Visible;}});bar.Children.Add(backup);
     var refresh=new Button{Content="Refresh history"};refresh.Click+=(_,_)=>Run(LoadHistory);bar.Children.Add(refresh);
+    if(admin){var schedule=new Button{Content="Backup settings"};schedule.Click+=(_,_)=>Run(()=>{new BackupScheduleWindow(S){Owner=this}.ShowDialog();LoadHistory();});bar.Children.Add(schedule);}
     if(admin){history.SelectionChanged+=(_,_)=>restore.IsEnabled=history.SelectedItem is ManagedBackupReceipt selected&&selected.RetirementState=="Active";restore.Click+=(_,_)=>Run(()=>{if(history.SelectedItem is not ManagedBackupReceipt selected)return;if(MessageBox.Show(this,"Verify this backup into a new separate file? The active database will not be replaced.","Verify recovery",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;try{var result=S.VerifyManagedBackup(selected.FileName);feedback.Text=$"Isolated restore verified. Clients: {result.Clients}; projects: {result.Projects}. Active database unchanged. Saved: {result.Path}"+(result.WorkflowPreferencesPath==null?" — Older backup; company settings bundle unavailable.":" — Company settings bundle verified: "+result.WorkflowPreferencesPath);}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Restore not confirmed. Review the selected backup.";}});bar.Children.Add(restore);var external=new Button{Content="Verify other backup (advanced)"};external.Click+=(_,_)=>Run(()=>RestoreBackup(this));bar.Children.Add(external);}
     p.Children.Add(bar);p.Children.Add(history);p.Children.Add(feedback);LoadHistory();
    }
@@ -334,8 +377,8 @@ public partial class MainWindow : Window
   var open=new Microsoft.Win32.OpenFileDialog{Title="Select trusted recovery copy",Filter="Recovery copy (*.db)|*.db",CheckFileExists=true};if(open.ShowDialog(owner)!=true)return;
   var w=new Window{Owner=owner,Title="Restore to separate file",Width=570,Height=300,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(16)};
   p.Children.Add(new TextBlock{Text="Enter the SHA-256 recorded when this recovery copy was made, from a trusted separate record. This never replaces the active database. Accounting credentials remain absent and posting held.",TextWrapping=TextWrapping.Wrap});
-  p.Children.Add(new TextBlock{Text="Original verification hash (SHA-256)"});var hash=new TextBox{MaxLength=64};p.Children.Add(hash);var b=new Button{Content="Choose new destination and verify"};p.Children.Add(b);w.Content=p;
-  b.Click+=(_,_)=>{try{var save=new Microsoft.Win32.SaveFileDialog{Title="New isolated restored database",Filter="SQLite database (*.db)|*.db",DefaultExt=".db",FileName="CRC-isolated-restore.db",AddExtension=true,OverwritePrompt=true};if(!S.IsProductionAcceptance&&save.ShowDialog(w)!=true)return;
+  var hash=new TextBox{MaxLength=64};RequiredFields.Add(p,"Original verification hash (SHA-256)",hash,true,()=>hash.Text.Trim().Length==64&&hash.Text.Trim().All(Uri.IsHexDigit));var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var b=new Button{Content="Choose new destination and verify"};p.Children.Add(b);w.Content=p;
+  b.Click+=(_,_)=>{try{if(!RequiredFields.CheckRegistered(feedback,p))return;var save=new Microsoft.Win32.SaveFileDialog{Title="New isolated restored database",Filter="SQLite database (*.db)|*.db",DefaultExt=".db",FileName="CRC-isolated-restore.db",AddExtension=true,OverwritePrompt=true};if(!S.IsProductionAcceptance&&save.ShowDialog(w)!=true)return;
    var result=S.IsProductionAcceptance?S.VerifyConfiguredAcceptanceBackup(open.FileName,hash.Text.Trim()):S.RestoreRecoveryCopyToNewFile(open.FileName,hash.Text.Trim(),save.FileName);
    MessageBox.Show(w,$"Isolated restore verified.\nClients: {result.Clients}; projects: {result.Projects}; historical projects: {result.HistoricalProjects}; document copies: {result.Documents}\nSHA-256: {result.Sha256}\nCurrent database remains unchanged.","Recovery",MessageBoxButton.OK,MessageBoxImage.Information);w.DialogResult=true;
   }catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Restore failed; no success assumed.");}};
@@ -345,7 +388,7 @@ public partial class MainWindow : Window
  {
   if(!S.Can("Administration.RecoveryCopy"))throw new UnauthorizedAccessException();
   if(MessageBox.Show(owner,"This confidential backup contains firm records, password hashes and documents. Save only to protected local storage. Accounting credentials are removed. The active database remains unchanged.","Create backup",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
-  var dialog=new Microsoft.Win32.SaveFileDialog{Title="Save confidential recovery copy",Filter="SQLite recovery copy (*.db)|*.db",FileName="CRC-recovery-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+".db",AddExtension=true,DefaultExt=".db",OverwritePrompt=true};
+  var dialog=new Microsoft.Win32.SaveFileDialog{Title="Save confidential recovery copy",Filter="SQLite recovery copy (*.db)|*.db",FileName="CRC-recovery-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".db",AddExtension=true,DefaultExt=".db",OverwritePrompt=true};
   if(!S.IsProductionAcceptance&&dialog.ShowDialog(owner)!=true)return;
   var result=S.IsProductionAcceptance?S.CreateConfiguredAcceptanceBackup():S.CreateRecoveryCopy(dialog.FileName);
   var receipt=new Window{Owner=owner,Title="Backup verified",Width=620,Height=340,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(18)};
@@ -358,7 +401,7 @@ public partial class MainWindow : Window
   if(!CheckSession())return;
   DashboardPanel.Visibility=CrmPanel.Visibility=Visibility.Collapsed;ModuleHost.Content=page;ModuleHost.Visibility=Visibility.Visible;
  }
- void Reports_Click(object sender,RoutedEventArgs e)=>Run(()=>{var access=S.ReadProjectReportAccess();if(!access.Operations&&!access.Financial)throw new UnauthorizedAccessException();ShowModulePage(()=>new ProjectReportsPage(S,this));});
+ void Reports_Click(object sender,RoutedEventArgs e)=>Run(()=>{var access=S.ReadProjectReportAccess();if(!access.Operations&&!access.Financial&&!S.CanReadEmployeeTimeReport())throw new UnauthorizedAccessException();ShowModulePage(()=>new ProjectReportsPage(S,this));});
  void Invoice_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Billing.Invoices.View")&&!S.Can("Billing.Rates"))throw new UnauthorizedAccessException();ShowModulePage(()=>new InvoicePreparationPage(S,this));});
  void Review_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Work.Review")&&!S.Can("Billing.Classify"))throw new UnauthorizedAccessException();ShowModulePage(()=>new WorkReviewPage(S,this));});
  void ShowSchedule(bool own)
@@ -371,6 +414,25 @@ public partial class MainWindow : Window
  }
  void Work_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowSchedule(true));
  void Schedule_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowSchedule(false));
+ DateTimeOffset nextRequestRefresh=DateTimeOffset.MinValue;
+ void RefreshEmployeeRequestAlerts()
+ {
+  nextRequestRefresh=DateTimeOffset.UtcNow.AddMinutes(1);
+  EmployeeRequestsText.Text="";EmployeeRequestsPanel.Visibility=Visibility.Collapsed;EmployeeRequestsNav.IsEnabled=false;EmployeeRequestsNav.Content="Pending requests";
+  if(!authenticated)return;
+  try
+  {
+   if(!S.Can("Administration.Manage")||!S.Can("Employees.View")||!S.Can("Employees.Edit"))return;
+   EmployeeRequestsNav.IsEnabled=true;
+   var requests=S.ReadPendingEmployeeRequests();
+   EmployeeRequestsNav.Content=requests.Count==0?"Pending requests":$"Pending requests ({requests.Count})";
+   EmployeeRequestsText.Text=requests.Count==0?"No outstanding requests.":$"{requests.Count} outstanding employee requests require review.";
+   EmployeeRequestsPanel.Visibility=Visibility.Visible;
+  }
+  catch(UnauthorizedAccessException){}
+  catch(Exception){if(authenticated){EmployeeRequestsNav.Content="Pending requests (check)";EmployeeRequestsText.Text="Request status unavailable. Open the inbox to refresh.";EmployeeRequestsPanel.Visibility=Visibility.Visible;}}
+ }
+ void EmployeeRequests_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Administration.Manage")||!S.Can("Employees.View")||!S.Can("Employees.Edit"))throw new UnauthorizedAccessException();new EmployeeRequestInboxWindow(S){Owner=this}.ShowDialog();RefreshEmployeeRequestAlerts();});
  void RefreshLicenseReminders()
  {
   LicenseReminderText.Text="";LicenseReminderPanel.Visibility=Visibility.Collapsed;
@@ -384,11 +446,32 @@ public partial class MainWindow : Window
  }
  void LicenseReminder_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Employees.View"))throw new UnauthorizedAccessException();new LicenseExpiryWindow(S){Owner=this}.ShowDialog();RefreshLicenseReminders();});
  void Staff_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Administration.Manage")&&!S.Can("Employees.View"))throw new UnauthorizedAccessException();ShowModulePage(()=>new StaffPage(S,this));});
+ internal Action<Window>? ExercisePasswordChangeForm { get; set; }
  void RequiredPassword_Click(object sender,RoutedEventArgs e)
  {
-  if(setup||authenticated||locking||lockFault||operationDepth!=0)return;var w=new Window{Owner=this,Title="Change temporary password",Width=440,Height=290,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(18)};p.Children.Add(new TextBlock{Text="Enter current temporary password on the sign-in screen first. Choose a different permanent password." ,TextWrapping=TextWrapping.Wrap});var next=new PasswordBox{MaxLength=256};var confirm=new PasswordBox{MaxLength=256};p.Children.Add(new TextBlock{Text="New password (14–256 characters)"});p.Children.Add(next);p.Children.Add(new TextBlock{Text="Confirm"});p.Children.Add(confirm);var b=new Button{Content="Change password"};p.Children.Add(b);w.Content=p;
-  b.Click+=(_,_)=>{try{if(next.Password!=confirm.Password)throw new ArgumentException("Passwords do not match.");if(S.ChangeRequiredPassword(Username.Text,Password.Password,next.Password)){w.DialogResult=true;}else MessageBox.Show(w,"Password change unsuccessful. Verify temporary credentials or try later.");}catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(Exception){MessageBox.Show(w,"Password change failed.");}finally{next.Clear();confirm.Clear();}};
-  if(w.ShowDialog()==true)LoginMessage.Text="Password changed. Sign in with your new password.";Password.Clear();
+  if(setup||authenticated||locking||lockFault||operationDepth!=0)return;
+  // Compatibility entry point; use the same normal authentication route.
+  Login_Click(sender,e);
+ }
+ void ShowRequiredPasswordChange(string username,string temporary)
+ {
+  var w=new Window{Title="Set your new password",Width=490,Height=400,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+  if(ExercisePasswordChangeForm==null)w.Owner=this;
+  var p=new StackPanel{Margin=new Thickness(18)};
+  p.Children.Add(new TextBlock{Text="First sign-in — choose a new password",FontSize=20,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
+  p.Children.Add(new TextBlock{Text="Your temporary credentials were accepted. Choose a different password of 14–256 characters.",TextWrapping=TextWrapping.Wrap});
+  var next=new PasswordBox{MaxLength=256};var confirm=new PasswordBox{MaxLength=256};
+  RequiredFields.Add(p,"New password",next,true,()=>next.Password.Length>=14&&next.Password!=temporary);RequiredFields.Add(p,"Confirm password",confirm,true,()=>confirm.Password.Length>0&&confirm.Password==next.Password);next.PasswordChanged+=(_,_)=>RequiredFields.Recheck(confirm);
+  var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);
+  var b=new Button{Content="Change password"};p.Children.Add(b);var cancel=new Button{Content="Cancel",IsCancel=true};p.Children.Add(cancel);w.Content=new ScrollViewer{Content=p};
+  bool changed=false;
+  b.Click+=(_,_)=>{try{if(!RequiredFields.Check(feedback,(next,next.Password.Length>=14&&next.Password!=temporary,"Choose a different password of at least 14 characters."),(confirm,confirm.Password.Length>0&&next.Password==confirm.Password,"Confirm the new password.")))return;
+   if(!S.ChangeRequiredPassword(username,temporary,next.Password)){feedback.Text="Password change unsuccessful. Sign in again with current credentials or contact your administrator.";b.IsEnabled=false;return;}
+   changed=true;if(ExercisePasswordChangeForm==null)w.DialogResult=true;
+  }catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Password change not confirmed. Sign in again.";b.IsEnabled=false;}};
+  try{if(ExercisePasswordChangeForm==null)w.ShowDialog();else ExercisePasswordChangeForm(w);}
+  finally{next.Clear();confirm.Clear();Password.Clear();}
+  LoginMessage.Text=changed?"Password changed. Sign in with your new password.":"Sign in with your current credentials to continue.";
  }
  void Engagement_Click(object sender,RoutedEventArgs e)=>Run(()=>{
   if(!S.Can("Clients.View")||(!S.Can("Engagements.View")&&!S.Can("Projects.View")))throw new UnauthorizedAccessException();
@@ -412,5 +495,26 @@ public partial class MainWindow : Window
  void NewContact_Click(object sender,RoutedEventArgs e)=>Run(()=>EditContact(null));
  void EditContact_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(ContactGrid.SelectedItem is Contact x)EditContact(x);});
  void EditContact(Contact? x){if(ClientGrid.SelectedItem is not Client client)return;if(!S.Can("Contacts.Edit"))throw new UnauthorizedAccessException();var fields=new (string,string)[]{("First name",x?.First??""),("Last name",x?.Last??""),("Title",x?.Title??""),("Email",x?.Email??""),("Phone",x?.Phone??""),("Primary (Yes / No)",x?.Primary==true?"Yes":"No")};if(EditDialog("Contact · "+client.DisplayName,fields,v=>{if(!string.Equals(v[5],"Yes",StringComparison.OrdinalIgnoreCase)&&!string.Equals(v[5],"No",StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Enter Yes or No for Primary.");S.SaveContact(new Contact(x?.Id??0,client.Id,v[0],v[1],v[2],v[3],v[4],string.Equals(v[5],"Yes",StringComparison.OrdinalIgnoreCase)));}))UpdateContacts();}
- bool EditDialog(string title,(string Label,string Value)[] fields,Action<string[]> save){var dialog=new Window{Owner=this,Title=title,Width=480,Height=Math.Min(710,150+fields.Length*64),WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false,Background=System.Windows.Media.Brushes.White};var panel=new DockPanel{Margin=new Thickness(20)};var footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};DockPanel.SetDock(footer,Dock.Bottom);var ok=new Button{Content="Save",IsDefault=true};var cancel=new Button{Content="Cancel",IsCancel=true};footer.Children.Add(ok);footer.Children.Add(cancel);panel.Children.Add(footer);var stack=new StackPanel();var getters=new List<Func<string>>();foreach(var (label,value) in fields){stack.Children.Add(new TextBlock{Text=label});string[]? choices=label=="Client type"?PracticeManager.Core.Validation.ClientTypes.ToArray():label.StartsWith("Status (")?new[]{"Active","Inactive"}:label.StartsWith("Primary (")?new[]{"Yes","No"}:null;if(choices!=null){var combo=new ComboBox{ItemsSource=choices,SelectedItem=value,Margin=new Thickness(0,3,0,8),Padding=new Thickness(7)};getters.Add(()=>combo.SelectedItem as string??"");stack.Children.Add(combo);}else{var isPhone=label=="Phone";var box=new TextBox{Text=isPhone?PracticeManager.Core.Validation.PhoneForDisplay(value):value};if(isPhone){box.MaxLength=40;box.ToolTip="10 digits, optional +1; format (XXX)XXX-XXXX";box.LostFocus+=(_,_)=>{box.Text=PracticeManager.Core.Validation.PhoneForDisplay(box.Text);};}getters.Add(()=>isPhone?PracticeManager.Core.Validation.Phone(box.Text):box.Text);stack.Children.Add(box);}}panel.Children.Add(new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});dialog.Content=panel;ok.Click+=(_,_)=>{try{save(getters.Select(g=>g()).ToArray());dialog.DialogResult=true;}catch(ArgumentException ex){MessageBox.Show(dialog,ex.Message,"Check entry");}catch(UnauthorizedAccessException){MessageBox.Show(dialog,"Permission denied.");}catch(Exception){MessageBox.Show(dialog,"Operation failed; refresh the register before retrying.");}};return dialog.ShowDialog()==true;}
+ bool EditDialog(string title,(string Label,string Value)[] fields,Action<string[]> save)
+ {
+  var dialog=new Window{Owner=this,Title=title,Width=480,Height=Math.Min(710,150+fields.Length*64),WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false,Background=System.Windows.Media.Brushes.White};
+  var panel=new DockPanel{Margin=new Thickness(20)};var footer=new StackPanel();var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap,Foreground=System.Windows.Media.Brushes.Firebrick};footer.Children.Add(feedback);
+  var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};var ok=new Button{Content="Save",IsDefault=true};buttons.Children.Add(ok);buttons.Children.Add(new Button{Content="Cancel",IsCancel=true});footer.Children.Add(buttons);DockPanel.SetDock(footer,Dock.Bottom);panel.Children.Add(footer);
+  var stack=new StackPanel();var getters=new List<Func<string>>();var names=new List<TextBox>();bool client=fields.Any(x=>x.Label=="Company");
+  foreach(var (label,value) in fields)
+  {
+   string[]? choices=label=="Client type"?PracticeManager.Core.Validation.ClientTypes.ToArray():label.StartsWith("Status (")?new[]{"Active","Inactive"}:label.StartsWith("Primary (")?new[]{"Yes","No"}:null;
+   if(choices!=null){var combo=new ComboBox{ItemsSource=choices,SelectedItem=value,Margin=new Thickness(0,3,0,8),Padding=new Thickness(7)};getters.Add(()=>combo.SelectedItem as string??"");RequiredFields.Add(stack,label,combo);continue;}
+   var isPhone=label=="Phone";var box=new TextBox{Text=isPhone?PracticeManager.Core.Validation.PhoneForDisplay(value):value};bool nameField=label is "Company" or "First name" or "Last name";
+   if(nameField){if(names.Count==0){var heading=RequiredFields.Label(client?"Client name (at least one of the following)":"Contact name (at least one of the following)");heading.FontWeight=FontWeights.SemiBold;stack.Children.Add(heading);}names.Add(box);}
+   RequiredFields.Add(stack,label,box,false);
+   if(isPhone){box.MaxLength=40;box.ToolTip="10 digits, optional +1; format (XXX)XXX-XXXX";box.LostFocus+=(_,_)=>{box.Text=PracticeManager.Core.Validation.PhoneForDisplay(box.Text);};RequiredFields.Register(box,()=>{try{_=PracticeManager.Core.Validation.Phone(box.Text);return true;}catch(ArgumentException){return false;}},"Enter a valid phone number or leave it blank.");}
+   getters.Add(()=>isPhone?PracticeManager.Core.Validation.Phone(box.Text):box.Text);
+  }
+  bool HasName()=>names.Any(n=>!string.IsNullOrWhiteSpace(n.Text));
+  foreach(var n in names){RequiredFields.Register(n,HasName,client?"Enter a company or person name.":"Enter a first or last name.");n.TextChanged+=(_,_)=>{foreach(var other in names)RequiredFields.Recheck(other);};}
+  panel.Children.Add(new ScrollViewer{Content=stack,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});dialog.Content=panel;
+  ok.Click+=(_,_)=>{try{if(!RequiredFields.CheckRegistered(feedback,stack))return;feedback.Text="";save(getters.Select(g=>g()).ToArray());dialog.DialogResult=true;}catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Permission denied.";}catch(Exception){feedback.Text="Operation failed; refresh the register before retrying.";ok.IsEnabled=false;}};
+  return dialog.ShowDialog()==true;
+ }
 }

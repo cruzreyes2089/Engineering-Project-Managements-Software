@@ -20,13 +20,13 @@ internal sealed class ProjectPartiesWindow:Window
  void Register()
  {
   var w=new Window{Owner=this,Title="Register project party",Width=610,Height=490,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(16)};
-  var clients=new ComboBox{ItemsSource=service.SearchClients("").Where(c=>c.Status=="Active").ToArray(),DisplayMemberPath="DisplayName"};p.Children.Add(new TextBlock{Text="Active CRM party"});p.Children.Add(clients);
-  var contacts=new ComboBox{DisplayMemberPath="Name"};p.Children.Add(new TextBlock{Text="Optional contact (leave unselected for organization)"});p.Children.Add(contacts);
-  var role=new ComboBox{ItemsSource=LocalPractice.ProjectPartyRoles};p.Children.Add(new TextBlock{Text="Project role"});p.Children.Add(role);
-  var note=new TextBox{MaxLength=1000,AcceptsReturn=true,Height=90,TextWrapping=TextWrapping.Wrap};p.Children.Add(new TextBlock{Text="Evidence of participation"});p.Children.Add(note);var confirm=new CheckBox{Content="I verified this party and role for the selected project."};p.Children.Add(confirm);
+  var clients=new ComboBox{ItemsSource=service.SearchClients("").Where(c=>c.Status=="Active").ToArray(),DisplayMemberPath="DisplayName"};RequiredFields.Add(p,"Active CRM party",clients);
+  var contacts=new ComboBox{DisplayMemberPath="Name"};RequiredFields.Add(p,"Optional contact (leave unselected for organization)",contacts,false);
+  var role=new ComboBox{ItemsSource=LocalPractice.ProjectPartyRoles};RequiredFields.Add(p,"Project role",role);
+  var note=new TextBox{MaxLength=1000,AcceptsReturn=true,Height=90,TextWrapping=TextWrapping.Wrap};RequiredFields.Add(p,"Evidence of participation",note);var confirm=new CheckBox{Content="I verified this party and role for the selected project."};RequiredFields.Add(p,"Verification",confirm);var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);
   var save=new Button{Content="Register party"};p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
   clients.SelectionChanged+=(_,_)=>{contacts.ItemsSource=null;if(clients.SelectedItem is Client c){try{contacts.ItemsSource=service.Contacts(c.Id);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Contact lookup unavailable.");}}};
-  save.Click+=(_,_)=>{try{if(clients.SelectedItem is not Client c||role.SelectedItem is not string r)throw new ArgumentException("Select party and role.");service.RegisterProjectParty(project,c.Id,(contacts.SelectedItem as Contact)?.Id,r,note.Text,confirm.IsChecked==true);w.DialogResult=true;}catch(ArgumentException e){MessageBox.Show(w,e.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Party registration unavailable; refresh before retrying.");}};
+  save.Click+=(_,_)=>{try{if(!RequiredFields.CheckRegistered(feedback,p))return;if(clients.SelectedItem is not Client c||role.SelectedItem is not string r)throw new ArgumentException("Select party and role.");service.RegisterProjectParty(project,c.Id,(contacts.SelectedItem as Contact)?.Id,r,note.Text,confirm.IsChecked==true);w.DialogResult=true;}catch(ArgumentException e){MessageBox.Show(w,e.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Party registration unavailable; refresh before retrying.");}};
   if(w.ShowDialog()==true)Refresh();
  }
  void Retire(){if(grid.SelectedItem is not ProjectParty p||p.State!="Active")throw new ArgumentException("Select an active party.");var note=WorkWindowFields.Note(this,"Retire project party");if(note==null)return;var result=service.RetireProjectParty(project,p.Id,note,true);Refresh();status.Text=result;}

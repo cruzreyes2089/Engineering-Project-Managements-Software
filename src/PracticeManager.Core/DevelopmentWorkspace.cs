@@ -10,6 +10,7 @@ public sealed record DevelopmentWorkspace(string DatabasePath,string? Acceptance
  public bool IsAcceptance=>AcceptanceId!=null;
  public bool IsBudgetAcceptance{get;init;}
  public bool IsDocumentAcceptance{get;init;}
+ public bool IsIntegratedAcceptance{get;init;}
  static string ProtectedDirectory(string path,bool create)
  {
   var full=create?WorkspaceConfidentiality.EnsureWorkspaceDirectory(path):LocalStoragePath.DirectoryPath(path);
@@ -35,7 +36,7 @@ public sealed record DevelopmentWorkspace(string DatabasePath,string? Acceptance
   var root=LocalStoragePath.DirectoryPath(localAppData);
   DevelopmentWorkspace current;
   if(IsAcceptance){
-   var mode=IsDocumentAcceptance?"--document-acceptance-session":IsBudgetAcceptance?"--budget-acceptance-session":"--acceptance-session";
+   var mode=IsIntegratedAcceptance?"--integrated-acceptance-session":IsDocumentAcceptance?"--document-acceptance-session":IsBudgetAcceptance?"--budget-acceptance-session":"--acceptance-session";
    current=Resolve(root,new[]{mode,AcceptanceId!});
   }else{
    var dev=ProtectedDirectory(Path.Combine(root,"CRC Practice Manager DEV"),false);
@@ -64,15 +65,16 @@ public sealed record DevelopmentWorkspace(string DatabasePath,string? Acceptance
   }
   var budget=arguments.Count>0&&arguments[0] is "--budget-acceptance-new" or "--budget-acceptance-session";
   var document=arguments.Count>0&&arguments[0] is "--document-acceptance-new" or "--document-acceptance-session";
-  var create=arguments.Count==1&&(arguments[0]=="--acceptance-new"||arguments[0]=="--budget-acceptance-new"||arguments[0]=="--document-acceptance-new");
-  var reopen=arguments.Count==2&&(arguments[0]=="--acceptance-session"||arguments[0]=="--budget-acceptance-session"||arguments[0]=="--document-acceptance-session");
+  var integrated=arguments.Count>0&&arguments[0] is "--integrated-acceptance-new" or "--integrated-acceptance-session";
+  var create=arguments.Count==1&&(arguments[0]=="--acceptance-new"||arguments[0]=="--budget-acceptance-new"||arguments[0]=="--document-acceptance-new"||arguments[0]=="--integrated-acceptance-new");
+  var reopen=arguments.Count==2&&(arguments[0]=="--acceptance-session"||arguments[0]=="--budget-acceptance-session"||arguments[0]=="--document-acceptance-session"||arguments[0]=="--integrated-acceptance-session");
   if(!create&&!reopen)throw new ArgumentException("Unsupported startup arguments. No default workspace opened.");
   var id=create?Guid.NewGuid().ToString("N"):arguments[1];
   if(!Guid.TryParseExact(id,"N",out var parsed)||parsed==Guid.Empty||parsed.ToString("N")!=id)throw new ArgumentException("Exact lowercase acceptance session ID required.");
-  var acceptanceRoot=Path.Combine(root,document?"CRC Practice Manager DOCUMENT ACCEPTANCE":budget?"CRC Practice Manager BUDGET ACCEPTANCE":"CRC Practice Manager ACCEPTANCE");
+  var acceptanceRoot=Path.Combine(root,integrated?"CRC Practice Manager INTEGRATED ACCEPTANCE":document?"CRC Practice Manager DOCUMENT ACCEPTANCE":budget?"CRC Practice Manager BUDGET ACCEPTANCE":"CRC Practice Manager ACCEPTANCE");
   var folder=Path.Combine(acceptanceRoot,id);
-  var marker=Path.Combine(folder,document?"document-acceptance-session.txt":budget?"budget-acceptance-session.txt":MarkerName);
-  var db=Path.Combine(folder,document?"practice-document-acceptance.db":budget?"practice-budget-acceptance.db":DatabaseName);
+  var marker=Path.Combine(folder,integrated?"integrated-acceptance-session.txt":document?"document-acceptance-session.txt":budget?"budget-acceptance-session.txt":MarkerName);
+  var db=Path.Combine(folder,integrated?"practice-integrated-acceptance.db":document?"practice-document-acceptance.db":budget?"practice-budget-acceptance.db":DatabaseName);
   if(create)
   {
    ProtectedDirectory(acceptanceRoot,true);
@@ -90,6 +92,6 @@ public sealed record DevelopmentWorkspace(string DatabasePath,string? Acceptance
    var bytes=new byte[32];stream.ReadExactly(bytes);
    if(Encoding.ASCII.GetString(bytes)!=id)throw new ArgumentException("Acceptance session marker mismatch.");
   }
-  return new DevelopmentWorkspace(db,id){IsBudgetAcceptance=budget,IsDocumentAcceptance=document};
+  return new DevelopmentWorkspace(db,id){IsBudgetAcceptance=budget,IsDocumentAcceptance=document,IsIntegratedAcceptance=integrated};
  }
 }

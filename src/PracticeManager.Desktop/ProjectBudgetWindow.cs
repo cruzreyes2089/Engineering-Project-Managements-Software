@@ -24,7 +24,7 @@ internal sealed class ProjectBudgetWindow:Window
  static DataGrid Grid()=>new(){AutoGenerateColumns=false,IsReadOnly=true,CanUserAddRows=false,CanUserDeleteRows=false};
  static void Columns(DataGrid grid,params (string Header,string Binding)[] columns)
  {
-  foreach(var (header,path) in columns)grid.Columns.Add(new DataGridTextColumn{Header=header,Binding=new Binding(path),Width=DataGridLength.Auto});
+  foreach(var (header,path) in columns)grid.Columns.Add(new DataGridTextColumn{Header=LocalTimestampConverter.Header(header),Binding=LocalTimestampConverter.IsTimestamp(path)?LocalTimestampConverter.Bind(path):new Binding(path),Width=DataGridLength.Auto});
  }
  static TextBlock Label(string text)=>new(){Text=text,TextWrapping=TextWrapping.Wrap};
  static string Hours(long value)=>$"{value/60m:0.00} h";
@@ -41,12 +41,12 @@ internal sealed class ProjectBudgetWindow:Window
   Columns(budgets,("Revision","Model.Revision"),("Budget min","Model.Minutes"),("Category","Model.Kind"),("Reason","Model.Reason"),("Actor ID","Actor"),("Recorded UTC","Utc"));
   Columns(forecasts,("Forecast","Sequence"),("First budget min","Model.FirstBudgetMinutes"),("Applicable budget min","Model.CurrentBudgetMinutes"),("Forecast min","Model.TotalForecastMinutes"),("Variance current min","Model.VarianceFromCurrentMinutes"),("Variance first min","Model.VarianceFromFirstMinutes"),("Reason","Reason"),("Actor ID","Actor"),("Recorded UTC","Utc"));
   var budgetPanel=new DockPanel();var budgetInputs=new StackPanel{Margin=new Thickness(0,8,0,0)};
-  var row=new WrapPanel();row.Children.Add(Label("Budget minutes:"));row.Children.Add(minutes);row.Children.Add(Label("Review category:"));row.Children.Add(kind);
-  budgetInputs.Children.Add(row);budgetInputs.Children.Add(Label("Reason:"));budgetInputs.Children.Add(reason);budgetInputs.Children.Add(recordBudget);
+  var row=new WrapPanel();RequiredFields.Add(row,"Budget minutes",minutes,true,()=>long.TryParse(minutes.Text,NumberStyles.None,CultureInfo.InvariantCulture,out _));RequiredFields.Add(row,"Review category",kind);
+  budgetInputs.Children.Add(row);RequiredFields.Add(budgetInputs,"Reason",reason);budgetInputs.Children.Add(recordBudget);
   DockPanel.SetDock(budgetInputs,Dock.Bottom);budgetPanel.Children.Add(budgetInputs);budgetPanel.Children.Add(budgets);
   var forecastPanel=new DockPanel();var forecastInputs=new StackPanel{Margin=new Thickness(0,8,0,0)};
   forecastInputs.Children.Add(Label("One line per open task: task ID, remaining unsubmitted minutes. Explicit zero permitted; no default."));
-  forecastInputs.Children.Add(remaining);forecastInputs.Children.Add(Label("Forecast review reason:"));forecastInputs.Children.Add(forecastReason);forecastInputs.Children.Add(recordForecast);
+  RequiredFields.Add(forecastInputs,"Remaining minutes by open task (blank if no open tasks)",remaining,false);RequiredFields.Add(forecastInputs,"Forecast review reason",forecastReason);forecastInputs.Children.Add(recordForecast);
   DockPanel.SetDock(forecastInputs,Dock.Bottom);forecastPanel.Children.Add(forecastInputs);forecastPanel.Children.Add(forecasts);
   tabs.Items.Add(new TabItem{Header="Current tasks (reference)",Content=tasks});
   tabs.Items.Add(new TabItem{Header="Budget revisions",Content=budgetPanel});
@@ -90,6 +90,7 @@ internal sealed class ProjectBudgetWindow:Window
   if(recording||closed||review is not {CanRecord:true,ReviewedSnapshotHash:string hash} r)return;
   try
   {
+   if(!RequiredFields.Check(status,(minutes,long.TryParse(minutes.Text,NumberStyles.None,CultureInfo.InvariantCulture,out _),"Enter whole budget minutes."),(kind,kind.SelectedItem is string,"Select review category."),(reason,RequiredFields.Present(reason),"Enter reason.")))return;
    if(!long.TryParse(minutes.Text,NumberStyles.None,CultureInfo.InvariantCulture,out var value)||kind.SelectedItem is not string category)
     throw new ArgumentException("Enter whole budget minutes and review category.");
    var note=reason.Text;var prior=r.History.Budgets.LastOrDefault()?.Model.Hash;
@@ -106,6 +107,7 @@ internal sealed class ProjectBudgetWindow:Window
   if(recording||closed||review is not {CanRecord:true,ReviewedSnapshotHash:string hash} r)return;
   try
   {
+   if(!RequiredFields.Check(status,(forecastReason,RequiredFields.Present(forecastReason),"Enter forecast review reason.")))return;
    var budget=r.History.Budgets.LastOrDefault()?.Model.Hash??throw new ArgumentException("Record a reviewed budget first.");
    var previous=r.History.Forecasts.LastOrDefault()?.Hash;
    var inputs=ProjectEffort.ParseRemaining(remaining.Text);var note=forecastReason.Text;

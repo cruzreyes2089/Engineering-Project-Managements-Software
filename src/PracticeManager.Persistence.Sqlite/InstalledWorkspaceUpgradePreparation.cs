@@ -193,4 +193,69 @@ internal static class InstalledWorkspaceUpgradePreparation
   var receiptPath=Path.Combine(directory,"prepared.json");Write(receiptPath,JsonSerializer.SerializeToUtf8Bytes(receipt));
   return new(identity,initial,53,expectedSourceHash,targetHash,length,directory,rollback,staged,receiptPath,records.Length);
  }
+ // Qualification only: prepare an exact rollback and detached target from a
+ // closed schema-53 workspace. The detached copy is deliberately marked CRCR.
+ // No promotion, activation, installation or active workspace modification.
+ internal static Result PrepareSchema54Rehearsal(ProductionStorageBoundary layout,string identity,string expectedSourceHash,Func<IReadOnlyList<byte[]>> readPreferences,Func<bool> bindingStillCurrent)
+ {
+  Require(OperatingSystem.IsWindows()&&expectedSourceHash.Length==64&&expectedSourceHash.All(ch=>ch is >= '0' and <= '9' or >= 'a' and <= 'f'));
+  ProductionWorkspaceIdentityCandidate.VerifyMarkerAndLayout(layout,identity);Require(bindingStillCurrent());
+  var source=LocalStoragePath.FilePath(layout.DatabasePath,mustExist:true,rejectSidecars:true);
+  var root=layout.VerifyBackupDestination();
+  using var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read);
+  var length=input.Length;Require(length is >=512 and <=4L*1024*1024*1024&&Hash(input)==expectedSourceHash);
+  var records=readPreferences().ToArray();
+  using(var db=Open(source,SqliteOpenMode.ReadOnly))
+  using(var t=db.BeginTransaction(deferred:true))
+  {
+   ProductionWorkspaceIdentityCandidate.VerifyConnectionIdentity(db,t,identity,true);
+   ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(db,t,layout);
+   Require(Number(db,t,"PRAGMA user_version")==53);
+   _=LocalPractice.ValidateWorkflowPreferenceBytes(identity,LocalPractice.WorkflowPreferenceDigests(db,t),records);
+   Integrity(db,t);
+  }
+  var directory=Path.Combine(root,"schema54-rehearsal-"+Guid.NewGuid().ToString("N"));
+  Require(!File.Exists(directory)&&!Directory.Exists(directory));
+  var rollback=Path.Combine(directory,"rollback.db");var staged=Path.Combine(directory,"stage.db");
+  RecoveryStaging.ReviewDatabasePathLength(rollback);RecoveryStaging.ReviewDatabasePathLength(staged);
+  WorkspaceConfidentiality.EnsureWorkspaceDirectory(directory);
+  Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(directory)&&!Directory.EnumerateFileSystemEntries(directory).Any());
+  Copy(input,rollback,length,expectedSourceHash);
+  var preferenceBytes=JsonSerializer.SerializeToUtf8Bytes(records);
+  var preferenceHash=Convert.ToHexString(SHA256.HashData(preferenceBytes)).ToLowerInvariant();
+  Write(Path.Combine(directory,"preferences.json"),preferenceBytes);
+  using(var backup=new FileStream(rollback,FileMode.Open,FileAccess.Read,FileShare.Read))Copy(backup,staged,length,expectedSourceHash);
+  using(var db=Open(staged,SqliteOpenMode.ReadWrite))
+  {
+   using(var t=db.BeginTransaction(deferred:false))
+   {
+    ProductionWorkspaceIdentityCandidate.VerifyConnectionIdentity(db,t,identity,true);
+    ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(db,t,layout);
+    Require(Number(db,t,"PRAGMA user_version")==53);
+    Exec(db,t,"PRAGMA application_id=0");t.Commit();
+   }
+   DirectExpenseMigrationCandidate.Apply(db);
+   using(var t=db.BeginTransaction(deferred:false))
+   {
+    DirectExpenseMigrationCandidate.Verify(db,t);
+    ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(db,t,layout);
+    using(var q=Q(db,t,"SELECT workspace_id FROM production_workspace_identity WHERE singleton=1"))Require(q.ExecuteScalar() is string id&&id==identity);
+    _=LocalPractice.ValidateWorkflowPreferenceBytes(identity,LocalPractice.WorkflowPreferenceDigests(db,t),records);
+    Require(Number(db,t,"SELECT count(*) FROM weekly_time_drafts")==0);
+    Integrity(db,t);
+    Exec(db,t,$"PRAGMA application_id={ProductionWorkspaceIdentityCandidate.RecoveryApplicationId}");t.Commit();
+   }
+   using(var t=db.BeginTransaction(deferred:true)){DirectExpenseMigrationCandidate.Verify(db,t,ProductionWorkspaceIdentityCandidate.RecoveryApplicationId);Integrity(db,t);}
+  }
+  WorkspaceConfidentiality.ProtectOwnedStagingFile(staged);
+  Require(WorkspaceConfidentiality.HasRestrictedFileAcl(staged)&&HashFile(rollback)==expectedSourceHash);
+  var targetHash=HashFile(staged);
+  _=LocalStoragePath.FilePath(source,mustExist:true,rejectSidecars:true);
+  Require(input.Length==length&&Hash(input)==expectedSourceHash&&bindingStillCurrent()&&layout.VerifyBackupDestination()==root);
+  Require(JsonSerializer.SerializeToUtf8Bytes(readPreferences().ToArray()).SequenceEqual(preferenceBytes));
+  var receipt=new Receipt("CRC-DetachedSchema54Rehearsal-v1",identity,53,54,expectedSourceHash,targetHash,length,preferenceHash,records.Length,DateTimeOffset.UtcNow.ToString("O"));
+  var receiptPath=Path.Combine(directory,"prepared.json");Write(receiptPath,JsonSerializer.SerializeToUtf8Bytes(receipt));
+  return new(identity,53,54,expectedSourceHash,targetHash,length,directory,rollback,staged,receiptPath,records.Length);
+ }
+
 }

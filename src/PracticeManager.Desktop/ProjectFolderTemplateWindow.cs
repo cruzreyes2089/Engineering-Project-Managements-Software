@@ -29,7 +29,7 @@ internal sealed class ProjectFolderTemplateWindow:Window
   var body=new StackPanel();
   if(service?.IsProductionAcceptance==true){body.Children.Add(inherit);body.Children.Add(automatic);body.Children.Add(new TextBlock{Text="Save project preferences to override company defaults. Folder creation adds selected folders only; it never moves, renames or deletes existing files.",TextWrapping=TextWrapping.Wrap});inherit.Checked+=(_,_)=>PreferenceChanged();inherit.Unchecked+=(_,_)=>PreferenceChanged();automatic.Checked+=(_,_)=>PreferenceChanged();automatic.Unchecked+=(_,_)=>PreferenceChanged();}
   body.Children.Add(rows);
-  if(service==null||service.IsProductionAcceptance){body.Children.Add(new TextBlock{Text="Custom folder name (optional)"});body.Children.Add(custom);var actions=new WrapPanel();WorkWindowFields.Button(actions,"Add",AddCustom);if(service!=null)WorkWindowFields.Button(actions,"Save project preferences",SavePreferences);body.Children.Add(actions);}body.Children.Add(preview);
+  if(service==null||service.IsProductionAcceptance){RequiredFields.Add(body,"Custom folder name (required only when adding)",custom,true);var actions=new WrapPanel();WorkWindowFields.Button(actions,"Add",AddCustom);if(service!=null)WorkWindowFields.Button(actions,"Save project preferences",SavePreferences);body.Children.Add(actions);}body.Children.Add(preview);
   root.Children.Add(new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});Content=root;Load();
  }
  IReadOnlyList<ProjectFolderTemplateItem> Items()=>choices.Select(x=>new ProjectFolderTemplateItem((string)x.Content,x.IsChecked==true)).ToArray();
@@ -79,7 +79,7 @@ internal sealed class ProjectFolderTemplateWindow:Window
  }
  void AddCustom()
  {
-  try{if(service?.IsProductionAcceptance==true&&(!ready||inherit.IsChecked==true))throw new ArgumentException("Disable company inheritance before adding a custom project folder.");var item=new ProjectFolderTemplateItem(custom.Text,true);_=ProjectFolderTemplate.Preview(Items().Append(item).ToArray());AddRow(item);custom.Clear();if(service?.IsProductionAcceptance==true)settingsDirty=true;Preview();}
+  try{if(!RequiredFields.Check(preview,(custom,RequiredFields.Present(custom),"Enter a custom folder name to add.")))return;if(service?.IsProductionAcceptance==true&&(!ready||inherit.IsChecked==true))throw new ArgumentException("Disable company inheritance before adding a custom project folder.");var item=new ProjectFolderTemplateItem(custom.Text,true);_=ProjectFolderTemplate.Preview(Items().Append(item).ToArray());AddRow(item);custom.Clear();if(service?.IsProductionAcceptance==true)settingsDirty=true;Preview();}
   catch(ArgumentException e){preview.Text=e.Message;}
  }
  void Preview()

@@ -9,10 +9,15 @@ internal static class ManagedBackupRetention
  // Keep the newest automatic copy from each of the seven most recent UTC
  // dates and four most recent ISO weeks represented in history. A copy can
  // satisfy both rules. Manual, legacy and uncertain records are never pruned.
- internal static IReadOnlyList<ManagedBackupReceipt> Candidates(IEnumerable<ManagedBackupReceipt> history)
+ internal static IReadOnlyList<ManagedBackupReceipt> Candidates(IEnumerable<ManagedBackupReceipt> history,int? keepCount=null)
  {
   var rows=history.Where(x=>x.Automatic&&x.WorkflowSha256!=null&&x.RetirementState=="Active")
    .OrderByDescending(x=>x.CreatedUtc).ThenBy(x=>x.FileName,StringComparer.Ordinal).ToArray();
+  if(keepCount.HasValue)
+  {
+   if(keepCount.Value is <1 or >100)throw new ArgumentException("Invalid backup count.");
+   return Array.AsReadOnly(rows.Skip(keepCount.Value).Reverse().ToArray());
+  }
   var keep=rows.GroupBy(x=>x.CreatedUtc.UtcDateTime.Date).Take(7).Select(g=>g.First().FileName)
    .Concat(rows.GroupBy(x=>(ISOWeek.GetYear(x.CreatedUtc.UtcDateTime),ISOWeek.GetWeekOfYear(x.CreatedUtc.UtcDateTime))).Take(4).Select(g=>g.First().FileName))
    .ToHashSet(StringComparer.Ordinal);
@@ -46,20 +51,24 @@ public sealed partial class LocalPractice
   using var c=Open();using var t=c.BeginTransaction(deferred:false);var actor=RequireAdministration(c,t);Require(c,t,"Administration.RecoveryCopy");
   Audit(c,t,actor,(completed?RetirementCompleted:RetirementRequested)+RetirementKey(receipt),"Firm",1);t.Commit();
  }
- internal void RetainManagedAutomaticBackups(ManagedBackupReceipt replacement)
+ internal void RetainManagedAutomaticBackups(ManagedBackupReceipt replacement,int? scheduleRevision=null)
  {
   if(!replacement.Automatic||replacement.WorkflowSha256==null||replacement.RetirementState!="Active")throw new ArgumentException("New verified automatic backup required.");
   if(!Can("Administration.Manage"))return; // Recovery-only users never delete copies.
   var history=ReadManagedBackupHistory();
   if(history.Any(x=>x.RetirementState=="Retirement pending"))throw new ArgumentException("Previous backup cleanup requires administrative review.");
-  var candidates=ManagedBackupRetention.Candidates(history);
+  var policy=ReadManagedBackupSchedule();
+  if(scheduleRevision.HasValue&&policy.Revision!=scheduleRevision.Value)throw new ArgumentException("Backup schedule changed; no cleanup performed.");
+  var currentRoot=CurrentManagedBackupRoot();
+  var localHistory=history.Where(x=>ReceiptBackupRoot(x)==currentRoot).ToArray();
+  var candidates=ManagedBackupRetention.Candidates(localHistory,policy.Revision==0?null:policy.Schedule.KeepCount);
   if(candidates.Count==0)return;
   if(candidates.Any(x=>x.FileName==replacement.FileName)||!history.Contains(replacement))throw new ArgumentException("Replacement backup not retained.");
-  var root=productionFixtureLayout!.VerifyBackupDestination();
+  var root=currentRoot;
   // Fail closed if any of the retained automatic copies is missing or has
   // unexpected permissions. The replacement and each removal candidate also
   // get full original-digest and workflow audit validation.
-  foreach(var retained in history.Where(x=>x.Automatic&&x.WorkflowSha256!=null&&x.RetirementState=="Active"&&!candidates.Contains(x)))
+  foreach(var retained in localHistory.Where(x=>x.Automatic&&x.WorkflowSha256!=null&&x.RetirementState=="Active"&&!candidates.Contains(x)))
   {
    var db=LocalStoragePath.FilePath(Path.Combine(root,retained.FileName),mustExist:true,rejectSidecars:true);
    var companion=LocalStoragePath.FilePath(db+".workflow.json",mustExist:true,rejectSidecars:true);
@@ -74,10 +83,11 @@ public sealed partial class LocalPractice
    var companion=LocalStoragePath.FilePath(path+".workflow.json",mustExist:true,rejectSidecars:true);
    if(!WorkspaceConfidentiality.HasRestrictedFileAcl(path)||new FileInfo(path).Length!=candidate.Bytes)throw new ArgumentException("Old backup requires review; cleanup stopped.");
    _=ReadManagedWorkflowBundle(path,candidate);
+   if(ReadManagedBackupSchedule().Revision!=policy.Revision)throw new ArgumentException("Backup schedule changed; cleanup stopped.");
    RecordBackupRetirement(candidate,false);
    // Only our exact, verified automatic filenames are ever removed. Intent
    // precedes deletion so an interruption cannot quietly erase history.
-   if(!Can("Administration.Manage")||!Can("Administration.RecoveryCopy")||productionFixtureLayout.VerifyBackupDestination()!=root)throw new UnauthorizedAccessException();
+   if(!Can("Administration.Manage")||!Can("Administration.RecoveryCopy")||CurrentManagedBackupRoot()!=root)throw new UnauthorizedAccessException();
    File.Delete(LocalStoragePath.FilePath(path,mustExist:true,rejectSidecars:true));
    File.Delete(LocalStoragePath.FilePath(companion,mustExist:true,rejectSidecars:true));
    if(File.Exists(path)||File.Exists(companion))throw new InvalidOperationException("Backup retirement requires review.");

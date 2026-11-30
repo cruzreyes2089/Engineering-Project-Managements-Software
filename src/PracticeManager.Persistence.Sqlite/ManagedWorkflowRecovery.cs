@@ -25,7 +25,7 @@ public sealed partial class LocalPractice
   using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadOnly,ForeignKeys=true,Pooling=false,DefaultTimeout=10}.ToString());
   db.Open();Exec(db,null,"PRAGMA trusted_schema=OFF; PRAGMA query_only=ON");
   using var t=db.BeginTransaction(deferred:true);
-  ProductionWorkspaceIdentityCandidate.VerifyRecoveryIdentity(db,t,bundle.Workspace,qualifiedSchema53);
+  ProductionWorkspaceIdentityCandidate.VerifyRecoveryIdentity(db,t,bundle.Workspace,qualifiedSchema53,qualifiedSchema54);
   ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(db,t,productionFixtureLayout!);
   _=ValidateWorkflowPreferenceBytes(bundle.Workspace,WorkflowPreferenceDigests(db,t),bundle.Records);
  }
@@ -52,7 +52,7 @@ public sealed partial class LocalPractice
  byte[] ReadManagedWorkflowBundle(string path,ManagedBackupReceipt receipt)
  {
   var target=LocalStoragePath.FilePath(path+".workflow.json",mustExist:true,rejectSidecars:true);
-  VerifyProductionRecoveryDestination(target);
+  VerifyHistoricalRecoverySource(target);
   if(!WorkspaceConfidentiality.HasRestrictedFileAcl(target))throw new ArgumentException("Workflow recovery bundle permissions require review.");
   using var stream=new FileStream(target,FileMode.Open,FileAccess.Read,FileShare.Read);
   if(stream.Length is <2 or >WorkflowRecoveryMaxBytes)throw new ArgumentException("Workflow recovery bundle size invalid.");
