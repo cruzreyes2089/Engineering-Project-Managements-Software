@@ -228,17 +228,17 @@ internal sealed class EngagementPage:UserControl
   if(requiresAgreement)
   {
    p.Children.Add(new TextBlock{Text="Attach one signed document (PDF). A signed proposal OR executed professional services agreement is sufficient.",TextWrapping=TextWrapping.Wrap});
-   p.Children.Add(documentType);p.Children.Add(file);
+   RequiredFields.Add(p,"Signed document type",documentType);RequiredFields.Add(p,"Signed PDF",file,true,()=>selectedFile!=null);
    var browse=new Button{Content="Select signed PDF",HorizontalAlignment=HorizontalAlignment.Left};
    browse.Click+=(_,_)=>{string? selected;if(selectAcceptancePdf!=null)selected=selectAcceptancePdf();else{var picker=new Microsoft.Win32.OpenFileDialog{Filter="PDF documents|*.pdf",CheckFileExists=true};selected=picker.ShowDialog(owner)==true?picker.FileName:null;}if(selected!=null){selectedFile=selected;file.Text=Path.GetFileName(selectedFile);reviewed.IsChecked=false;}};
    documentType.SelectionChanged+=(_,_)=>reviewed.IsChecked=false;
-   p.Children.Add(browse);p.Children.Add(reviewed);
+   p.Children.Add(browse);RequiredFields.Add(p,"Review confirmation",reviewed);
   }
-  p.Children.Add(new TextBlock{Text="Decision / review comments"});
-  var note=new TextBox{AcceptsReturn=true,MaxLength=requiresAgreement?900:1000,Height=100,TextWrapping=TextWrapping.Wrap};p.Children.Add(note);
+  var note=new TextBox{AcceptsReturn=true,MaxLength=requiresAgreement?900:1000,Height=100,TextWrapping=TextWrapping.Wrap};RequiredFields.Add(p,"Decision / review comments",note);
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var bar=new WrapPanel();var button=new Button{Content=accepted?"Confirm acceptance and create project":"Confirm rejection"};bar.Children.Add(button);WorkWindowFields.Button(bar,"Cancel",ReturnToProposals);p.Children.Add(bar);p.Children.Add(feedback);
   button.Click+=(_,_)=>{try
   {
+   if(!RequiredFields.CheckRegistered(feedback,p))return;
    ProposalDecision result;
    if(requiresAgreement)
    {

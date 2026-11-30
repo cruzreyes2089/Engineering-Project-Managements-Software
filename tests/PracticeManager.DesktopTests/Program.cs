@@ -239,6 +239,7 @@ internal static class Program
    Click(ButtonNamed(reportWindow,"Next period"));Click(ButtonNamed(reportWindow,"Generate"));
    var summaries=Descendants<DataGrid>(reportWindow).Single(g=>g.ItemsSource is IEnumerable<EmployeeHoursSummary>).Items.OfType<EmployeeHoursSummary>().ToArray();
    Check(summaries.Single(r=>r.EmployeeId==employee).ApprovedHours==2.5m,"actual Generate reports correct approved employee hours");
+   dates[0].SelectedDate=period.End.AddDays(1).ToDateTime(TimeOnly.MinValue);dates[1].SelectedDate=period.Start.ToDateTime(TimeOnly.MinValue);Click(ButtonNamed(reportWindow,"Generate"));Check(!Descendants<DataGrid>(reportWindow).Any(g=>g.ItemsSource is IEnumerable<EmployeeHoursSummary>),"reversed employee report date range does not retain prior summary");
    reportWindow.Close();
    service.RecordBillingPolicy(new(pending.Id,"FixedFee",5000m,5000m,false,"Synthetic reviewed fixed-fee agreement"));
    var invoicePage=new InvoicePreparationPage(service,host,exerciseDraftForm:form=>{
