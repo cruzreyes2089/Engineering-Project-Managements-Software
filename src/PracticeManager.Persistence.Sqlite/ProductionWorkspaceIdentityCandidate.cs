@@ -117,7 +117,7 @@ internal static class ProductionWorkspaceIdentityCandidate
     Scalar(c,tx,"SELECT backup_root FROM production_storage_settings WHERE singleton=1") is not string backup||backup!=layout.BackupRoot)
    throw new ArgumentException("Stored workspace locations require review.");
  }
- internal static ProductionStorageBoundary ReadStoredLayout(string localAppData,string expectedIdentity,bool allow53=false)
+ internal static ProductionStorageBoundary ReadStoredLayout(string localAppData,string expectedIdentity,bool allow53=false,bool allow54=false)
  {
   var data=ProductionStorageBoundary.ReviewExistingDataDirectory(localAppData);
   var marker=Path.Combine(data,"production-workspace.txt");
@@ -125,7 +125,7 @@ internal static class ProductionWorkspaceIdentityCandidate
   var path=LocalStoragePath.FilePath(Path.Combine(data,"practice.db"),mustExist:true,rejectSidecars:true);
   using var c=Connection(path,SqliteOpenMode.ReadOnly);
   using var tx=c.BeginTransaction(deferred:true);
-  VerifyConnectionIdentity(c,tx,expectedIdentity,allow53);
+  VerifyConnectionIdentity(c,tx,expectedIdentity,allow53,allow54);
   if(Convert.ToInt64(Scalar(c,tx,"SELECT count(*) FROM production_storage_settings"))!=1||
      Scalar(c,tx,"SELECT project_root FROM production_storage_settings WHERE singleton=1") is not string projects||
      Scalar(c,tx,"SELECT backup_root FROM production_storage_settings WHERE singleton=1") is not string backup)
