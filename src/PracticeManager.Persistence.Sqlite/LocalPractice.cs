@@ -24,14 +24,23 @@ public sealed partial class LocalPractice
   if(ProductionWorkspaceIdentityCandidate.VerifyExisting(layout,true)!=expectedIdentity)throw new ArgumentException("Unexpected qualified upgrade identity.");
   return new LocalPractice(layout,expectedIdentity,true);
  }
- // Explicit internal qualification only. Installed authorization never calls this route.
+ // Isolated schema-54 fixture route. Installed startup uses the separate release-bound opener.
  internal static LocalPractice OpenQualifiedSchema54Fixture(ProductionStorageBoundary layout,string expectedIdentity,string? acceptanceRoot=null)
  {
   if(ProductionWorkspaceIdentityCandidate.VerifyExisting(layout,false,true)!=expectedIdentity)throw new ArgumentException("Unexpected schema-54 qualification identity.");
   return new LocalPractice(layout,expectedIdentity,false,true,acceptanceRoot);
  }
- private LocalPractice(ProductionStorageBoundary layout,string expectedIdentity,bool qualified=false,bool schema54=false,string? acceptanceRoot=null)
+ internal bool IsReleaseBoundSchema54 { get; }
+ internal static LocalPractice OpenReleaseBoundSchema54(ProductionStorageBoundary layout,string expectedIdentity,InstalledReleaseAuthorization.Binding launch)
  {
+  FreshSchema54Workspace.Verify(layout.DataRoot,expectedIdentity,launch);
+  if(ProductionWorkspaceIdentityCandidate.VerifyExisting(layout,false,true)!=expectedIdentity)throw new ArgumentException("Unexpected installed schema-54 identity.");
+  return new LocalPractice(layout,expectedIdentity,false,true,releaseBoundSchema54:true);
+ }
+ private LocalPractice(ProductionStorageBoundary layout,string expectedIdentity,bool qualified=false,bool schema54=false,string? acceptanceRoot=null,bool releaseBoundSchema54=false)
+ {
+  if(releaseBoundSchema54&&(!schema54||qualified||acceptanceRoot!=null))throw new ArgumentException("Invalid release-bound workspace mode.");
+  IsReleaseBoundSchema54=releaseBoundSchema54;
   qualifiedSchema53=qualified;qualifiedSchema54=schema54;configuredAcceptanceRoot=acceptanceRoot;
   productionFixtureLayout=layout;productionFixtureIdentity=expectedIdentity;
   connectionString=new SqliteConnectionStringBuilder{DataSource=layout.DatabasePath,ForeignKeys=true,DefaultTimeout=10,Pooling=false,Mode=SqliteOpenMode.ReadWrite}.ToString();
