@@ -60,19 +60,21 @@ public sealed partial class LocalPractice
  public Task<AccountingProbeResult> ReadSavedCustomersAsync(int skip,CancellationToken ct=default)=>UseSavedAccountingProfileAsync(false,ct,skip);
  public Task<AccountingProbeResult> InspectSavedResourceAsync(AccountingDiscoveryResource resource,CancellationToken ct=default)=>UseSavedAccountingProfileAsync(true,ct,resource:resource);
  public Task<AccountingProbeResult> ReadSavedAccountsAsync(CancellationToken ct=default)=>UseSavedAccountingProfileAsync(false,ct,readAccounts:true);
- private async Task<AccountingProbeResult> UseSavedAccountingProfileAsync(bool inspect,CancellationToken ct,int? customerSkip=null,AccountingDiscoveryResource? resource=null,bool readAccounts=false)
+ private Task<AccountingProbeResult> ReadStableMappedAccountsAsync(CancellationToken ct)=>UseSavedAccountingProfileAsync(false,ct,readAccounts:true,requireStableMarker:true);
+ private async Task<AccountingProbeResult> UseSavedAccountingProfileAsync(bool inspect,CancellationToken ct,int? customerSkip=null,AccountingDiscoveryResource? resource=null,bool readAccounts=false,bool requireStableMarker=false)
  {
   long actor;StoredProfile? profile;Guid? marker;var generation=sessionGeneration;
   using(var c=Open())using(var t=c.BeginTransaction()){
    actor=Require(c,t,"Accounting.Connection.Test");profile=ReadProfile(c,t,actor);marker=ReadMarker(c,t);
   }
   if(profile==null)return new("NotConfigured");
+  if(requireStableMarker&&!marker.HasValue)return new("MarkerNotEnrolled");
   if(!OperatingSystem.IsWindows())return new("CredentialUnavailable");
   byte[] clear;
   try{clear=ProtectedData.Unprotect(profile.ProtectedValue,Context(actor,profile.Endpoint),DataProtectionScope.CurrentUser);}
   catch(CryptographicException){return new("CredentialUnavailable");}
   AccountingProbeResult result;
-  try{var probe=new ManagerDesktopProbe();var key=Encoding.UTF8.GetString(clear);if(marker.HasValue){var verified=await VerifyMarkerAtAsync(profile.Endpoint,key,marker.Value,ct);if(!verified.Success)return verified;}result=readAccounts?await probe.ReadAccountsAsync(profile.Endpoint,key,ct):resource is AccountingDiscoveryResource target?await probe.InspectResourceAsync(profile.Endpoint,key,target,ct):customerSkip is int offset?await probe.ReadCustomerPageAsync(profile.Endpoint,key,offset,ct):inspect?await probe.InspectCustomersAsync(profile.Endpoint,key,ct):await probe.TestAsync(profile.Endpoint,key,ct);}
+  try{var probe=new ManagerDesktopProbe();var key=Encoding.UTF8.GetString(clear);if(marker.HasValue){var verified=await VerifyMarkerAtAsync(profile.Endpoint,key,marker.Value,ct);if(!verified.Success)return verified;}result=readAccounts?await probe.ReadAccountsAsync(profile.Endpoint,key,ct):resource is AccountingDiscoveryResource target?await probe.InspectResourceAsync(profile.Endpoint,key,target,ct):customerSkip is int offset?await probe.ReadCustomerPageAsync(profile.Endpoint,key,offset,ct):inspect?await probe.InspectCustomersAsync(profile.Endpoint,key,ct):await probe.TestAsync(profile.Endpoint,key,ct);if(requireStableMarker&&result.Success){var after=await VerifyMarkerAtAsync(profile.Endpoint,key,marker!.Value,ct);if(!after.Success)return after;}}
   finally{CryptographicOperations.ZeroMemory(clear);}
   using var write=Open();using var tx=write.BeginTransaction(deferred:false);
   CheckProfileSession(write,tx,generation,actor,false);
