@@ -21,7 +21,7 @@ internal sealed class TransmittalAcceptanceWindow:Window
   Label("Synthetic attestations only. Select exact current production PDF versions. This window does not send, sign, stamp or authorize any actual document.");
   var refresh=new WrapPanel();WorkWindowFields.Button(refresh,"Reload register",()=>Refresh());body.Children.Add(refresh);
   documents.Height=145;documents.SelectionMode=DataGridSelectionMode.Extended;WorkWindowFields.Columns(documents,("ID","Id"),("File","FileName"),("Category","Category"),("SHA-256","Hash"));body.Children.Add(documents);
-  Label("Proposed recipient");body.Children.Add(recipient);Label("Purpose");body.Children.Add(purpose);Label("External evidence reference (synthetic only)");body.Children.Add(evidence);Label("Review note");body.Children.Add(note);
+  RequiredFields.Add(body,"Proposed recipient (preparation)",recipient);RequiredFields.Add(body,"Purpose (preparation)",purpose);RequiredFields.Add(body,"External evidence reference (synthetic only)",evidence);RequiredFields.Add(body,"Review note",note);
   var prepare=new WrapPanel();prepareButton.Click+=(_,_)=>Prepare();prepare.Children.Add(prepareButton);body.Children.Add(prepare);
   Label("Recorded transmittals");body.Children.Add(registers);registers.SelectionChanged+=(_,_)=>ShowHistory();
   Label("Selected transmittal document manifest");manifest.Height=100;WorkWindowFields.Columns(manifest,("ID","Id"),("File","FileName"),("Category","Category"),("SHA-256","Sha256"));body.Children.Add(manifest);
@@ -30,7 +30,7 @@ internal sealed class TransmittalAcceptanceWindow:Window
   Content=new ScrollViewer{Content=body};documents.SelectionChanged+=(_,_)=>UpdateActions();foreach(var field in new[]{recipient,purpose,evidence,note})field.TextChanged+=(_,_)=>UpdateActions();Closed+=(_,_)=>{closed=true;Clear();};Refresh();
  }
  StoredTransmittal? Selected()=>registers.SelectedIndex>=0&&registers.SelectedIndex<loaded.Count?loaded[registers.SelectedIndex]:null;
- void UpdateActions(){var row=Selected();var valid=ready&&!closed&&!string.IsNullOrWhiteSpace(evidence.Text)&&!string.IsNullOrWhiteSpace(note.Text);prepareButton.IsEnabled=valid&&row==null&&documents.SelectedItems.Count is >=1 and <=50&&!string.IsNullOrWhiteSpace(recipient.Text)&&!string.IsNullOrWhiteSpace(purpose.Text);var allowed=DocumentTransmittalReview.AvailableAttestations(row?.History.LastOrDefault()?.Event.State);foreach(var entry in eventButtons)entry.Value.IsEnabled=valid&&row!=null&&allowed.Contains(entry.Key);}
+ void UpdateActions(){var row=Selected();var valid=ready&&!closed;prepareButton.IsEnabled=valid&&row==null&&documents.SelectedItems.Count is >=1 and <=50;var allowed=DocumentTransmittalReview.AvailableAttestations(row?.History.LastOrDefault()?.Event.State);foreach(var entry in eventButtons)entry.Value.IsEnabled=valid&&row!=null&&allowed.Contains(entry.Key);}
  void Clear(){ready=false;loaded.Clear();documents.ItemsSource=null;registers.ItemsSource=null;history.ItemsSource=null;manifest.ItemsSource=null;recipient.Clear();purpose.Clear();evidence.Clear();note.Clear();status.Text="";UpdateActions();}
  bool Refresh()
  {
@@ -61,6 +61,7 @@ internal sealed class TransmittalAcceptanceWindow:Window
  }
  void Prepare()=>Act(()=>{
   if(!prepareButton.IsEnabled)throw new ArgumentException("Select preparation context and complete evidence fields.");
+  if(!RequiredFields.Check(status,(recipient,RequiredFields.Present(recipient),"Enter recipient."),(purpose,RequiredFields.Present(purpose),"Enter purpose."),(evidence,RequiredFields.Present(evidence),"Enter evidence reference."),(note,RequiredFields.Present(note),"Enter review note.")))return;
   var intent=DocumentTransmittalReview.Prepare(project,recipient.Text,purpose.Text,documents.SelectedItems.Cast<ProjectDocument>().Select(d=>new ReviewedIssueDocument(d.Id,d.Hash,d.FileName,d.Category,d.Bytes)).ToArray());
   var e=evidence.Text;var n=note.Text;
   if(!Confirm($"Record preparation of {intent.Documents.Count} PDF(s) for {intent.Recipient}? No actual issuance."))return;
@@ -68,6 +69,7 @@ internal sealed class TransmittalAcceptanceWindow:Window
  });
  void Append(string state)=>Act(()=>{
   if(!eventButtons.TryGetValue(state,out var button)||!button.IsEnabled)throw new ArgumentException("Select an allowed attestation and complete evidence fields.");
+  if(!RequiredFields.Check(status,(evidence,RequiredFields.Present(evidence),"Enter evidence reference."),(note,RequiredFields.Present(note),"Enter review note.")))return;
   var row=Selected()??throw new ArgumentException("Select a transmittal.");var e=evidence.Text;var n=note.Text;var expected=row.History.Last().Event.Hash;
   if(!Confirm($"Record {state} for synthetic transmittal {row.Id}? This is an attestation, not actual delivery or approval."))return;
   service.SaveAcceptanceTransmittalEvent(project,row.Id,Guid.NewGuid(),expected,state,e,n,true);if(!closed){if(Refresh())status.Text="Synthetic attestation recorded.";else status.Text="Synthetic attestation recorded. Reload failed; do not repeat.";}

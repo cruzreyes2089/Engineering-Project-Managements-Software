@@ -40,12 +40,10 @@ internal sealed class AccountingConnectionWindow : Window
         var layout=new StackPanel{Margin=new Thickness(24)};
         layout.Children.Add(new TextBlock{Text="Manager.io Desktop",FontSize=23,FontWeight=FontWeights.SemiBold});
         layout.Children.Add(new TextBlock{Text="Read-only customer endpoint test. Open the synthetic Manager business first. No posting or synchronization.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,18)});
-        layout.Children.Add(new TextBlock{Text="API2 endpoint (copy from Manager access token screen)"});
-        layout.Children.Add(endpoint);
+        RequiredFields.Add(layout,"API2 endpoint (for new connection tests and save)",endpoint);
         layout.Children.Add(new TextBlock{Text="Example: http://127.0.0.1:PORT/api2",Foreground=Brushes.DimGray,Margin=new Thickness(0,0,0,12)});
         layout.Children.Add(profileStatus);
-        layout.Children.Add(new TextBlock{Text="Secret key (saved only by explicit Test and save)"});
-        layout.Children.Add(secret);
+        RequiredFields.Add(layout,"Secret key (for new connection tests and save)",secret,true,()=>!string.IsNullOrWhiteSpace(secret.Password));
         var buttons=new StackPanel{Orientation=Orientation.Horizontal};buttons.Children.Add(paste);
         var clear=new Button{Content="Clear secret",Padding=new Thickness(12,6,12,6),Margin=new Thickness(8,0,0,0)};
         clear.Click+=(_,_)=>{secret.Clear();result.Text="Secret field cleared.";};buttons.Children.Add(clear);
@@ -109,6 +107,7 @@ internal sealed class AccountingConnectionWindow : Window
     private async Task ExecuteAsync(string mode)
     {
         if(pending!=null)return;
+        if(mode is "test" or "save"){result.Foreground=Brushes.DarkRed;if(!RequiredFields.Check(result,(endpoint,RequiredFields.Present(endpoint),"Enter the local API2 endpoint."),(secret,!string.IsNullOrWhiteSpace(secret.Password),"Enter the secret key.")))return;}
         using var request=new CancellationTokenSource();pending=request;
         var key=secret.Password.Trim();secret.Clear();
         test.IsEnabled=paste.IsEnabled=endpoint.IsEnabled=secret.IsEnabled=save.IsEnabled=savedTest.IsEnabled=inspect.IsEnabled=customers.IsEnabled=accounts.IsEnabled=discovery.IsEnabled=marker.IsEnabled=financial.IsEnabled=directory.IsEnabled=details.IsEnabled=reconcile.IsEnabled=collections.IsEnabled=safeguards.IsEnabled=remove.IsEnabled=false;
