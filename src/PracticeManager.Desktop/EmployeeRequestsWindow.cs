@@ -81,7 +81,7 @@ internal sealed class EmployeeRequestsWindow:Window
  void WithdrawSchedule(){var x=SelectedSchedule();if(Confirm("Withdraw this pending schedule request?")){service.WithdrawMyScheduleRequest(x.Id);Refresh();}}
  void WithdrawLeave(){var x=SelectedLeave();if(Confirm("Withdraw this pending leave request?")){service.WithdrawMyLeaveRequest(x.Id);Refresh();}}
  Window Dialog(string title,StackPanel p)=>new(){Title=title,Owner=this,Width=550,Height=570,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
- static void Field(StackPanel p,string label,Control input){p.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,8,0,2)});p.Children.Add(input);}
+ static void Field(StackPanel p,string label,Control input){var heading=RequiredFields.Add(p,label,input);heading.Margin=new Thickness(0,8,0,2);}
  void SaveAction(Window w,StackPanel p,string label,Action action)
  {
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var save=new Button{Content=label};p.Children.Add(save);
@@ -109,8 +109,8 @@ internal sealed class EmployeeRequestsWindow:Window
   var preset=new ComboBox{ItemsSource=new[]{"5/8","4/10","9/80"},SelectedIndex=0};
   var off=new ComboBox{ItemsSource=new[]{DayOfWeek.Monday,DayOfWeek.Tuesday,DayOfWeek.Wednesday,DayOfWeek.Thursday,DayOfWeek.Friday},SelectedIndex=4};
   var anchor=new DatePicker{SelectedDate=TimesheetWeekSummary.MondayOf(DateOnly.FromDateTime(DateTime.Today)).ToDateTime(TimeOnly.MinValue)};
-  Field(p,"Effective date",effective);Field(p,"Requested schedule",preset);Field(p,"4/10 day off",off);Field(p,"9/80 first Monday of working-Friday week",anchor);
-  void State(){off.IsEnabled=preset.SelectedIndex==1;anchor.IsEnabled=preset.SelectedIndex==2;}
+  Field(p,"Effective date",effective);Field(p,"Requested schedule",preset);var offLabel=RequiredFields.Add(p,"4/10 day off",off,false,()=>!off.IsEnabled||off.SelectedItem!=null);var anchorLabel=RequiredFields.Add(p,"9/80 first Monday of working-Friday week",anchor,false,()=>!anchor.IsEnabled||anchor.SelectedDate.HasValue&&anchor.SelectedDate.Value.DayOfWeek==DayOfWeek.Monday);
+  void State(){off.IsEnabled=preset.SelectedIndex==1;anchor.IsEnabled=preset.SelectedIndex==2;RequiredFields.MarkRequired(offLabel,"4/10 day off",off.IsEnabled);RequiredFields.MarkRequired(anchorLabel,"9/80 first Monday of working-Friday week",anchor.IsEnabled);RequiredFields.Recheck(off);RequiredFields.Recheck(anchor);}
   preset.SelectionChanged+=(_,_)=>State();State();
   p.Children.Add(new TextBlock{Text="Management review is required. This request does not establish an overtime exemption.",TextWrapping=TextWrapping.Wrap});
   var key=Guid.NewGuid();SaveAction(w,p,"Submit request",()=>{

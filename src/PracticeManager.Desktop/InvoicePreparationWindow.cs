@@ -26,9 +26,10 @@ internal sealed class InvoicePreparationPage:UserControl
  readonly TextBlock policyText=new(){TextWrapping=TextWrapping.Wrap};
  readonly RowDefinition sourceRow=new();readonly DockPanel sourcePanel=new();
  readonly Dictionary<string,Button> actions=new();bool hasPolicy,canEdit,canApprove,canExport,canCompare;BillingPolicy? loadedPolicy;
- public InvoicePreparationPage(LocalPractice service,Window owner,bool ratesOnly=false)
+ readonly Action<Window>? exerciseDraftForm;
+ public InvoicePreparationPage(LocalPractice service,Window owner,bool ratesOnly=false,Action<Window>? exerciseDraftForm=null)
  {
-  this.service=service;this.owner=owner;
+  this.service=service;this.owner=owner;this.exerciseDraftForm=exerciseDraftForm;
   var root=new DockPanel{Margin=new Thickness(16)};var h=new StackPanel();h.Children.Add(new TextBlock{Text="Invoice drafts",FontSize=24,FontWeight=FontWeights.SemiBold});h.Children.Add(new TextBlock{Text="Prepare and review draft invoices here. Issue invoices and record payments in Manager.",TextWrapping=TextWrapping.Wrap});h.Children.Add(status);DockPanel.SetDock(h,Dock.Top);root.Children.Add(h);var tabs=new TabControl();
   if(ratesOnly){if(!service.Can("Billing.Rates"))throw new UnauthorizedAccessException();h.Children.Clear();h.Children.Add(new TextBlock{Text="Restricted employee billing and labor cost rates",FontSize=20,FontWeight=FontWeights.SemiBold});h.Children.Add(status);root.Children.Add(BuildRates());Content=root;return;}
   if(service.Can("Billing.Invoices.View"))tabs.Items.Add(new TabItem{Header="Invoice drafts",Content=BuildInvoices()});
@@ -94,13 +95,14 @@ internal sealed class InvoicePreparationPage:UserControl
   if(fixedOnly){var reserved=service.ReadInvoiceDrafts(project).Where(d=>d.State!="Cancelled").Sum(d=>d.Total);p.Children.Add(new TextBlock{Text=$"Fixed-fee limit: {policy.FixedLimit:C2}\nNoncancelled internal drafts: {reserved:C2}\nRemaining internal draft capacity: {Math.Max(0,Math.Min(policy.FixedLimit,policy.TotalLimit??policy.FixedLimit)-reserved):C2}",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)});}
   else p.Children.Add(new TextBlock{Text=$"{ids.Length} selected eligible time / expense charges. Add a fixed-fee milestone only if permitted by the agreement.",TextWrapping=TextWrapping.Wrap});
   var description=new TextBox{MaxLength=1000};var amount=new TextBox{MaxLength=20};
-  if(policy.Mode!="Hourly"){RequiredFields.Add(p,needFee?"Invoice description":"Fixed-fee description (if adding a milestone)",description,needFee);RequiredFields.Add(p,needFee?"Invoice amount (USD)":"Fixed-fee amount (USD, if adding a milestone)",amount,needFee);}
+  if(policy.Mode!="Hourly"){RequiredFields.Add(p,needFee?"Invoice description":"Fixed-fee description (if adding a milestone)",description,needFee,()=>!needFee&&string.IsNullOrWhiteSpace(amount.Text)||!string.IsNullOrWhiteSpace(description.Text));RequiredFields.Add(p,needFee?"Invoice amount (USD)":"Fixed-fee amount (USD, if adding a milestone)",amount,needFee,()=>!needFee&&string.IsNullOrWhiteSpace(description.Text)&&string.IsNullOrWhiteSpace(amount.Text)||decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var v)&&v>0);}
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var key=Guid.NewGuid();
-  var win=new Window{Owner=owner,Title="New invoice draft",Width=540,Height=480,WindowStartupLocation=WindowStartupLocation.CenterOwner};var save=new Button{Content="Save draft"};p.Children.Add(save);p.Children.Add(new Button{Content="Cancel",IsCancel=true});win.Content=new ScrollViewer{Content=p};
-  save.Click+=(_,_)=>{try{var addFee=policy.Mode!="Hourly"&&(needFee||!string.IsNullOrWhiteSpace(description.Text)||!string.IsNullOrWhiteSpace(amount.Text));if(addFee&&!RequiredFields.Check(feedback,(description,!string.IsNullOrWhiteSpace(description.Text),"Enter invoice description."),(amount,decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value)&&value>0,"Enter positive invoice amount.")))return;
-   IReadOnlyList<FixedFeeInput> fees=addFee?new[]{new FixedFeeInput(description.Text,Money(amount))}:Array.Empty<FixedFeeInput>();service.CreateInvoiceDraft(new(key,project,date,deadline,fees,ids));win.DialogResult=true;
+  var win=new Window{Owner=exerciseDraftForm==null?owner:null,Title="New invoice draft",Width=540,Height=480,WindowStartupLocation=WindowStartupLocation.CenterOwner};var save=new Button{Content="Save draft"};p.Children.Add(save);p.Children.Add(new Button{Content="Cancel",IsCancel=true});win.Content=new ScrollViewer{Content=p};
+  bool created=false;
+  save.Click+=(_,_)=>{try{if(created)return;var addFee=policy.Mode!="Hourly"&&(needFee||!string.IsNullOrWhiteSpace(description.Text)||!string.IsNullOrWhiteSpace(amount.Text));if(addFee&&!RequiredFields.Check(feedback,(description,!string.IsNullOrWhiteSpace(description.Text),"Enter invoice description."),(amount,decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value)&&value>0,"Enter positive invoice amount.")))return;
+   IReadOnlyList<FixedFeeInput> fees=addFee?new[]{new FixedFeeInput(description.Text,Money(amount))}:Array.Empty<FixedFeeInput>();service.CreateInvoiceDraft(new(key,project,date,deadline,fees,ids));created=true;if(exerciseDraftForm==null)win.DialogResult=true;
   }catch(ArgumentException ex){feedback.Text=ex.Message;}catch(UnauthorizedAccessException){feedback.Text="Access denied.";}catch(Exception){feedback.Text="Save not confirmed. Refresh draft history before retrying.";save.IsEnabled=false;}};
-  if(win.ShowDialog()==true)AfterInvoiceSave("Internal draft saved.");
+  if(exerciseDraftForm==null)win.ShowDialog();else exerciseDraftForm(win);if(created)AfterInvoiceSave("Internal draft saved.");
  }
  InvoiceDraftSummary Selected()=>drafts.SelectedItem as InvoiceDraftSummary??throw new ArgumentException("Select draft.");
  void ViewDraft(){var d=Selected();var detail=service.ReadInvoiceDraft(Project(),d.Id);var g=WorkWindowFields.Grid();WorkWindowFields.Columns(g,("Kind","Kind"),("Description","Description"),("Hours","Hours"),("Rate","BillingRate"),("Amount","Amount"));g.ItemsSource=detail.Lines;new Window{Owner=owner,Title=$"{d.Number} — {d.State}{(detail.Summary.ReconciliationHold?" — HOLD":"")} — {d.Total:C2}",Width=820,Height=440,Content=g,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();}

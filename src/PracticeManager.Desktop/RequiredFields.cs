@@ -41,6 +41,7 @@ internal static class RequiredFields
   if(required||valid!=null)Register(field,valid??(()=>Present(field)),"Check "+label+".");
   return heading;
  }
+ public static void MarkRequired(TextBlock label,string text,bool required){label.Inlines.Clear();label.Inlines.Add(new System.Windows.Documents.Run(text));if(required)label.Inlines.Add(new System.Windows.Documents.Run(" *"){Foreground=Brushes.Firebrick,FontWeight=FontWeights.Bold});}
  public static bool Present(Control field)=>field switch
  {
   TextBox b=>!string.IsNullOrWhiteSpace(b.Text),

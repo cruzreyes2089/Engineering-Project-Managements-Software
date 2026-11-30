@@ -23,15 +23,15 @@ internal sealed class EmployeeScheduleWindow:Window
   var off=new ComboBox{ItemsSource=new[]{DayOfWeek.Monday,DayOfWeek.Tuesday,DayOfWeek.Wednesday,DayOfWeek.Thursday,DayOfWeek.Friday},SelectedIndex=4};
   var anchor=new DatePicker{SelectedDate=TimesheetWeekSummary.MondayOf(earliest).ToDateTime(TimeOnly.MinValue)};
   var custom=new TextBox{Text="8,8,8,8,8,0,0",MaxLength=160};
-  void Field(string label,Control control){p.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,8,0,2)});p.Children.Add(control);}
-  Field("Effective date",effective);Field("Schedule",preset);Field("4/10 day off",off);Field("First cycle Monday (working-Friday week for 9/80)",anchor);Field("Custom decimal hours, Monday–Sunday (repeat for second week)",custom);
-  void State(){off.IsEnabled=preset.SelectedIndex==1;anchor.IsEnabled=preset.SelectedIndex>=2;custom.IsEnabled=preset.SelectedIndex>=3;}
+  RequiredFields.Add(p,"Effective date",effective);RequiredFields.Add(p,"Schedule",preset);var offLabel=RequiredFields.Add(p,"4/10 day off",off,false,()=>!off.IsEnabled||off.SelectedItem!=null);var anchorLabel=RequiredFields.Add(p,"First cycle Monday (working-Friday week for 9/80)",anchor,false,()=>!anchor.IsEnabled||anchor.SelectedDate.HasValue&&anchor.SelectedDate.Value.DayOfWeek==DayOfWeek.Monday);var customLabel=RequiredFields.Add(p,"Custom decimal hours, Monday–Sunday (repeat for second week)",custom,false,()=>!custom.IsEnabled||custom.Text.Split(',').Length==(preset.SelectedIndex==3?7:14)&&custom.Text.Split(',').All(x=>decimal.TryParse(x.Trim(),NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var h)&&h>=0&&h<=24&&h*60m==decimal.Truncate(h*60m)));
+  void State(){off.IsEnabled=preset.SelectedIndex==1;anchor.IsEnabled=preset.SelectedIndex>=2;custom.IsEnabled=preset.SelectedIndex>=3;RequiredFields.MarkRequired(offLabel,"4/10 day off",off.IsEnabled);RequiredFields.MarkRequired(anchorLabel,"First cycle Monday (working-Friday week for 9/80)",anchor.IsEnabled);RequiredFields.MarkRequired(customLabel,"Custom decimal hours, Monday–Sunday (repeat for second week)",custom.IsEnabled);foreach(var c in new Control[]{off,anchor,custom})RequiredFields.Recheck(c);}
   preset.SelectionChanged+=(_,_)=>State();State();
   var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);
   var save=new Button{Content="Assign schedule"};p.Children.Add(save);
   save.Click+=(_,_)=>{
    try
    {
+    if(!RequiredFields.CheckRegistered(feedback,p))return;
     var date=WorkWindowFields.Day(effective);
     var start=preset.SelectedIndex>=2?WorkWindowFields.Day(anchor):TimesheetWeekSummary.MondayOf(date);
     RecurringWorkSchedule schedule;

@@ -229,6 +229,29 @@ internal static class Program
     var saved=service.ReadBillingWork(today,today,false).SingleOrDefault(x=>x.Id==id);
     Check(saved?.Classification=="Billable"&&ReferenceEquals(reviewTabs.SelectedItem,projectReviewTab),"actual Approve saves selected billing classification without switching screens, record "+id+"; UI status: "+review.DecisionStatus);
    }
+   var reportsPage=new ProjectReportsPage(service,host);host.Content=reportsPage;
+   Check(ButtonNamed(reportsPage,"Pay period hours summary").IsEnabled&&ButtonNamed(reportsPage,"Employee time detail").IsEnabled,"employee reporting controls directly available on Reports");
+   var policy=new PayPeriodPolicy("Biweekly",today.AddDays(-3));service.SavePayPeriodSettings(service.ReadPayPeriodSettings().Revision,policy);
+   var reportWindow=new EmployeeTimeReportWindow(service,true);
+   var dates=Descendants<DatePicker>(reportWindow).ToArray();var period=policy.PeriodContaining(today);
+   Check(dates.Length==2&&DateOnly.FromDateTime(dates[0].SelectedDate!.Value)==period.Start&&DateOnly.FromDateTime(dates[1].SelectedDate!.Value)==period.End,"pay period summary opens on correct current biweekly range");
+   Click(ButtonNamed(reportWindow,"Previous period"));Check(DateOnly.FromDateTime(dates[0].SelectedDate!.Value)==period.Start.AddDays(-14)&&DateOnly.FromDateTime(dates[1].SelectedDate!.Value)==period.End.AddDays(-14),"previous pay period selects exact prior dates");
+   Click(ButtonNamed(reportWindow,"Next period"));Click(ButtonNamed(reportWindow,"Generate"));
+   var summaries=Descendants<DataGrid>(reportWindow).Single(g=>g.ItemsSource is IEnumerable<EmployeeHoursSummary>).Items.OfType<EmployeeHoursSummary>().ToArray();
+   Check(summaries.Single(r=>r.EmployeeId==employee).ApprovedHours==2.5m,"actual Generate reports correct approved employee hours");
+   reportWindow.Close();
+   service.RecordBillingPolicy(new(pending.Id,"FixedFee",5000m,5000m,false,"Synthetic reviewed fixed-fee agreement"));
+   var invoicePage=new InvoicePreparationPage(service,host,exerciseDraftForm:form=>{
+    var desc=Descendants<TextBox>(form).Single(b=>b.MaxLength==1000);var amount=Descendants<TextBox>(form).Single(b=>b.MaxLength==20);
+    Click(ButtonNamed(form,"Save draft"));Check(service.ReadInvoiceDrafts(pending.Id).Count==0&&Equals(desc.BorderBrush,Brushes.Firebrick)&&Equals(amount.BorderBrush,Brushes.Firebrick),"fixed-fee draft cannot save missing description and amount");
+    desc.Text="Synthetic design milestone";amount.Text="2500";
+    Check(!Equals(desc.BorderBrush,Brushes.Firebrick)&&!Equals(amount.BorderBrush,Brushes.Firebrick),"fixed-fee draft errors clear when corrected");
+    Click(ButtonNamed(form,"Save draft"));
+   });host.Content=invoicePage;
+   var projectPicker=Descendants<ComboBox>(invoicePage).Single(c=>c.ItemsSource is IEnumerable<PendingProject>);projectPicker.SelectedItem=projectPicker.Items.OfType<PendingProject>().Single(p=>p.Id==pending.Id);
+   Click(ButtonNamed(invoicePage,"New draft"));
+   var savedDraft=service.ReadInvoiceDrafts(pending.Id).Single();
+   Check(savedDraft.State=="Draft"&&savedDraft.Total==2500m&&service.ReadInvoiceDraft(pending.Id,savedDraft.Id).Lines.Count==1,"actual fixed-fee draft action saves 2500 USD without adding time or expense charges");
    worker.Logout();
    var phase=service.CreateProjectPhase(pending.Id,"Design",today,today.AddDays(2));
    var task=service.CreateProjectTask(pending.Id,new ProjectTaskPlan(phase,employee,"Calculations",today,today.AddDays(1),480));

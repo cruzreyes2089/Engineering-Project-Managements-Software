@@ -29,15 +29,16 @@ internal sealed class AttendanceCorrectionWindow:Window
  void History(){history.ItemsSource=service.ReadAttendanceCorrections(Selected().Id);}
  static DateTimeOffset Parse(string s)=>AttendanceLocalTime.Parse(s,TimeZoneInfo.Local);
  static string Local(DateTimeOffset value)=>AttendanceLocalTime.Format(value,TimeZoneInfo.Local);
+ static bool ValidTime(string text){try{_=Parse(text);return true;}catch(ArgumentException){return false;}catch(FormatException){return false;}}
  void Missing()
  {
   var key=Guid.NewGuid();var w=new Window{Owner=this,Title="Record verified missing attendance",Width=580,Height=490,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(18)};
   p.Children.Add(new TextBlock{Text="Manual reconstructed interval, not observed clock events. Select the employee and enter verified actual local timestamps. No work or payroll is created.",TextWrapping=TextWrapping.Wrap});
-  var employee=new ComboBox{ItemsSource=service.ReadEmployees(),DisplayMemberPath="Name"};p.Children.Add(employee);
-  p.Children.Add(new TextBlock{Text="Clock-in local (yyyy-MM-dd HH:mm:ss)"});var a=new TextBox();p.Children.Add(a);
-  p.Children.Add(new TextBlock{Text="Clock-out local (yyyy-MM-dd HH:mm:ss)"});var b=new TextBox();p.Children.Add(b);
-  p.Children.Add(new TextBlock{Text="Evidence / reason"});var note=new TextBox{MaxLength=1000,Height=85,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap};p.Children.Add(note);var confirm=new CheckBox{Content="I confirm these are verified actual timestamps."};p.Children.Add(confirm);var save=new Button{Content="Record manual session"};p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
-  save.Click+=(_,_)=>{try{if(employee.SelectedItem is not EmployeeRecord e)throw new ArgumentException("Select employee.");service.RecordMissingAttendance(key,e.Id,Parse(a.Text),Parse(b.Text),note.Text,confirm.IsChecked==true);w.DialogResult=true;}catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Operation unavailable. Check history before recreating.");}};
+  var employee=new ComboBox{ItemsSource=service.ReadEmployees(),DisplayMemberPath="Name"};RequiredFields.Add(p,"Employee",employee);
+  var a=new TextBox();RequiredFields.Add(p,"Clock-in local (yyyy-MM-dd HH:mm:ss)",a,true,()=>ValidTime(a.Text));
+  var b=new TextBox();RequiredFields.Add(p,"Clock-out local (yyyy-MM-dd HH:mm:ss)",b,true,()=>ValidTime(b.Text));
+  var note=new TextBox{MaxLength=1000,Height=85,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap};RequiredFields.Add(p,"Evidence / reason",note);var confirm=new CheckBox{Content="I confirm these are verified actual timestamps."};RequiredFields.Add(p,"Confirmation",confirm);var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var save=new Button{Content="Record manual session"};p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
+  save.Click+=(_,_)=>{try{if(!RequiredFields.CheckRegistered(feedback,p))return;if(employee.SelectedItem is not EmployeeRecord e)throw new ArgumentException("Select employee.");service.RecordMissingAttendance(key,e.Id,Parse(a.Text),Parse(b.Text),note.Text,confirm.IsChecked==true);w.DialogResult=true;}catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Operation unavailable. Check history before recreating.");}};
   if(w.ShowDialog()==true)Refresh();
  }
  void VoidSelected()
@@ -55,10 +56,10 @@ internal sealed class AttendanceCorrectionWindow:Window
  {
   var r=Selected();if(r.State=="Voided")throw new ArgumentException("Voided attendance cannot be reinstated.");var w=new Window{Owner=this,Title="Record attendance correction",Width=580,Height=470,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(18)};
   p.Children.Add(new TextBlock{Text=$"Session #{r.Id} — {r.Employee}. Enter verified actual local timestamps. The correction is an additional immutable revision.",TextWrapping=TextWrapping.Wrap});
-  p.Children.Add(new TextBlock{Text="Actual clock-in local (yyyy-MM-dd HH:mm:ss)"});var a=new TextBox{Text=Local(r.ClockIn)};p.Children.Add(a);
-  p.Children.Add(new TextBlock{Text="Actual clock-out local (yyyy-MM-dd HH:mm:ss)"});var b=new TextBox{Text=r.ClockOut.HasValue?Local(r.ClockOut.Value):""};p.Children.Add(b);
-  p.Children.Add(new TextBlock{Text="Evidence / reason"});var note=new TextBox{MaxLength=1000,Height=85,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap};p.Children.Add(note);var confirm=new CheckBox{Content="I confirm these are verified actual timestamps."};p.Children.Add(confirm);var save=new Button{Content="Record immutable correction"};p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
-  save.Click+=(_,_)=>{try{service.CorrectAttendance(r.Id,r.CorrectionId,Parse(a.Text),Parse(b.Text),note.Text,confirm.IsChecked==true);w.DialogResult=true;}catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Operation unavailable. Close and refresh before retrying.");}};
+  var a=new TextBox{Text=Local(r.ClockIn)};RequiredFields.Add(p,"Actual clock-in local (yyyy-MM-dd HH:mm:ss)",a,true,()=>ValidTime(a.Text));
+  var b=new TextBox{Text=r.ClockOut.HasValue?Local(r.ClockOut.Value):""};RequiredFields.Add(p,"Actual clock-out local (yyyy-MM-dd HH:mm:ss)",b,true,()=>ValidTime(b.Text));
+  var note=new TextBox{MaxLength=1000,Height=85,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap};RequiredFields.Add(p,"Evidence / reason",note);var confirm=new CheckBox{Content="I confirm these are verified actual timestamps."};RequiredFields.Add(p,"Confirmation",confirm);var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var save=new Button{Content="Record immutable correction"};p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
+  save.Click+=(_,_)=>{try{if(!RequiredFields.CheckRegistered(feedback,p))return;service.CorrectAttendance(r.Id,r.CorrectionId,Parse(a.Text),Parse(b.Text),note.Text,confirm.IsChecked==true);w.DialogResult=true;}catch(ArgumentException ex){MessageBox.Show(w,ex.Message);}catch(UnauthorizedAccessException){MessageBox.Show(w,"Access denied.");}catch(Exception){MessageBox.Show(w,"Operation unavailable. Close and refresh before retrying.");}};
   if(w.ShowDialog()==true)Refresh();
  }
 }

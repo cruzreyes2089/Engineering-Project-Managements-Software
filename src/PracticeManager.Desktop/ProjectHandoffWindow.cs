@@ -46,10 +46,10 @@ internal sealed class ProjectHandoffWindow:Window
   var conflict=new Button{Content="Detailed conflict review",IsEnabled=service.Can("Compliance.View")};
   conflict.Click+=(_,_)=>Run(()=>{screeningBody.Content=new ConflictReviewPanel(service,project,null,()=>{screeningBody.Content=new ScrollViewer{Content=null};screeningBody.Content=null;setupHome.Visibility=Visibility.Visible;startNote.Clear();Refresh();},()=>{});setupHome.Visibility=Visibility.Collapsed;});panel.Children.Add(conflict);
   var parties=new Button{Content="View client and project contacts",IsEnabled=service.Can("Contacts.View")};parties.Click+=(_,_)=>Run(()=>{new ProjectPartiesWindow(service,project){Owner=this}.ShowDialog();startNote.Clear();Refresh();});panel.Children.Add(parties);
-  var agreement=new StackPanel{Margin=new Thickness(8)};agreement.Children.Add(new TextBlock{Text="Agreement review note"});agreement.Children.Add(evidence);agreement.Children.Add(reviewed);agreement.Children.Add(attach);agreementSection.Content=agreement;panel.Children.Add(agreementSection);
+  var agreement=new StackPanel{Margin=new Thickness(8)};RequiredFields.Add(agreement,"Agreement review note",evidence);RequiredFields.Add(agreement,"Agreement review confirmation",reviewed);agreement.Children.Add(attach);agreementSection.Content=agreement;panel.Children.Add(agreementSection);
   panel.Children.Add(new Expander{Header="Additional start note (optional)",Content=startNote,IsExpanded=false});panel.Children.Add(authorize);
   if(service.Can("Billing.Invoices.View")){panel.Children.Add(billingStatus);panel.Children.Add(billingTerms);billingTerms.Click+=(_,_)=>Run(()=>{if(InvoicePreparationPage.EditBillingPolicy(service,this,project))Refresh();});}
-  var detail=new StackPanel{Margin=new Thickness(8)};detail.Children.Add(checklist);detail.Children.Add(new TextBlock{Text="Review note for changed items"});detail.Children.Add(setupNote);detail.Children.Add(saveSetup);saveSetup.Click+=(_,_)=>Run(SaveChecklist);checklistSection.Content=detail;panel.Children.Add(checklistSection);
+  var detail=new StackPanel{Margin=new Thickness(8)};detail.Children.Add(checklist);RequiredFields.Add(detail,"Review note for changed items",setupNote);detail.Children.Add(saveSetup);saveSetup.Click+=(_,_)=>Run(SaveChecklist);checklistSection.Content=detail;panel.Children.Add(checklistSection);
   var refresh=new Button{Content="Refresh"};refresh.Click+=(_,_)=>{if(!HasUnsavedChecklist()||MessageBox.Show(this,"Discard unsaved checklist edits and reload?","Reload checklist",MessageBoxButton.YesNo)==MessageBoxResult.Yes)Refresh(true);};panel.Children.Add(refresh);var root=new Grid();root.Children.Add(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});root.Children.Add(screeningBody);Content=root;
   attach.Click+=(_,_)=>Run(Attach);authorize.Click+=(_,_)=>Run(Authorize);Refresh();
  }
@@ -101,13 +101,13 @@ internal sealed class ProjectHandoffWindow:Window
   var snapshot=setupSnapshot??throw new ArgumentException("Refresh the checklist.");
   var desired=fields.Select(x=>(x.Complete.IsChecked==true)==x.Original.Complete?x.Original:new ProjectSetupItem(x.Original.Item,x.Complete.IsChecked==true,setupNote.Text)).ToArray();
   if(desired.SequenceEqual(snapshot.Items)){status.Text="No checklist changes.";return;}
-  if(string.IsNullOrWhiteSpace(setupNote.Text))throw new ArgumentException("Enter one review note for the changed items.");
+  if(!RequiredFields.Check(status,(setupNote,!string.IsNullOrWhiteSpace(setupNote.Text),"Enter one review note for the changed items.")))return;
   service.SaveProjectSetupChecklist(project,snapshot.Items,desired);if(Refresh(true))status.Text="Checklist saved.";else status.Text="Checklist saved. "+status.Text;
  }
  void Attach()
  {
   var h=handoff??throw new ArgumentException("Refresh project.");
-  if(reviewed.IsChecked!=true)throw new ArgumentException("Confirm that the signed document was reviewed.");
+  if(!RequiredFields.Check(status,(reviewed,reviewed.IsChecked==true,"Confirm that the signed document was reviewed."),(evidence,!string.IsNullOrWhiteSpace(evidence.Text),"Enter agreement review note.")))return;
   var picker=new OpenFileDialog{Filter="PDF document (*.pdf)|*.pdf",CheckFileExists=true,Multiselect=false};
   if(picker.ShowDialog(this)!=true)return;
   // Copy only bounded bytes; do not execute or render the selected file.
