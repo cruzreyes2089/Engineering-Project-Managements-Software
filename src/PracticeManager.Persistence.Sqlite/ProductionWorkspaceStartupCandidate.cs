@@ -74,8 +74,8 @@ internal static class ProductionWorkspaceStartupCandidate
   WorkspaceConfidentiality.EnsureWorkspaceDirectory(control);
   using var lease=Acquire(control,true);
   Require(!Exists(layout.DataRoot));
-  var id=ProductionWorkspaceIdentityCandidate.InitializeNewFixture(layout,freshRelease!=null);
-  if(freshRelease!=null)FreshSchema53Workspace.Write(layout,id,freshRelease);
+  var id=ProductionWorkspaceIdentityCandidate.InitializeNewFixture(layout,fresh54:freshRelease!=null);
+  if(freshRelease!=null)FreshSchema54Workspace.Write(layout,id,freshRelease);
   var binding=LocalStoragePath.FilePath(Path.Combine(control,BindingName),mustExist:false,mustBeNew:true,rejectSidecars:true);
   using(var output=new FileStream(binding,FileMode.CreateNew,FileAccess.Write,FileShare.None))
   {output.Write(Encoding.ASCII.GetBytes(Prefix+id));output.Flush(true);}
@@ -166,14 +166,18 @@ internal static class ProductionWorkspaceStartupCandidate
   ReviewControl(control,true);
   var data=ProductionStorageBoundary.ReviewExistingDataDirectory(profile);
   var fresh=Exists(Path.Combine(data,FreshSchema53Workspace.FileName));
+  var fresh54=Exists(Path.Combine(data,FreshSchema54Workspace.FileName));
   var upgraded=Exists(Path.Combine(data,InstallerSchema53Approval.ActivationName));
-  Require(!(fresh&&upgraded));
-  if(!fresh&&!upgraded)return OpenUnderLease(profile,control);
+  Require((fresh?1:0)+(fresh54?1:0)+(upgraded?1:0)<=1);
+  if(!fresh&&!fresh54&&!upgraded)return OpenUnderLease(profile,control);
   var id=ReadBinding(control);
-  if(fresh)FreshSchema53Workspace.Verify(data,id,launch);
+  if(fresh54)FreshSchema54Workspace.Verify(data,id,launch);
+  else if(fresh)FreshSchema53Workspace.Verify(data,id,launch);
   else InstallerSchema53Approval.VerifyActivation(data,id,InstallerUpgradeWorkspaceReview.RecoveryKeyPin,launch);
-  var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,id,true);
-  var service=LocalPractice.OpenQualifiedUpgradeFixture(layout,id);
+  var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,id,allow53:!fresh54,allow54:fresh54);
+  // A fresh authorized installed workspace uses the exact configured54 ledger.
+  // No acceptance session is opened, and no existing schema53 is upgraded here.
+  var service=fresh54?LocalPractice.OpenQualifiedSchema54Fixture(layout,id):LocalPractice.OpenQualifiedUpgradeFixture(layout,id);
   Require(ReadBinding(control)==id);ReviewControl(control,true);
   return new(id,service);
  }
