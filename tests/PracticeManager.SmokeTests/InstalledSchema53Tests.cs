@@ -128,6 +128,10 @@ internal static class InstalledSchema53Tests
   var unchanged=LocalPractice.OpenQualifiedUpgradeFixture(layout,opened.Identity);
   check(unchanged.Login("owner",pw)&&unchanged.ReadWorkReview(day,day,false).Any(x=>x.Id==actual)&&unchanged.ReadConfiguredProjectFolder(project)==originalFolder,"original schema-53 remains usable with project and work history");
   unchanged.Logout();
+  // Successful sign-in may append security evidence to the original database.
+  // Freeze the comparison AFTER the intentional schema-53 usability check.
+  var source53AfterLoginCheck=Hash(layout.DatabasePath);
+  check(Hash(detached.RollbackPath)==source53,"detached rollback retains pre-reopen source digest");
   check(Hash(prepared.RollbackPath)==before,"original exact rollback remains unchanged after qualified runtime use");
   // A separate configured synthetic workspace exercises the complete schema-54 runtime.
   // No installed launcher or promotion of the existing schema-53 is authorized.
@@ -187,7 +191,7 @@ internal static class InstalledSchema53Tests
   q54Resume.SubmitMyWeeklyDraftCandidate(q54Week,1);
   check(q54Resume.ReadMyWeeklyDraftCandidate(q54Week).Batch.Project.Count==0,"configured schema-54 submits persistent draft and clears it atomically");
   q54Resume.Logout();
-  check(Hash(layout.DatabasePath)==source53,"configured schema-54 qualification never modifies previous schema-53 source");
+  check(Hash(layout.DatabasePath)==source53AfterLoginCheck&&Hash(detached.RollbackPath)==source53,"configured schema-54 qualification never modifies previous schema-53 source or rollback");
   foreach(var mode in new[]{"Standard","Enhanced"})
   {
    var freshProfile=Directory.CreateDirectory(Path.Combine(parent,mode=="Standard"?"fs53":"fe53")).FullName;
