@@ -316,12 +316,23 @@ internal static class DirectWorkTargetCandidateTests
   check(approvedLeaveCheck.ReviewRequired&&approvedLeaveCheck.PaidLeaveMinutes==120&&approvedLeaveCheck.WorkMinutes==worker.ReadMyTimesheetWeek(displayMonday).Days.Single(x=>x.Date==day).ActualMinutes,"weekly review flags unconfirmed approved leave while preserving recorded work");
   check(!admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==votingId),"completed request removed from pending inbox");
   Invalid(()=>admin.ApproveEmployeeLeaveForTimesheet(employee,votingId,1,0),"stale plan approval refused");
+  check(worker.ReadMyLeaveBalances().All(x=>x.BalanceHours==null&&x.Status=="Not configured"),"unconfigured leave balances are unknown rather than zero");
+  var vacationCredit=new LeaveBalanceAdjustment(Guid.NewGuid(),"Vacation",day,2400,"Synthetic verified opening balance");
+  Denied(()=>worker.RecordEmployeeLeaveBalance(employee,0,vacationCredit),"employee cannot edit own opening balance");
+  Denied(()=>worker.ReadEmployeeLeaveBalanceHistory(employee),"ordinary employee cannot access administrative adjustment history");
+  var credited=admin.RecordEmployeeLeaveBalance(employee,0,vacationCredit);
+  check(credited.Revision==1&&admin.RecordEmployeeLeaveBalance(employee,0,vacationCredit)==credited,"opening balance exact retry cannot duplicate credit");
+  Invalid(()=>admin.RecordEmployeeLeaveBalance(employee,0,vacationCredit with{Minutes=2500}),"changed balance operation intent refused");
+  Invalid(()=>admin.RecordEmployeeLeaveBalance(employee,0,vacationCredit with{Key=Guid.NewGuid()}),"stale balance revision refused");
+  check(admin.RecordEmployeeLeaveBalance(employee,0,new(Guid.NewGuid(),"Sick leave",day,1800,"Synthetic verified sick opening")).Revision==1,"independent sick opening balance");
+  Invalid(()=>admin.RecordEmployeeLeaveBalance(employee,0,new(Guid.NewGuid(),"Unpaid leave",day,60,"Synthetic invalid bucket")),"unpaid leave cannot receive a balance");
   var leaveTaken=new LeaveUsageInput(votingId,day,120,0);
   var priorWorkedMinutes=worker.ReadMyTimesheetWeek(displayMonday).ActualMinutes;
   Denied(()=>worker.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken),"employee cannot record own compensated leave");
   Invalid(()=>admin.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken with{PaidMinutes=0,UnpaidMinutes=120}),"actual leave must match reviewed pay treatment");
   Invalid(()=>admin.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken with{Date=day.AddDays(1)}),"future actual leave refused");
   check(admin.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken).Revision==1,"administrator records actual leave after pay review");
+  check(worker.ReadMyLeaveBalances().All(x=>x.UsedMinutes==0),"compensated leave outside vacation and sick categories does not reduce either balance");
   check(worker.ReadMyLeaveUsage(day,day).Single().PaidHours==2m&&worker.ReadMyTimesheetWeek(displayMonday).ActualMinutes==priorWorkedMinutes,"leave recorded separately without changing actual work");
   Invalid(()=>admin.RecordEmployeeLeaveUsage(employee,0,1,leaveTaken),"stale actual leave revision refused");
   check(admin.RecordEmployeeLeaveUsage(employee,1,1,leaveTaken with{PaidMinutes=90}).Revision==2&&worker.ReadMyLeaveUsage(day,day).Single().Input.PaidMinutes==90,"correct actual leave without duplicating hours");
@@ -347,6 +358,8 @@ internal static class DirectWorkTargetCandidateTests
   Denied(()=>worker.ReviewAndApproveEmployeeLeave(employee,tomorrowRequest,"Pending",0,0,"Paid","Not protected","Unauthorized"),"employee cannot approve own short notice request");
   admin.ReviewAndApproveEmployeeLeave(employee,tomorrowRequest,"Pending",0,0,"Paid","Not protected","Synthetic immediate approval");
   check(worker.ReadMyTimesheetLeave(tomorrowMonday).Any(x=>x.RequestId==tomorrowRequest&&x.Status=="Scheduled"&&x.PaidMinutes==120),"tomorrow vacation appears before weekly approval");
+  var reserved=worker.ReadMyLeaveBalances().Single(x=>x.Category=="Vacation");
+  check(reserved.BalanceHours==40m&&reserved.ReservedHours==2m&&reserved.AfterReservationsHours==38m,"future approved vacation reserves hours without recording usage");
   check(!admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==tomorrowRequest),"immediately approved request cleared from inbox");
   Invalid(()=>admin.ReviewAndApproveEmployeeLeave(employee,tomorrowRequest,"Pending",0,0,"Paid","Not protected","Stale"),"stale immediate approval refused");
   var conflictingRequest=worker.RequestMyLeave(new(Guid.NewGuid(),"Sick leave",tomorrow,tomorrow,60,"Synthetic conflict"));
@@ -360,10 +373,20 @@ internal static class DirectWorkTargetCandidateTests
   check(worker.ReadMyTimesheetLeave(tomorrowMonday).Single(x=>x.RequestId==tomorrowRequest).PaidMinutes==0&&worker.ReadMyLeaveRequests().Single(x=>x.Id==tomorrowRequest).TimesheetStatus.StartsWith("Cancelled from"),"future leave cancellation removes allocation but preserves request history");
   Invalid(()=>admin.ReviewAndApproveEmployeeLeave(employee,tomorrowRequest,"Acknowledged",1,2,"Paid","Not protected","Synthetic reinstatement"),"cancelled leave cannot be implicitly reinstated");
   check(!admin.ReadPendingEmployeeRequests().Any(x=>x.RequestId==tomorrowRequest),"cancelled future leave not reopened in inbox");
+  check(worker.ReadMyLeaveBalances().Single(x=>x.Category=="Vacation").ReservedMinutes==0,"cancelled future leave releases balance reservation");
   var unpaidDate=day.AddDays(2);
   var unpaidRequest=worker.RequestMyLeave(new(Guid.NewGuid(),"Unpaid leave",unpaidDate,unpaidDate,60,"Synthetic absence"));
   admin.ReviewAndApproveEmployeeLeave(employee,unpaidRequest,"Pending",0,0,"Unpaid","Not protected","Synthetic immediate approval");
   check(worker.ReadMyTimesheetLeave(TimesheetWeekSummary.MondayOf(unpaidDate)).Any(x=>x.RequestId==unpaidRequest&&x.PaidMinutes==0&&x.UnpaidMinutes==60),"unpaid leave remains record only");
+  check(admin.RecordEmployeeLeaveUsage(employee,1,1,new(notTakenRequest,day,30,0)).Revision==2,"synthetic actual vacation correction");
+  var usedVacation=worker.ReadMyLeaveBalances().Single(x=>x.Category=="Vacation");
+  check(usedVacation.UsedMinutes==30&&usedVacation.BalanceHours==39.5m&&usedVacation.ReservedMinutes==0,"actual vacation deduction replaces reservation without double counting");
+  var credit=admin.RecordEmployeeLeaveBalance(employee,1,new(Guid.NewGuid(),"Vacation",day,120,"Synthetic earned credit"));
+  check(credit.Revision==2&&worker.ReadMyLeaveBalances().Single(x=>x.Category=="Vacation").BalanceHours==41.5m,"reviewed earned credit adds to recorded balance");
+  var correctionCredit=admin.RecordEmployeeLeaveBalance(employee,2,new(Guid.NewGuid(),"Vacation",day,-60,"Synthetic credit correction"));
+  check(correctionCredit.Revision==3&&worker.ReadMyLeaveBalances().Single(x=>x.Category=="Vacation").BalanceHours==40.5m&&worker.ReadMyLeaveBalances().Single(x=>x.Category=="Sick leave").BalanceHours==30m,"credit correction preserves separate leave buckets");
+  check(admin.ReadEmployeeLeaveBalanceHistory(employee).Count==4,"append-only balance evidence retained");
+
   // Simulate an earlier release's request evidence without rewriting it.
   var legacyKey=Guid.NewGuid();
   using(var legacyDb=new SqliteConnection($"Data Source={path};Foreign Keys=True;Pooling=False"))
