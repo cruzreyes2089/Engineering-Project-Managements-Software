@@ -59,14 +59,16 @@ public sealed partial class LocalPractice
   if(history.Any(x=>x.RetirementState=="Retirement pending"))throw new ArgumentException("Previous backup cleanup requires administrative review.");
   var policy=ReadManagedBackupSchedule();
   if(scheduleRevision.HasValue&&policy.Revision!=scheduleRevision.Value)throw new ArgumentException("Backup schedule changed; no cleanup performed.");
-  var candidates=ManagedBackupRetention.Candidates(history,policy.Revision==0?null:policy.Schedule.KeepCount);
+  var currentRoot=CurrentManagedBackupRoot();
+  var localHistory=history.Where(x=>ReceiptBackupRoot(x)==currentRoot).ToArray();
+  var candidates=ManagedBackupRetention.Candidates(localHistory,policy.Revision==0?null:policy.Schedule.KeepCount);
   if(candidates.Count==0)return;
   if(candidates.Any(x=>x.FileName==replacement.FileName)||!history.Contains(replacement))throw new ArgumentException("Replacement backup not retained.");
-  var root=productionFixtureLayout!.VerifyBackupDestination();
+  var root=currentRoot;
   // Fail closed if any of the retained automatic copies is missing or has
   // unexpected permissions. The replacement and each removal candidate also
   // get full original-digest and workflow audit validation.
-  foreach(var retained in history.Where(x=>x.Automatic&&x.WorkflowSha256!=null&&x.RetirementState=="Active"&&!candidates.Contains(x)))
+  foreach(var retained in localHistory.Where(x=>x.Automatic&&x.WorkflowSha256!=null&&x.RetirementState=="Active"&&!candidates.Contains(x)))
   {
    var db=LocalStoragePath.FilePath(Path.Combine(root,retained.FileName),mustExist:true,rejectSidecars:true);
    var companion=LocalStoragePath.FilePath(db+".workflow.json",mustExist:true,rejectSidecars:true);
@@ -85,7 +87,7 @@ public sealed partial class LocalPractice
    RecordBackupRetirement(candidate,false);
    // Only our exact, verified automatic filenames are ever removed. Intent
    // precedes deletion so an interruption cannot quietly erase history.
-   if(!Can("Administration.Manage")||!Can("Administration.RecoveryCopy")||productionFixtureLayout.VerifyBackupDestination()!=root)throw new UnauthorizedAccessException();
+   if(!Can("Administration.Manage")||!Can("Administration.RecoveryCopy")||CurrentManagedBackupRoot()!=root)throw new UnauthorizedAccessException();
    File.Delete(LocalStoragePath.FilePath(path,mustExist:true,rejectSidecars:true));
    File.Delete(LocalStoragePath.FilePath(companion,mustExist:true,rejectSidecars:true));
    if(File.Exists(path)||File.Exists(companion))throw new InvalidOperationException("Backup retirement requires review.");
