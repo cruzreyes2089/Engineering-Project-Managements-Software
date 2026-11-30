@@ -5,6 +5,28 @@ namespace PracticeManager.Persistence;
 public sealed partial class LocalPractice
 {
  public bool IsProductionAcceptance=>productionFixtureLayout!=null;
+ public bool SupportsPendingEngineeringFolders=>qualifiedSchema54&&productionFixtureLayout!=null;
+ // Empty directory preparation is not authorization to perform work.
+ // Only the explicitly qualified configured schema-54 route may prepare
+ // accepted pending projects with intact signed evidence and current screening.
+ bool MayPrepareEngineeringFolders(SqliteConnection c,SqliteTransaction t,long project,HandoffRow row)
+ {
+  var state=OperationalState(c,t,project);
+  if(row.State=="Active"&&state=="Active")return ConflictCleared(c,t,project);
+  if(!SupportsPendingEngineeringFolders||row.State!="Pending"||state!="Pending")return false;
+  var agreement=CurrentAgreement(c,t,project);
+  if(agreement==null||agreement.IssuedHash!=row.ProposalHash||!AgreementIntact(c,t,agreement))return false;
+  if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM project_conflict_current WHERE project_id=$p",("$p",project)))!=0&&!ConflictCleared(c,t,project))return false;
+  return Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM projects p JOIN engagements e ON e.id=p.engagement_id JOIN proposal_conflict_cleared r ON r.proposal_id=e.proposal_id AND r.snapshot_hash=$h WHERE p.id=$p",("$p",project),("$h",row.ProposalHash)))==1;
+ }
+ public string ProvisionConfiguredFoldersAfterAcceptance(long project)
+ {
+  if(!SupportsPendingEngineeringFolders)throw new ArgumentException("Accepted-project folder preparation unavailable.");
+  var settings=ReadProjectFolderPreferences(project);
+  if(!settings.Automatic)return "Automatic engineering folders are disabled.";
+  var result=SetupProductionFixtureFolders(project,settings.Template,true,settings.Revision);
+  return "Engineering folders ready: "+result.ProjectDirectory;
+ }
  const string FolderPlacementPrefix="ProjectFolderPlacement:";
  (bool? ByYear,string? Path,string Root) ReadProjectFolderPlacement(SqliteConnection c,SqliteTransaction t,long project,string number)
  {
@@ -91,11 +113,11 @@ public sealed partial class LocalPractice
    var p=ProjectRow(c,t,project);ActiveClient(c,t,p.Client);
    var company=LoadFolderPreferences(c,t);settings=EffectiveFolderPreferences(company,project);
    if(expectedPreferences.HasValue&&settings.Revision!=expectedPreferences.Value)throw new ArgumentException("Folder preferences changed. Retry from project folder settings.");
-   if(automatic&&(!settings.Automatic||p.State!="Active"||!ConflictCleared(c,t,project)))throw new ArgumentException("Automatic setup requires current authorized active project.");
+   if(automatic&&!settings.Automatic)throw new ArgumentException("Automatic folder setup is disabled.");
    var allowed=settings.Template.Select(x=>x.Name).ToHashSet(StringComparer.Ordinal);
    if(frozen.Any(x=>!allowed.Contains(x.Name)))throw new ArgumentException("Select approved project folders.");
-   if(p.State!="Active"||OperationalState(c,t,project)!="Active"||!ConflictCleared(c,t,project))
-    throw new ArgumentException("Authorize project start before creating engineering folders.");
+   if(!MayPrepareEngineeringFolders(c,t,project,p))
+    throw new ArgumentException("Current signed acceptance and clear screening, or authorized active project, required for engineering folders.");
    number=p.Number;
    var placement=ReadProjectFolderPlacement(c,t,project,number);root=placement.Root;
    var storage=ProductionStorageBoundary.ReviewForDailyUse(Path.GetDirectoryName(layout.DataRoot)!,root,layout.BackupRoot);
@@ -113,11 +135,11 @@ public sealed partial class LocalPractice
    throw new UnauthorizedAccessException("Project setup authorization changed.");
   RequireProjectView(connection,transaction);
   var current=ProjectRow(connection,transaction,project);ActiveClient(connection,transaction,current.Client);
-  if(current.Number!=number||current.State!="Active"||OperationalState(connection,transaction,project)!="Active"||!ConflictCleared(connection,transaction,project))
+  if(current.Number!=number||!MayPrepareEngineeringFolders(connection,transaction,project,current))
    throw new ArgumentException("Project changed before folder setup.");
   var latest=EffectiveFolderPreferences(LoadFolderPreferences(connection,transaction),project);
   if(latest.Revision!=settings.Revision||latest.InheritsCompany!=settings.InheritsCompany||latest.Automatic!=settings.Automatic||!latest.Template.SequenceEqual(settings.Template))throw new ArgumentException("Folder preferences changed; reload.");
-  if(automatic&&(!latest.Automatic||current.State!="Active"||!ConflictCleared(connection,transaction,project)))throw new ArgumentException("Automatic setup requires current authorized active project.");
+  if(automatic&&!latest.Automatic)throw new ArgumentException("Automatic folder setup is disabled.");
   var currentPlacement=ReadProjectFolderPlacement(connection,transaction,project,number);
   if(currentPlacement.ByYear!=byYear||currentPlacement.Root!=root)throw new ArgumentException("Project folder location changed. Reload.");
   var result=ProductionProjectFolderCreationCandidate.CreateFixtureFolders(layout,identity,number,frozen,latest.Template,byYear,root,qualifiedSchema53,qualifiedSchema54);
