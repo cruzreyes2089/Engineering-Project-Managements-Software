@@ -229,11 +229,11 @@ public partial class MainWindow : Window
  {
   ClockInButton.IsEnabled=ClockOutButton.IsEnabled=false;AttendanceStatus.Text="Attendance unavailable.";
   if(!authenticated||!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active"){AttendancePanel.Visibility=Visibility.Collapsed;return;}
-  var open=S.ReadMyOpenAttendance();ClockInButton.IsEnabled=open==null;ClockOutButton.IsEnabled=open!=null;
+  var open=S.ReadMyOpenAttendance();var enabled=S.ReadAttendancePreference().Enabled;var show=enabled||open!=null;DashboardClocks.Visibility=AttendanceStatus.Visibility=show?Visibility.Visible:Visibility.Collapsed;ClockInButton.IsEnabled=enabled&&open==null;ClockOutButton.IsEnabled=open!=null;
   var state=open==null?"Clocked out":"Clocked in since "+open.ClockIn.ToLocalTime().ToString("g");
   AttendanceStatus.Text=(result==null?"":result+" — ")+state;
  }
- void ClockIn_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance(S.ClockIn()));
+ void ClockIn_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.ReadAttendancePreference().Enabled)throw new ArgumentException("Optional attendance tracking is disabled by the company.");RefreshAttendance(S.ClockIn());});
  void ClockOut_Click(object sender,RoutedEventArgs e)=>Run(()=>{var open=S.ReadMyOpenAttendance();RefreshAttendance(open==null?"No open session":S.ClockOut(open.Id));});
  void AttendanceRefresh_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance());
  void ShowWorkEntries(string? entry=null)
@@ -314,7 +314,9 @@ public partial class MainWindow : Window
   if(admin){var settings=S.ReadCompanySettings();p.Children.Add(new TextBlock{Text="Registered company name"});p.Children.Add(new TextBox{Text=settings.Name,IsReadOnly=true});p.Children.Add(new TextBlock{Text="Client number prefix"});p.Children.Add(new TextBox{Text=settings.ClientPrefix,IsReadOnly=true});var compliance=S.ReadFirmComplianceStatus();p.Children.Add(new TextBlock{Text="Conflict screening: "+compliance.Mode});p.Children.Add(new TextBlock{Text=$"{compliance.Source} (database schema {compliance.Schema})",TextWrapping=TextWrapping.Wrap});p.Children.Add(new TextBlock{Text="Identity, numbering and screening policy are established at company setup; changes require a reviewed procedure.",TextWrapping=TextWrapping.Wrap});}if(admin&&S.SupportsDirectExpenses){var mileage=new Button{Content="Mileage reimbursement settings"};mileage.Click+=(_,_)=>Run(()=>new MileageRateWindow(S){Owner=this}.ShowDialog());p.Children.Add(mileage);}
   else p.Children.Add(new TextBlock{Text=S.FirmName(),TextWrapping=TextWrapping.Wrap});
   if(admin&&recovery&&S.IsProductionAcceptance)AddProjectFolderSettings(p);
-  if(admin){var pay=new Button{Content="Pay period settings"};pay.Click+=(_,_)=>Run(()=>new PayPeriodSettingsWindow(S){Owner=this}.ShowDialog());p.Children.Add(pay);}
+  if(admin){var pay=new Button{Content="Pay period settings"};pay.Click+=(_,_)=>Run(()=>new PayPeriodSettingsWindow(S){Owner=this}.ShowDialog());p.Children.Add(pay);
+   var attendance=S.ReadAttendancePreference();var enabled=new CheckBox{Content="Enable optional clock in / clock out",IsChecked=attendance.Enabled};p.Children.Add(enabled);p.Children.Add(new TextBlock{Text="Employees may use attendance tracking if enabled. Manual timesheets remain available; only authorized managers can correct attendance.",TextWrapping=TextWrapping.Wrap});var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};var save=new Button{Content="Save attendance preference"};save.Click+=(_,_)=>Run(()=>{try{attendance=S.SaveAttendancePreference(attendance.Revision,enabled.IsChecked==true);feedback.Text="Attendance preference saved.";}catch(ArgumentException ex){feedback.Text=ex.Message;}});p.Children.Add(save);p.Children.Add(feedback);}
+
   if(recovery)
   {
    p.Children.Add(new TextBlock{Text="Backups",FontSize=20,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,16,0,4)});

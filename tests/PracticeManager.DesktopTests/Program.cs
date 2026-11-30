@@ -193,6 +193,26 @@ internal static class Program
    Check(worker.ReadMySubmissions(today,today).Count(x=>x.Kind=="Expense")==1,"actual Save expense action commits one record");
    var expense=worker.ReadMySubmissions(today,today).Single(x=>x.Kind=="Expense").Id;
    Check(service.ReadProjectPhases(pending.Id).Count==0&&worker.ReadMySubmissions(today,today).Any(x=>x.Id==expense&&x.Amount==150m),"task-free expense and time persist before optional planning");
+   Check(!worker.ReadAttendancePreference().Enabled,"optional attendance disabled by default; manual work entry still works");
+   var attendancePreference=service.ReadAttendancePreference();service.SaveAttendancePreference(attendancePreference.Revision,true);
+   Check(worker.ReadAttendancePreference().Enabled,"employee sees enabled company attendance preference");
+   service.SaveAttendancePreference(service.ReadAttendancePreference().Revision,false);
+   Check(!worker.ReadAttendancePreference().Enabled,"optional attendance can be disabled again");
+   service.AddMileageRate(0,today,0.60m);
+   Exception? mileageFailure=null;
+   var mileagePage=new WorkEntriesPage(worker,host,form=>{try{
+    var projectChoice=Descendants<ComboBox>(form).Single(x=>x.ItemsSource is IEnumerable<DirectWorkChoice>);
+    Check(projectChoice.SelectedItem is DirectWorkChoice,"mileage form uses authorized project");
+    Descendants<ComboBox>(form).Single(x=>x.Items.Cast<object>().Contains("Mileage")).SelectedItem="Mileage";
+    Descendants<TextBox>(form).Single(x=>x.MaxLength==20).Text="10";
+    Descendants<TextBox>(form).Single(x=>x.MaxLength==1000).Text="Synthetic site trip";
+    Click(ButtonNamed(form,"Save expense"));
+   }catch(Exception ex){mileageFailure=ex;}});
+   host.Content=mileagePage;Click(ButtonNamed(mileagePage,"Add expense"));
+   if(mileageFailure!=null)throw new InvalidOperationException("Mileage form failed.",mileageFailure);
+   var mileage=worker.ReadMySubmissions(today,today).Single(x=>x.Kind=="Expense"&&x.Id!=expense);
+   Check(mileage.Amount==null&&worker.ReadMyMileageDetails(mileage.Id)?.Miles==10m&&!worker.Can("Billing.Rates"),"ordinary employee mileage record retains miles but not calculated amount or financial-rate permission");
+   Check(service.ReadMileageFinancialDetails(mileage.Id)?.Reimbursement==6m,"authorized financial reviewer sees correct mileage reimbursement");
    var review=new WorkReviewPage(service,host,_=>"Synthetic reviewed evidence",_=>true);host.Content=review;
    var reviewGrid=Descendants<DataGrid>(review).Single(g=>g.ItemsSource is IEnumerable<WorkReviewRow>);
    var reviewTabs=Descendants<TabControl>(review).Single();
