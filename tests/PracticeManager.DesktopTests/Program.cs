@@ -231,9 +231,9 @@ internal static class Program
    }
    var reportsPage=new ProjectReportsPage(service,host);host.Content=reportsPage;
    Check(ButtonNamed(reportsPage,"Pay period hours summary").IsEnabled&&ButtonNamed(reportsPage,"Employee time detail").IsEnabled,"employee reporting controls directly available on Reports");
-   var policy=new PayPeriodPolicy("Biweekly",today.AddDays(-3));service.SavePayPeriodSettings(service.ReadPayPeriodSettings().Revision,policy);
+   var payPolicy=new PayPeriodPolicy("Biweekly",today.AddDays(-3));service.SavePayPeriodSettings(service.ReadPayPeriodSettings().Revision,payPolicy);
    var reportWindow=new EmployeeTimeReportWindow(service,true);
-   var dates=Descendants<DatePicker>(reportWindow).ToArray();var period=policy.PeriodContaining(today);
+   var dates=Descendants<DatePicker>(reportWindow).ToArray();var period=payPolicy.PeriodContaining(today);
    Check(dates.Length==2&&DateOnly.FromDateTime(dates[0].SelectedDate!.Value)==period.Start&&DateOnly.FromDateTime(dates[1].SelectedDate!.Value)==period.End,"pay period summary opens on correct current biweekly range");
    Click(ButtonNamed(reportWindow,"Previous period"));Check(DateOnly.FromDateTime(dates[0].SelectedDate!.Value)==period.Start.AddDays(-14)&&DateOnly.FromDateTime(dates[1].SelectedDate!.Value)==period.End.AddDays(-14),"previous pay period selects exact prior dates");
    Click(ButtonNamed(reportWindow,"Next period"));Click(ButtonNamed(reportWindow,"Generate"));
