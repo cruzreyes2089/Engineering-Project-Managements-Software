@@ -1,0 +1,37 @@
+using PracticeManager.Core;
+using PracticeManager.Persistence;
+internal static class IntegratedAcceptanceStartupTests
+{
+ internal static void Run(string parent,string pw,Action<bool,string> check)
+ {
+  if(!OperatingSystem.IsWindows())return;
+  var root=Directory.CreateDirectory(Path.Combine(parent,"i54")).FullName;
+  void Refuse(Action a,string label){try{a();}catch(ArgumentException){check(true,label);return;}catch(UnauthorizedAccessException){check(true,label);return;}catch(InvalidOperationException){check(true,label);return;}throw new Exception("FAIL: "+label);}
+  var workspace=DevelopmentWorkspace.Resolve(root,new[]{"--integrated-acceptance-new"});
+  var id=workspace.AcceptanceId!;
+  check(workspace.IsIntegratedAcceptance&&workspace.IsAcceptance&&!File.Exists(workspace.DatabasePath),"integrated candidate reserves isolated fresh session");
+  Refuse(()=>LocalPractice.OpenIntegratedAcceptance(root,id,false),"unfinished integrated session cannot silently reopen");
+  var service=LocalPractice.OpenIntegratedAcceptance(root,id,true);
+  check(!service.IsInitialized()&&service.SupportsDirectWork&&service.SupportsDirectExpenses&&service.SupportsPersistentWeeklyDrafts&&service.SupportsProposalIntake,"integrated desktop candidate exposes all verified capabilities");
+  Refuse(()=>LocalPractice.OpenIntegratedAcceptance(root,id,true),"integrated candidate refuses existing database creation");
+  Refuse(()=>service.Bootstrap("Synthetic practice","owner",pw,"QA"),"integrated firm requires explicit screening policy");
+  service.BootstrapConfiguredFirm("Synthetic integrated practice","owner",pw,"QA","Standard");
+  check(service.Login("owner",pw)&&service.ReadFirmComplianceStatus()==("Standard",54,"Explicit initial company policy"),"integrated candidate preserves explicit Standard screening");
+  check(!service.CanTestAccountingConnection()&&!service.Can("Accounting.WireDraft.Rehearse")&&!service.Can("Administration.LegacyCrmImport")&&!service.Can("Administration.HistoricalProjectImport"),"integrated acceptance denies external accounting and import permissions");
+  var client=service.SaveClient(new Client(0,"","Business / Company","Synthetic integrated client","","","","","","","","","","","Active"));
+  var proposal=service.CreateProposalIntakeCandidate(new(client,"Synthetic minimal proposal"));
+  check(service.SearchProposals().Single(x=>x.Id==proposal).Fee==null,"integrated acceptance uses minimal proposal intake");
+  service.Logout();
+  var resumed=LocalPractice.OpenIntegratedAcceptance(root,id,false);
+  check(resumed.Login("owner",pw)&&resumed.FirmName()=="Synthetic integrated practice"&&resumed.SearchProposals().Single().Id==proposal&&resumed.SupportsDirectExpenses,"exact integrated session reopens same company and candidate");
+  resumed.Logout();
+  Refuse(()=>LocalPractice.ReopenDevelopmentWorkspace(root,workspace),"ordinary development opener refuses integrated acceptance");
+  Refuse(()=>new LocalPractice(workspace.DatabasePath),"ordinary schema initialization refuses integrated schema 54");
+  Refuse(()=>LocalPractice.OpenIntegratedAcceptance(root,"../practice-dev.db",false),"integrated session rejects path traversal");
+  check(!Directory.Exists(Path.Combine(root,"CRC Practice Manager DEV"))&&!Directory.Exists(Path.Combine(root,"CRC Practice Manager DATA")),"no ordinary development or installed data directory created");
+  var marker=Path.Combine(Path.GetDirectoryName(workspace.DatabasePath)!,"integrated-acceptance-session.txt");
+  File.WriteAllText(marker,Guid.NewGuid().ToString("N"));
+  Refuse(()=>LocalPractice.OpenIntegratedAcceptance(root,id,false),"integrated session rejects altered marker");
+  Refuse(()=>resumed.IsInitialized(),"open integrated service revalidates session marker before further access");
+ }
+}
