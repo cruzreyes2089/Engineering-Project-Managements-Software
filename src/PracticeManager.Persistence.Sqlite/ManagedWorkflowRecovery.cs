@@ -52,7 +52,7 @@ public sealed partial class LocalPractice
  byte[] ReadManagedWorkflowBundle(string path,ManagedBackupReceipt receipt)
  {
   var target=LocalStoragePath.FilePath(path+".workflow.json",mustExist:true,rejectSidecars:true);
-  VerifyProductionRecoveryDestination(target);
+  VerifyHistoricalRecoverySource(target);
   if(!WorkspaceConfidentiality.HasRestrictedFileAcl(target))throw new ArgumentException("Workflow recovery bundle permissions require review.");
   using var stream=new FileStream(target,FileMode.Open,FileAccess.Read,FileShare.Read);
   if(stream.Length is <2 or >WorkflowRecoveryMaxBytes)throw new ArgumentException("Workflow recovery bundle size invalid.");
