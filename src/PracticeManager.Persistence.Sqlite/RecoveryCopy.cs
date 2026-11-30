@@ -12,13 +12,13 @@ public sealed partial class LocalPractice
  {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured acceptance backup unavailable.");
   if(!Can("Administration.RecoveryCopy"))throw new UnauthorizedAccessException();
-  var root=layout.VerifyBackupDestination();
+  var root=CurrentManagedBackupRoot();
   return CreateRecoveryCopy(Path.Combine(root,"CRC-recovery-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N")+".db"));
  }
  void VerifyProductionRecoveryDestination(string target)
  {
   if(productionFixtureLayout==null)return;
-  var root=productionFixtureLayout.VerifyBackupDestination();
+  var root=CurrentManagedBackupRoot();
   if(!string.Equals(Path.GetDirectoryName(target),root,StringComparison.OrdinalIgnoreCase))
    throw new ArgumentException("Use the configured backup directory.");
  }
