@@ -114,7 +114,7 @@ public sealed partial class LocalPractice
   var start=GetDirectoryContext();if(start.Context==null)return new(start.Outcome);var d=start.Context;
   if(role is not ("ServiceIncome" or "OfficeExpense")||chosen.Key==Guid.Empty)return new("InvalidRole");
   if(revision!=d.Profile.Revision)return new("ProfileChanged");
-  var result=await ReadSavedAccountsAsync(ct);
+  var result=await ReadStableMappedAccountsAsync(ct);
   if(!result.Success||result.Accounts==null)return new(result.Outcome);
   if(result.ProfileRevision!=revision)return new("ProfileChanged");
   var selected=result.Accounts.Rows.SingleOrDefault(x=>x.Key==chosen.Key);
