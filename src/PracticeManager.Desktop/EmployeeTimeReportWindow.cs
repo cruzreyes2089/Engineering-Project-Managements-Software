@@ -24,7 +24,10 @@ internal sealed class EmployeeTimeReportWindow:Window
   void Field(string label,Control control){var p=new StackPanel{Margin=new Thickness(4)};p.Children.Add(new TextBlock{Text=label});p.Children.Add(control);filters.Children.Add(p);}
   Field("Employee",employee);Field("Project",project);Field("From (inclusive)",start);Field("To (inclusive)",end);Field("Review status",state);
   WorkWindowFields.Button(filters,"Generate",Refresh);WorkWindowFields.Button(filters,"Export CSV",Export);WorkWindowFields.Button(filters,"Clear filters",Reset);
-  head.Children.Add(filters);head.Children.Add(summary);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
+  head.Children.Add(filters);
+  var periods=new WrapPanel();var periodLabel=new TextBlock{VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap};periods.Children.Add(periodLabel);
+  void SetPeriod(DateOnly day){try{var policy=service.ReadPayPeriodSettings().Policy??throw new ArgumentException("Set a company pay period first, or use the custom date range.");var range=policy.PeriodContaining(day);start.SelectedDate=range.Start.ToDateTime(TimeOnly.MinValue);end.SelectedDate=range.End.ToDateTime(TimeOnly.MinValue);periodLabel.Text=policy.Mode+" • "+range.Start.ToString("MMM d")+" – "+range.End.ToString("MMM d, yyyy");}catch(ArgumentException ex){summary.Text=ex.Message;}catch(Exception){summary.Text="Pay period unavailable.";}}
+  WorkWindowFields.Button(periods,"Current pay period",()=>SetPeriod(DateOnly.FromDateTime(DateTime.Today)));WorkWindowFields.Button(periods,"Previous period",()=>SetPeriod(WorkWindowFields.Day(start).AddDays(-1)));WorkWindowFields.Button(periods,"Next period",()=>SetPeriod(WorkWindowFields.Day(end).AddDays(1)));head.Children.Add(periods);head.Children.Add(summary);DockPanel.SetDock(head,Dock.Top);root.Children.Add(head);
   WorkWindowFields.Columns(grid,("Employee no.","EmployeeNumber"),("Employee","Employee"),("Work date","WorkDate"),("Source","Source"),("Project","ProjectNumber"),("Task / category","TaskOrCategory"),("Hours","Hours"),("Status","Status"),("Record ID","SubmissionId"));
   root.Children.Add(grid);Content=root;
   employee.SelectionChanged+=(_,_)=>Clear();project.SelectionChanged+=(_,_)=>Clear();state.SelectionChanged+=(_,_)=>Clear();start.SelectedDateChanged+=(_,_)=>Clear();end.SelectedDateChanged+=(_,_)=>Clear();

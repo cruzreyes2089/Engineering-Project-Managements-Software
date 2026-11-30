@@ -3,6 +3,11 @@ internal static class TimesheetWeekTests
 {
  public static void Run(Action<bool,string> check)
  {
+  var period=new PayPeriodPolicy("Biweekly",new DateOnly(2026,11,2));
+  check(period.PeriodContaining(new DateOnly(2026,11,1))==(new DateOnly(2026,10,19),new DateOnly(2026,11,1)),"biweekly dates before reference anchor align correctly");
+  check(period.PeriodContaining(new DateOnly(2026,11,16))==(new DateOnly(2026,11,16),new DateOnly(2026,11,29)),"biweekly next period");
+  check(new PayPeriodPolicy("Semimonthly",new DateOnly(2000,1,1)).PeriodContaining(new DateOnly(2028,2,29))==(new DateOnly(2028,2,16),new DateOnly(2028,2,29)),"semimonthly leap month end");
+
   var monday=new DateOnly(2026,11,23);
   void Invalid(Action action,string name){try{action();}catch(ArgumentException){check(true,name);return;}throw new Exception("FAIL: "+name);}
   var pacific=TimeZoneInfo.FindSystemTimeZoneById("Pacific Standard Time");

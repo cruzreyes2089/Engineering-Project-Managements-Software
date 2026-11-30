@@ -329,6 +329,13 @@ internal static class ProductionStorageBoundaryTests
    correctedReopen.Logout();
    var changedBackupReopen=ProductionWorkspaceStartupCandidate.Reopen(correctionProfile).Service;
    check(changedBackupReopen.Login("owner",pw)&&changedBackupReopen.ReadBackupDestinationSettings()==newBackupSettings&&changedBackupReopen.ReadManagedBackupHistory().Count==2,"backup location and historical receipts persist across restart");
+   var initialUnified=changedBackupReopen.ReadConfiguredFolderPreferences();
+   Refuse(()=>changedBackupReopen.SaveUnifiedStorageSettings(initialUnified.Revision,1,childRoot,childRoot,prospectiveBackup,true,true,true,true),"unified settings reject overlapping roots before changes");
+   check(changedBackupReopen.ReadConfiguredFolderPreferences().Revision==initialUnified.Revision,"failed unified settings preserve revision");
+   var unifiedAdmin=Path.Combine(parent,"pc-admin-unified");var unifiedBackup=Path.Combine(parent,"pc-backup-unified");
+   var unified=changedBackupReopen.SaveUnifiedStorageSettings(initialUnified.Revision,1,childRoot,unifiedAdmin,unifiedBackup,true,false,true,true);
+   check(unified.Folders.Revision==initialUnified.Revision+1&&unified.Folders.AdministrativeRoot==unifiedAdmin&&unified.Folders.Automatic&&!unified.Folders.AutomaticAdministrativeFolders&&unified.Backup.Root==unifiedBackup&&Directory.Exists(unifiedAdmin)&&Directory.Exists(unifiedBackup),"one storage save commits preferences and new protected roots");
+   check(changedBackupReopen.ReadManagedBackupHistory().Count==2,"unified storage change preserves historical backups");
    changedBackupReopen.Logout();
    var startupProfile=Directory.CreateDirectory(Path.Combine(parent,"ps")).FullName;
    var startupProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(parent,"ps-projects"));

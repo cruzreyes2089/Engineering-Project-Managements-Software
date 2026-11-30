@@ -45,7 +45,7 @@ internal static class EngagementTests
   check(results.Count(x=>x.Outcome=="Accepted")==1&&results.Count(x=>x.Outcome=="AlreadyAccepted")==1&&results.Select(x=>x.ProjectId).Distinct().Count()==1,"concurrent acceptance creates one project");
   var project=s.SearchPendingProjects().Single();check(project.Number==yearPrefix+"0001","independent annual project sequence starts at one");check(project.State=="Pending"&&project.SetupState=="NotStarted"&&project.ProposalId==id,"acceptance never authorizes start");
   check(s.ReadClientCount()==1&&s.ReadProjectDashboardCounts()==(1L,0L),"dashboard counts actual pending project and client");
-  check(project.ReportLabel==project.Number+" — "+project.Title,"report project selector retains number and title");
+  check(project.ReportLabel==project.Number+" — "+project.Title+" — "+project.ClientName+" ("+project.State+")","report project selector retains number and title");
   check(s.SearchPendingProjects("Synthetic site","Pending").Single().Id==project.Id&&s.SearchPendingProjects("Synthetic site","Active").Count==0,"project site and status filters intersect");
   check(s.SearchPendingProjects("No matching site").Count==0&&s.SearchPendingProjects(project.Number).Single().Id==project.Id,"project search matches number and empty results correctly");
   check(s.SearchProposals("Synthetic site").Single().Id==id,"proposal search includes site");
