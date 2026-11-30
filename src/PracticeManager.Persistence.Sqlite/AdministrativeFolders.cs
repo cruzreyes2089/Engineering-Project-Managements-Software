@@ -24,6 +24,7 @@ public sealed partial class LocalPractice
   var prior=LoadFolderPreferences(c,t);
   if(prior.Revision!=expectedRevision||prior.Revision>=MaxWorkflowPreferenceRevisions)throw new ArgumentException("Company settings changed. Reload.");
   var root=ProductionStorageBoundary.ReviewProposedProjectDirectory(Path.GetDirectoryName(layout.DataRoot)!,proposed,layout.BackupRoot).ProjectRoot;
+  RequireAcceptanceStorageRoot(root);
   if(EngineeringRootHistory(c,t).Concat(BackupRootHistory(c,t)).Any(x=>ProjectFolderPolicy.Overlaps(x,root)))throw new ArgumentException("Administrative storage overlaps an engineering root.");
   var history=AdministrativeRootHistory(c,t);
   if(prior.AdministrativeRoot!=null&&(history.Count==0||history[^1]!=prior.AdministrativeRoot))throw new ArgumentException("Administrative root history requires review.");
