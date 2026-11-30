@@ -1,0 +1,135 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Globalization;
+using PracticeManager.Core;
+using PracticeManager.Desktop;
+using PracticeManager.Persistence;
+
+internal static class Program
+{
+ static void Check(bool condition,string description)
+ {
+  if(!condition)throw new InvalidOperationException("FAIL: "+description);
+  Console.WriteLine("PASS: "+description);
+ }
+ static IEnumerable<T> Descendants<T>(DependencyObject element) where T:DependencyObject
+ {
+  if(element is T typed)yield return typed;
+  foreach(var child in LogicalTreeHelper.GetChildren(element))
+   if(child is DependencyObject d)foreach(var result in Descendants<T>(d))yield return result;
+ }
+ static Button ButtonNamed(DependencyObject root,string text)=>Descendants<Button>(root).Single(b=>Equals(b.Content,text));
+ static void Click(Button button)
+ {
+  Check(button.IsEnabled&&button.Visibility==Visibility.Visible,"action available: "+button.Content);
+  button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,button));
+ }
+ static TextBox Field(DependencyObject root,string label)=>Descendants<TextBox>(root).Single(b=>AutomationProperties.GetName(b)==label);
+ static void VerifyInputLayout(TextBox box,string sample,double fontSize)
+ {
+  box.FontFamily=new FontFamily("Segoe UI");box.FontSize=fontSize;box.Text=sample;
+  box.Measure(new Size(500,200));
+  box.Arrange(new Rect(0,0,500,box.DesiredSize.Height));
+  var text=new FormattedText(sample,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,
+   new Typeface(box.FontFamily,box.FontStyle,box.FontWeight,box.FontStretch),box.FontSize,Brushes.Black,VisualTreeHelper.GetDpi(box).PixelsPerDip);
+  var usable=box.ActualHeight-box.Padding.Top-box.Padding.Bottom-box.BorderThickness.Top-box.BorderThickness.Bottom;
+  Check(usable+0.5>=text.Height,"proposal field fits text at font size "+fontSize+": "+AutomationProperties.GetName(box));
+ }
+ [STAThread]
+ static int Main()
+ {
+  try
+  {
+   var app=new App();app.InitializeComponent();
+   var root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"crc-ui-"+Guid.NewGuid().ToString("N"))).FullName;
+   var session=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-new"});
+   var service=session.Service;
+   const string pw="Synthetic-desktop-fixture-54";
+   var admin=service.SuggestedInitialAdministrativeRoot();
+   service.BootstrapConfiguredFirm("Synthetic desktop regression","owner",pw,"CL","Standard",automaticProjectFolders:true,administrativeRoot:admin);
+   Check(service.Login("owner",pw)&&Directory.Exists(admin),"company setup creates administrative directory");
+   var client=service.SaveClient(new Client(0,"","Business / Company","Synthetic desktop client","","","","","","","","","","","Active"));
+   var pdf=Path.Combine(root,"synthetic-agreement.pdf");
+   File.WriteAllBytes(pdf,"%PDF-1.7\nSynthetic test-only agreement bytes\n%%EOF"u8.ToArray());
+   var host=new Window{FontFamily=new FontFamily("Segoe UI"),FontSize=14,Width=1160,Height=780};
+   var page=new EngagementPage(service,host,()=>pdf);host.Content=page;
+   var tabs=Descendants<TabControl>(page).Single();tabs.SelectedItem=tabs.Items.Cast<TabItem>().Single(t=>Equals(t.Header,"Proposals"));
+   Click(ButtonNamed(page,"New proposal"));
+   var title=Field(page,"Project title");var address=Field(page,"Project address (optional for draft)");var fee=Field(page,"Proposed fee (USD, optional for draft)");
+   foreach(var fontSize in new[]{14d,17.5d,21d})
+   {
+    VerifyInputLayout(title,"Single family addition",fontSize);
+    VerifyInputLayout(address,"123 Synthetic street",fontSize);
+    VerifyInputLayout(fee,"5000",fontSize);
+   }
+   var clients=Descendants<ComboBox>(page).Single(b=>b.SelectedValuePath=="Id");
+   clients.SelectedValue=client;
+   Click(ButtonNamed(page,"Save draft"));
+   var proposal=service.SearchProposals("").Single();
+   Check(proposal.Fee==5000m&&proposal.Title=="Single family addition","actual proposal Save draft persists input");
+   var adminFolder=service.ReadAdministrativeFolder("Proposal",proposal.Id);
+   Check(adminFolder!=null&&Directory.Exists(adminFolder)&&AdministrativeFolderPolicy.ProjectSubfolders.All(n=>Directory.Exists(Path.Combine(adminFolder,n))),"actual proposal Save draft creates administrative subfolders");
+   var adminButton=ButtonNamed(page,"Open proposal folder");
+   Check(adminButton.IsEnabled&&adminButton.Parent is WrapPanel&&LogicalTreeHelper.GetParent(adminButton.Parent) is StackPanel,"proposal folder action is directly in main toolbar");
+   Click(ButtonNamed(page,"Conflict review"));
+   var screening=Descendants<ConflictReviewPanel>(page).Single();
+   var policy=Descendants<Expander>(screening).Single(e=>e.Header?.ToString()?.StartsWith("Advanced: jurisdiction")==true);
+   Check(!policy.IsExpanded,"Standard policy management is collapsed by default");
+   var decision=Descendants<ComboBox>(screening).Single(c=>c.Items.Cast<object>().Any(i=>Equals(i,"No known conflict")));
+   var city=Descendants<TextBox>(screening).Single(b=>b.MaxLength==300);
+   city.Text="Synthetic unregistered city";
+   decision.SelectedItem="No known conflict";
+   var confirmation=Descendants<CheckBox>(screening).Single(c=>c.Content?.ToString()?.StartsWith("I reviewed the current facts")==true);
+   confirmation.IsChecked=true;
+   Click(ButtonNamed(screening,"Save screening"));
+   Check(service.ReadProposalConflictStatus(proposal.Id,proposal.Revision)=="Clear"&&service.ReadJurisdictionPolicy().Count==0,"actual Standard Save screening clears without separate jurisdiction policy");
+   var done=ButtonNamed(screening,"Done — return to proposal");
+   Check(done.IsEnabled,"ordinary screening enables Done");
+   policy.IsExpanded=true;
+   Click(ButtonNamed(screening,"Save jurisdiction policy"));
+   Check(done.IsEnabled,"optional policy validation does not disable previously saved screening");
+   Click(done);
+   Check(ButtonNamed(page,"Record issued").IsEnabled,"clear screening enables issue action");
+   // Only native confirmation dialog is bypassed here; use the same checked service operation.
+   var hash=service.RecordProposalIssued(proposal.Id,proposal.Revision);page.RefreshPage();
+   var proposalGrid=Descendants<DataGrid>(page).Single(g=>g.ItemsSource is IEnumerable<ProposalSummary>);
+   proposalGrid.SelectedItem=service.SearchProposals("").Single();
+   // Grid items must use the current collection object; selection by record equality is supported.
+   if(proposalGrid.SelectedItem==null)proposalGrid.SelectedIndex=0;
+   Click(ButtonNamed(page,"Record accepted / create project"));
+   var accept=ButtonNamed(page,"Confirm acceptance and create project");
+   Click(accept);
+   Check(service.SearchPendingProjects().Count==0,"actual acceptance action refuses missing signed evidence");
+   Click(ButtonNamed(page,"Select signed PDF"));
+   Descendants<CheckBox>(page).Single(c=>c.Content?.ToString()?.StartsWith("I reviewed signatures")==true).IsChecked=true;
+   Descendants<TextBox>(page).Single(b=>b.MaxLength==900).Text="Synthetic agreement review";
+   Click(accept);
+   var pending=service.SearchPendingProjects().Single();
+   var projectFolder=service.ReadConfiguredProjectFolder(pending.Id);
+   Check(projectFolder!=null&&Directory.Exists(projectFolder)&&ProjectFolderTemplate.Defaults.Where(n=>n.IncludedByDefault).All(n=>Directory.Exists(Path.Combine(projectFolder,n.Name))),"actual signed acceptance button automatically creates engineering folders");
+   Check(ButtonNamed(page,"Open project folder").IsEnabled,"pending project has usable Open project folder action");
+   Check(service.ReadAdministrativeFolder("Project",pending.Id)==adminFolder,"project shares proposal-owned administrative folder");
+   var handoff=service.ReadProjectHandoff(pending.Id);
+   Check(handoff.State=="Pending"&&!handoff.HasAuthorization&&handoff.CurrentAgreement!=null,"folder creation does not authorize work");
+   var setup=new ProjectHandoffWindow(service,pending.Id);
+   Check(!ButtonNamed(setup,"Start project").IsEnabled,"start remains disabled before current project screening");
+   Descendants<CheckBox>(setup).Single(c=>c.Content?.ToString()?.StartsWith("I confirm the prior four No answers")==true).IsChecked=true;
+   Click(ButtonNamed(setup,"Confirm unchanged screening"));
+   Check(ButtonNamed(setup,"Start project").IsEnabled&&service.ReadProjectConflictStatus(pending.Id)=="Clear","actual project quick-screening action enables start");
+   var a=handoff.CurrentAgreement!;
+   Check(service.AuthorizeProjectStart(pending.Id,hash,a.Id,a.PdfHash,true,"Synthetic explicit start")=="Active","start service retains separate explicit authorization");
+   service.ProvisionConfiguredFoldersAfterStart(pending.Id);
+   Check(service.ReadConfiguredProjectFolder(pending.Id)==projectFolder,"start reuses accepted project folder");
+   service.Logout();
+   var reopened=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-session",session.SessionId}).Service;
+   Check(reopened.Login("owner",pw)&&reopened.ReadConfiguredProjectFolder(pending.Id)==projectFolder&&reopened.ReadAdministrativeFolder("Proposal",proposal.Id)==adminFolder,"same session reopens with both folder bindings");
+   reopened.Logout();
+   Console.WriteLine("CRC WPF DESKTOP WORKFLOW REGRESSION: PASS");
+   return 0;
+  }
+  catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
+ }
+}
