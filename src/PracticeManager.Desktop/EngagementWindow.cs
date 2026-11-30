@@ -78,16 +78,16 @@ internal sealed class EngagementPage:UserControl
   {
    actions.Children.Add(openFolder);
    if(service.Can("Projects.Setup"))actions.Children.Add(createFolder);
-   openFolder.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");var path=service.ReadConfiguredProjectFolder(p.Id)??throw new ArgumentException("Project folders have not been created.");System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo{FileName=path,UseShellExecute=true});});
+   openFolder.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");var path=service.ReadConfiguredProjectFolder(p.Id);if(path==null&&p.State=="Pending"&&service.SupportsPendingEngineeringFolders){service.ProvisionConfiguredFoldersAfterAcceptance(p.Id);path=service.ReadConfiguredProjectFolder(p.Id);UpdateFolder();}if(path==null)throw new ArgumentException("Project folders have not been created.");System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo{FileName=path,UseShellExecute=true});});
    createFolder.Click+=(_,_)=>Run(()=>{if(projects.SelectedItem is not PendingProject p)throw new ArgumentException("Select a project.");new ProjectFolderTemplateWindow(service,p.Id,p.ReportLabel){Owner=owner}.ShowDialog();UpdateFolder();});
   }
   void UpdateFolder()
   {
-   openFolder.IsEnabled=createFolder.IsEnabled=false;createFolder.Visibility=Visibility.Collapsed;folderPath.Text="";
+   openFolder.IsEnabled=createFolder.IsEnabled=false;openFolder.Content="Open project folder";createFolder.Visibility=Visibility.Collapsed;folderPath.Text="";
    if(!service.IsProductionAcceptance||projects.SelectedItem is not PendingProject p)return;
    try{
-    var path=service.ReadConfiguredProjectFolder(p.Id);folderPath.Text=path==null?(p.State=="Pending"?"Engineering folder will be created after project start is authorized.":"Project folder not created."): "Project folder: "+path;
-    openFolder.IsEnabled=path!=null;
+    var path=service.ReadConfiguredProjectFolder(p.Id);folderPath.Text=path==null?(p.State=="Pending"?(service.SupportsPendingEngineeringFolders?"Engineering folders not ready. Select Prepare project folders to retry automatic setup.":"Engineering folder will be created after project start is authorized."):"Project folder not created."): "Project folder: "+path;
+    var preparePending=path==null&&p.State=="Pending"&&service.SupportsPendingEngineeringFolders&&service.Can("Projects.Setup");openFolder.IsEnabled=path!=null||preparePending;openFolder.Content=preparePending?"Prepare project folders":"Open project folder";
     createFolder.IsEnabled=service.Can("Projects.Setup")&&p.State=="Active"&&p.ConflictStatus=="Clear";
     createFolder.Content=path==null?"Complete folder setup":"Folder settings";createFolder.Visibility=createFolder.IsEnabled?Visibility.Visible:Visibility.Collapsed;
    }catch(UnauthorizedAccessException){folderPath.Text="Project folder access denied.";}catch(Exception){folderPath.Text="Project folder unavailable; review storage configuration.";}
@@ -244,8 +244,10 @@ internal sealed class EngagementPage:UserControl
    }
    else result=service.RecordProposalDecision(x.Id,x.SnapshotHash??"",accepted,note.Text);
    if(result.Outcome is not ("Accepted" or "AlreadyAccepted" or "Rejected")){feedback.Text=result.Outcome;return;}
+   var folderOutcome="";
+   if(accepted&&result.ProjectId.HasValue&&service.SupportsPendingEngineeringFolders){try{folderOutcome=" "+service.ProvisionConfiguredFoldersAfterAcceptance(result.ProjectId.Value);}catch(ArgumentException ex){folderOutcome=" Project record saved; engineering folder setup needs attention: "+ex.Message;}catch(Exception){folderOutcome=" Project record saved; engineering folder setup needs attention. Select Prepare project folders.";}}
    ReturnToProposals();
-   if(accepted&&result.ProjectId.HasValue&&projectTab!=null){search.Clear();projectState.SelectedIndex=0;Refresh();projects.SelectedItem=(projects.ItemsSource as IEnumerable<PendingProject>)?.FirstOrDefault(row=>row.Id==result.ProjectId.Value);tabs.SelectedItem=projectTab;status.Text=(requiresAgreement?"Project created with reviewed signed agreement. Open project to complete start requirements.":"Project created. Select Open project to review agreement and start requirements.")+AutomaticAdministrativeFolder("Project",result.ProjectId.Value);}
+   if(accepted&&result.ProjectId.HasValue&&projectTab!=null){search.Clear();projectState.SelectedIndex=0;Refresh();projects.SelectedItem=(projects.ItemsSource as IEnumerable<PendingProject>)?.FirstOrDefault(row=>row.Id==result.ProjectId.Value);tabs.SelectedItem=projectTab;status.Text=(requiresAgreement?"Project created with reviewed signed agreement. Start authorization is separate from folder preparation. Select Open project when ready to start work.":"Project created. Select Open project to review agreement and start requirements.")+AutomaticAdministrativeFolder("Project",result.ProjectId.Value)+folderOutcome;}
   }catch(ArgumentException ex){feedback.Text=ex.Message;}catch(Exception){feedback.Text="Decision failed; return to list and refresh before retrying.";}};
   ShowProposalTask(new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
  }
