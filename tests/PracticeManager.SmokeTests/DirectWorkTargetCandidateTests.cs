@@ -539,13 +539,15 @@ internal static class DirectWorkTargetCandidateTests
   Invalid(()=>worker.SubmitMileageCandidate(mileageInput with{Miles=1.001m}),"fractional hundredth mile refused");
   Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{OperationKey=Guid.NewGuid(),Activity="Mileage"}),"manual mileage amount bypass refused");
   var mileageId=worker.SubmitMileageCandidate(mileageInput);
-  check(worker.SubmitMileageCandidate(mileageInput)==mileageId&&worker.ReadMyMileageDetails(mileageId)?.Reimbursement==12.15m,"mileage exact retry and calculated cents preserved");
+  check(worker.SubmitMileageCandidate(mileageInput)==mileageId&&worker.ReadMyMileageDetails(mileageId)?.Miles==20.25m&&admin.ReadMileageFinancialDetails(mileageId)?.Reimbursement==12.15m,"mileage exact retry and calculated cents preserved");
+  Denied(()=>worker.ReadMileageFinancialDetails(mileageId),"ordinary employee cannot read calculated mileage reimbursement");
+  check(worker.ReadMySubmissions(day,day).Single(x=>x.Id==mileageId).Amount==null&&worker.ReadMySubmissions(day,day).Single(x=>x.Id==submittedExpenseId).Amount==150m,"own record service hides mileage amount but retains actual ordinary expenses");
   Invalid(()=>worker.SubmitMileageCandidate(mileageInput with{Miles=20.26m}),"changed mileage intent refused even when rounding might coincide");
-  check(admin.AddMileageRate(1,day.AddDays(1),0.7m).Revision==2&&worker.ReadMyMileageDetails(mileageId)?.DollarsPerMile==0.6m,"new rate retains historical mileage snapshot");
+  check(admin.AddMileageRate(1,day.AddDays(1),0.7m).Revision==2&&admin.ReadMileageFinancialDetails(mileageId)?.DollarsPerMile==0.6m,"new rate retains historical mileage snapshot");
   check(admin.ReviewWork(mileageId,false,"Synthetic trip correction")=="Rejected","mileage can be returned for correction");
   Invalid(()=>worker.SubmitDirectExpenseRehearsal(directExpenseInput with{OperationKey=Guid.NewGuid()},mileageId),"mileage cannot be replaced by manual expense");
   var mileageReplacement=worker.SubmitMileageCandidate(mileageInput with{OperationKey=Guid.NewGuid(),Miles=25m},mileageId);
-  check(worker.ReadMyMileageDetails(mileageReplacement)?.Reimbursement==15m&&worker.ReadMyMileageDetails(mileageReplacement)?.DollarsPerMile==0.6m,"mileage correction uses original rate snapshot");
+  check(worker.ReadMyMileageDetails(mileageReplacement)?.Miles==25m&&admin.ReadMileageFinancialDetails(mileageReplacement)?.Reimbursement==15m&&admin.ReadMileageFinancialDetails(mileageReplacement)?.DollarsPerMile==0.6m,"mileage correction uses original rate snapshot");
   check(admin.ReviewWork(mileageReplacement,true,"Synthetic verified trip")=="Approved"&&admin.ClassifyWork(mileageReplacement,false,"Synthetic nonbillable business travel")=="Nonbillable","reimbursable business miles can remain nonbillable");
   check(admin.ReadInvoiceCandidates(active,day).All(x=>x.SourceId!=mileageReplacement),"nonbillable mileage excluded from client invoice");
 

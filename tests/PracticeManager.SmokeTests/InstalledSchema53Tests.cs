@@ -192,7 +192,7 @@ internal static class InstalledSchema53Tests
   check(q54Worker.SaveMyWeeklyDraftCandidate(0,q54Batch)==1,"configured schema-54 saves a persistent weekly draft");
   q54.AddMileageRate(0,day,0.6m);
   var q54Mileage=q54Worker.SubmitMileageCandidate(new(Guid.NewGuid(),q54Access,day,20m,"Synthetic travel"));
-  check(q54Worker.ReadMyMileageDetails(q54Mileage)?.Reimbursement==12m&&q54.ReviewWork(q54Mileage,true,"Synthetic approval")=="Approved","configured schema-54 records and reviews mileage without a task");
+  check(q54Worker.ReadMyMileageDetails(q54Mileage)?.Miles==20m&&q54.ReadMileageFinancialDetails(q54Mileage)?.Reimbursement==12m&&q54.ReviewWork(q54Mileage,true,"Synthetic approval")=="Approved","configured schema-54 records and reviews mileage without a task");
   var q54Backup=q54.CreateManagedBackup();
   var q54Restore=q54.VerifyManagedBackup(q54Backup.FileName);
   check(q54Restore.Clients==1&&q54Restore.Projects==1&&q54Restore.WorkflowPreferencesPath!=null,"configured schema-54 verified recovery includes workflow settings");
@@ -205,7 +205,7 @@ internal static class InstalledSchema53Tests
   }
   q54Worker.Logout();q54.Logout();
   var q54Resume=LocalPractice.OpenQualifiedSchema54Fixture(q54Layout,q54Id);
-  check(q54Resume.Login("q54-worker","Synthetic-q54-password-0001")&&q54Resume.ReadMyWeeklyDraftCandidate(q54Week).Revision==1&&q54Resume.ReadMyMileageDetails(q54Mileage)?.Reimbursement==12m,"configured schema-54 restart retains draft and mileage evidence");
+  check(q54Resume.Login("q54-worker","Synthetic-q54-password-0001")&&q54Resume.ReadMyWeeklyDraftCandidate(q54Week).Revision==1&&q54Resume.ReadMyMileageDetails(q54Mileage)?.Miles==20m&&q54Resume.ReadMySubmissions(day,day).Single(x=>x.Id==q54Mileage).Amount==null,"configured schema-54 restart retains draft and mileage evidence");
   q54Resume.SubmitMyWeeklyDraftCandidate(q54Week,1);
   check(q54Resume.ReadMyWeeklyDraftCandidate(q54Week).Batch.Project.Count==0,"configured schema-54 submits persistent draft and clears it atomically");
   q54Resume.Logout();

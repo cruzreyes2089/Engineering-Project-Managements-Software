@@ -5,6 +5,7 @@ namespace PracticeManager.Persistence;
 
 public sealed record MileageRate(int Revision,DateOnly EffectiveOn,decimal DollarsPerMile);
 public sealed record MileageInput(Guid OperationKey,long AccessId,DateOnly Date,decimal Miles,string Description);
+public sealed record MileageTrip(decimal Miles);
 public sealed record MileageDetails(decimal Miles,decimal DollarsPerMile,decimal Reimbursement,DateOnly EffectiveOn);
 public sealed partial class LocalPractice
 {
@@ -47,10 +48,16 @@ public sealed partial class LocalPractice
   if(r.Read()||e.Rate==null||e.OperationKey==Guid.Empty||e.Miles<=0||e.Miles>10000||decimal.Round(e.Miles,2)!=e.Miles||e.Rate.DollarsPerMile<=0||e.Amount<=0||e.Amount!=decimal.Round(e.Miles*e.Rate.DollarsPerMile,2,MidpointRounding.AwayFromZero))throw new ArgumentException("Invalid mileage evidence.");
   return e;
  }
- public MileageDetails? ReadMyMileageDetails(long id)
+ public MileageTrip? ReadMyMileageDetails(long id)
  {
   using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireWeeklyDraftCandidate(c,t);var employee=OwnEmployee(c,t);
   if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM work_submissions WHERE id=$i AND employee_id=$e AND kind='Expense'",("$i",id),("$e",employee)))!=1)throw new UnauthorizedAccessException("Own expense required.");
+  var e=ReadMileageEvidence(c,t,id);return e==null?null:new(e.Miles);
+ }
+ // Financial review is separate from the employee's trip record. No payment is implied.
+ public MileageDetails? ReadMileageFinancialDetails(long id)
+ {
+  using var c=Open();using var t=c.BeginTransaction(deferred:true);RequireWeeklyDraftCandidate(c,t);RequireWorkReview(c,t,"Work.Review");Require(c,t,"Billing.Rates");
   var e=ReadMileageEvidence(c,t,id);return e==null?null:new(e.Miles,e.Rate.DollarsPerMile,e.Amount,e.Rate.EffectiveOn);
  }
  public long SubmitMileageCandidate(MileageInput input,long? original=null)
