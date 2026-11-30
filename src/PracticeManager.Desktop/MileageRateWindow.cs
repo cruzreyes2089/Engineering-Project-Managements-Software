@@ -17,8 +17,8 @@ internal sealed class MileageRateWindow:Window
   var root=new DockPanel{Margin=new Thickness(16)};var top=new StackPanel();
   top.Children.Add(new TextBlock{Text="Mileage reimbursement",FontSize=22,FontWeight=FontWeights.SemiBold});
   top.Children.Add(new TextBlock{Text="Set the reviewed company reimbursement rate. No default rate is assumed. Client billing is separate; existing mileage records retain their rate.",TextWrapping=TextWrapping.Wrap});
-  top.Children.Add(new TextBlock{Text="Effective date"});top.Children.Add(date);
-  top.Children.Add(new TextBlock{Text="USD per business mile"});top.Children.Add(rate);top.Children.Add(save);top.Children.Add(feedback);
+  RequiredFields.Add(top,"Effective date",date);
+  RequiredFields.Add(top,"USD per business mile",rate,true,()=>decimal.TryParse(rate.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value)&&value>0);top.Children.Add(save);top.Children.Add(feedback);
   DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
   WorkWindowFields.Columns(grid,("Effective date","EffectiveOn"),("USD / mile","DollarsPerMile"),("Revision","Revision"));root.Children.Add(grid);Content=root;
   save.Click+=(_,_)=>Save();Load();
@@ -36,6 +36,7 @@ internal sealed class MileageRateWindow:Window
  {
   try
   {
+   if(!RequiredFields.CheckRegistered(feedback,(DependencyObject)rate.Parent))return;
    if(!decimal.TryParse(rate.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new ArgumentException("Enter USD per mile.");
    if(MessageBox.Show(this,"Confirm this company reimbursement rate and effective date? Previous rates will be retained.","Confirm mileage rate",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
    service.AddMileageRate(revision,WorkWindowFields.Day(date),value);rate.Clear();Load();feedback.Text="Rate recorded.";
