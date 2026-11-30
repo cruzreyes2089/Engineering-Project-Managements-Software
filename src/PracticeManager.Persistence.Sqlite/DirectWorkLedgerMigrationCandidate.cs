@@ -89,7 +89,7 @@ internal static class DirectWorkLedgerMigrationCandidate
  }
  internal static void VerifyExpenseRehearsal(SqliteConnection c,SqliteTransaction t,int expectedApplicationId=0)
  {
-  if(Count(c,t,"PRAGMA user_version")!=54||expectedApplicationId is not (0 or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId)||Count(c,t,"PRAGMA application_id")!=expectedApplicationId)throw new ArgumentException("Disposable expense rehearsal required.");
+  if(Count(c,t,"PRAGMA user_version")!=54||expectedApplicationId is not (0 or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId or ProductionWorkspaceIdentityCandidate.ApplicationId)||Count(c,t,"PRAGMA application_id")!=expectedApplicationId)throw new ArgumentException("Disposable expense rehearsal required.");
   VerifyDefinitions(c,t,true);
  }
  static void VerifyDefinitions(SqliteConnection c,SqliteTransaction t,bool expenses)
