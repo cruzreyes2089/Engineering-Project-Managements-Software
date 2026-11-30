@@ -199,7 +199,7 @@ public sealed partial class LocalPractice
  {
   var layout=productionFixtureLayout??throw new UnauthorizedAccessException("Configured workspace required.");
   var candidate=ProductionStorageBoundary.ReviewProposedProjectDirectory(Path.GetDirectoryName(layout.DataRoot)!,proposed,layout.BackupRoot);
-  var root=candidate.ProjectRoot;var roots=EngineeringRootHistory(c,t);
+  var root=candidate.ProjectRoot;RequireAcceptanceStorageRoot(root);var roots=EngineeringRootHistory(c,t);
   if(AdministrativeRootHistory(c,t).Concat(BackupRootHistory(c,t)).Any(x=>ProjectFolderPolicy.Overlaps(x,root)))throw new ArgumentException("Engineering storage cannot overlap administrative storage.");
   var initial=IsUnusedInitialEngineeringCorrection(c,t,roots,root);
   if(roots.Any(x=>ProjectFolderPolicy.Overlaps(x,root))&&!initial)throw new ArgumentException("Choose a separate new engineering directory. Only an unused initial location can be corrected to a parent or child.");
