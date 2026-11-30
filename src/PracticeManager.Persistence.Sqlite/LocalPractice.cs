@@ -6,7 +6,7 @@ namespace PracticeManager.Persistence;
 public sealed partial class LocalPractice
 {
  readonly DevelopmentWorkspace? integratedWorkspace;readonly string? integratedProfile;
- readonly bool qualifiedSchema54;readonly bool qualifiedSchema53; readonly ProductionStorageBoundary? productionFixtureLayout; readonly string? productionFixtureIdentity;
+ readonly string? configuredAcceptanceRoot;readonly bool qualifiedSchema54;readonly bool qualifiedSchema53; readonly ProductionStorageBoundary? productionFixtureLayout; readonly string? productionFixtureIdentity;
  readonly string connectionString; readonly bool budgetAcceptance; readonly bool documentAcceptance; long? userId; DateTimeOffset expires; long sessionGeneration; long sessionCredentialRevision; long sessionStarted; long sessionLastActivity;
  static readonly string[] Grants=["Clients.View","Clients.Edit","Contacts.View","Contacts.Edit","Accounting.Connection.Test","Accounting.Connection.Manage","Accounting.Customers.Map","Accounting.Identity.Manage","Accounting.Directory.Sync","Accounting.Posting.Rehearse","Accounting.Posting.RehearseApprove","Accounting.WireDraft.Prepare","Accounting.WireDraft.Approve","Accounting.WireDraft.Rehearse","Engagements.View","Engagements.Edit","Engagements.Issue","Engagements.Accept","Projects.View","Agreements.Record","Agreements.View","Projects.Authorize","Projects.Setup","Administration.Manage","Employees.View","Employees.Edit","Projects.Plan","Work.Own","Work.Review","Billing.Classify","Documents.View","Documents.Record","Documents.Restricted","QA.View","QA.Edit","QA.Close","Scope.Authorize","Billing.Rates","Billing.Invoices.View","Billing.Invoices.Edit","Billing.Invoices.Approve","Billing.Invoices.Export","Reports.Operations","Reports.Financial","Administration.RecoveryCopy","Compliance.View","Compliance.Record","Compliance.Policy","Engagements.Export","Administration.LegacyCrmImport","Projects.Closeout","Work.Correct","HistoricalProjects.View","Administration.HistoricalProjectImport"];
  public LocalPractice(string path):this(path,false){}
@@ -25,14 +25,14 @@ public sealed partial class LocalPractice
   return new LocalPractice(layout,expectedIdentity,true);
  }
  // Explicit internal qualification only. Installed authorization never calls this route.
- internal static LocalPractice OpenQualifiedSchema54Fixture(ProductionStorageBoundary layout,string expectedIdentity)
+ internal static LocalPractice OpenQualifiedSchema54Fixture(ProductionStorageBoundary layout,string expectedIdentity,string? acceptanceRoot=null)
  {
   if(ProductionWorkspaceIdentityCandidate.VerifyExisting(layout,false,true)!=expectedIdentity)throw new ArgumentException("Unexpected schema-54 qualification identity.");
-  return new LocalPractice(layout,expectedIdentity,false,true);
+  return new LocalPractice(layout,expectedIdentity,false,true,acceptanceRoot);
  }
- private LocalPractice(ProductionStorageBoundary layout,string expectedIdentity,bool qualified=false,bool schema54=false)
+ private LocalPractice(ProductionStorageBoundary layout,string expectedIdentity,bool qualified=false,bool schema54=false,string? acceptanceRoot=null)
  {
-  qualifiedSchema53=qualified;qualifiedSchema54=schema54;
+  qualifiedSchema53=qualified;qualifiedSchema54=schema54;configuredAcceptanceRoot=acceptanceRoot;
   productionFixtureLayout=layout;productionFixtureIdentity=expectedIdentity;
   connectionString=new SqliteConnectionStringBuilder{DataSource=layout.DatabasePath,ForeignKeys=true,DefaultTimeout=10,Pooling=false,Mode=SqliteOpenMode.ReadWrite}.ToString();
   using var c=Open();
@@ -680,6 +680,12 @@ public sealed partial class LocalPractice
   Exec(c,t,"CREATE TRIGGER invoice_candidate_observation_no_delete BEFORE DELETE ON invoice_candidate_observations BEGIN SELECT RAISE(ABORT,'Observation evidence retained'); END");
   Exec(c,t,@"CREATE TRIGGER invoice_candidate_observation_guard BEFORE INSERT ON invoice_candidate_observations WHEN NOT EXISTS(SELECT 1 FROM invoice_drafts d JOIN invoice_draft_decisions x ON x.draft_id=d.id JOIN projects p ON p.id=d.project_id JOIN engagements e ON e.id=p.engagement_id JOIN proposals s ON s.id=e.proposal_id AND s.state='Accepted' JOIN users u ON u.id=NEW.actor_id JOIN accounting_profiles f ON f.user_id=u.id AND f.revision=NEW.profile_revision JOIN accounting_business_marker m ON m.id=1 AND m.marker_key=NEW.marker_key JOIN accounting_directory_scopes q ON q.user_id=u.id AND q.revision=f.revision AND q.marker_key=m.marker_key AND q.business_name=NEW.business_name JOIN accounting_link_scopes b ON b.user_id=u.id AND b.revision=f.revision AND b.business_name=NEW.business_name JOIN accounting_customer_links l ON l.user_id=u.id AND l.revision=f.revision AND l.client_id=s.client_id AND l.customer_key=NEW.customer_key JOIN accounting_customer_directory z ON z.user_id=l.user_id AND z.revision=l.revision AND z.customer_key=l.customer_key AND z.present=1 JOIN clients k ON k.id=l.client_id AND k.status='Active' WHERE d.id=NEW.draft_id AND d.payload_hash=NEW.payload_hash AND x.decision='Approved' AND d.total_cents=NEW.total_cents AND d.invoice_date=NEW.issue_date AND u.active=1 AND u.force_password_change=0 AND NOT EXISTS(SELECT 1 FROM permissions g WHERE g.code IN ('Clients.View','Projects.View','Billing.Invoices.View','Billing.Invoices.Edit','Reports.Financial','Accounting.Identity.Manage','Accounting.Connection.Test','Accounting.Connection.Manage','Accounting.Customers.Map','Accounting.Directory.Sync') AND NOT EXISTS(SELECT 1 FROM role_permissions rp WHERE rp.role_id=u.role_id AND rp.permission_code=g.code AND rp.allowed=1)) AND julianday(NEW.observed_utc)<=julianday('now','+5 seconds')) BEGIN SELECT RAISE(ABORT,'Exact current synthetic invoice observation scope required'); END");
   Exec(c,t,"PRAGMA user_version=46");
+ }
+ void RequireAcceptanceStorageRoot(string path)
+ {
+  if(configuredAcceptanceRoot==null)return;
+  var normalized=LocalStoragePath.Normalize(path);
+  if(!normalized.StartsWith(configuredAcceptanceRoot+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new ArgumentException("Synthetic configured acceptance storage must remain within its session directory.");
  }
  SqliteConnection Open()
  {
