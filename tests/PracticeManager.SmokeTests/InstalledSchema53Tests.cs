@@ -160,7 +160,11 @@ internal static class InstalledSchema53Tests
   var q54Project=q54Accepted.ProjectId!.Value;
   var q54Agreement=q54.ReadProjectHandoff(q54Project).CurrentAgreement!;
   check(q54.ReadConfiguredProjectFolder(q54Project)==null,"no engineering directory before accepted-project provisioning");
-  q54.ProvisionConfiguredFoldersAfterAcceptance(q54Project);
+  var manualSettings=q54.ReadConfiguredFolderPreferences();
+  manualSettings=q54.SaveConfiguredFolderPreferences(manualSettings.Revision,false,ProjectFolderTemplate.Defaults);
+  check(q54.ProvisionConfiguredFoldersAfterAcceptance(q54Project)=="Automatic engineering folders are disabled."&&q54.ReadConfiguredProjectFolder(q54Project)==null,"disabled automatic setup does not create engineering folders");
+  q54.ProvisionConfiguredFoldersAfterAcceptance(q54Project,automatic:false);
+  q54.SaveConfiguredFolderPreferences(manualSettings.Revision,true,ProjectFolderTemplate.Defaults);
   var pendingFolder=q54.ReadConfiguredProjectFolder(q54Project)!;
   check(pendingFolder==Path.Combine(q54Projects,DateTime.Today.Year.ToString(System.Globalization.CultureInfo.InvariantCulture),q54Accepted.ProjectNumber!)&&ProjectFolderTemplate.Defaults.Where(x=>x.IncludedByDefault).All(x=>Directory.Exists(Path.Combine(pendingFolder,x.Name))),"signed acceptance prepares annual engineering folder and all preferred subfolders before start");
   check(q54.ReadProjectHandoff(q54Project).State=="Pending"&&!q54.ReadProjectHandoff(q54Project).HasAuthorization,"directory creation does not authorize work");
@@ -170,6 +174,7 @@ internal static class InstalledSchema53Tests
   var q54Hold=q54.RecordConflictReview(q54Project,null,q54Facts with{OtherConflict="Unknown"},true);
   check(q54Hold.Disposition=="Hold","pending project conflict hold remains effective");
   Refuse(()=>q54.ProvisionConfiguredFoldersAfterAcceptance(q54Project),"pending folder retry refuses current project conflict hold");
+  Refuse(()=>q54.ProvisionConfiguredFoldersAfterAcceptance(q54Project,automatic:false),"manual pending folder setup also refuses current conflict hold");
   check(q54.RecordConflictReview(q54Project,q54Hold.Id,q54Facts,true).Disposition=="Clear","fresh Standard project screening clears without jurisdiction registration");
   check(q54.AuthorizeProjectStart(q54Project,q54Hash,q54Agreement.Id,q54Agreement.PdfHash,true,"Synthetic start")=="Active","configured schema-54 authorizes project separately");
   q54.ProvisionConfiguredFoldersAfterStart(q54Project);

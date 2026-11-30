@@ -19,12 +19,12 @@ public sealed partial class LocalPractice
   if(Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM project_conflict_current WHERE project_id=$p",("$p",project)))!=0&&!ConflictCleared(c,t,project))return false;
   return Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM projects p JOIN engagements e ON e.id=p.engagement_id JOIN proposal_conflict_cleared r ON r.proposal_id=e.proposal_id AND r.snapshot_hash=$h WHERE p.id=$p",("$p",project),("$h",row.ProposalHash)))==1;
  }
- public string ProvisionConfiguredFoldersAfterAcceptance(long project)
+ public string ProvisionConfiguredFoldersAfterAcceptance(long project,bool automatic=true)
  {
   if(!SupportsPendingEngineeringFolders)throw new ArgumentException("Accepted-project folder preparation unavailable.");
   var settings=ReadProjectFolderPreferences(project);
-  if(!settings.Automatic)return "Automatic engineering folders are disabled.";
-  var result=SetupProductionFixtureFolders(project,settings.Template,true,settings.Revision);
+  if(automatic&&!settings.Automatic)return "Automatic engineering folders are disabled.";
+  var result=SetupProductionFixtureFolders(project,settings.Template,automatic,settings.Revision);
   return "Engineering folders ready: "+result.ProjectDirectory;
  }
  const string FolderPlacementPrefix="ProjectFolderPlacement:";
