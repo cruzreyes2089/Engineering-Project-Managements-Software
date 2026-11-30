@@ -103,6 +103,6 @@ internal sealed class ProjectHandoffWindow:Window
   var h=handoff??throw new ArgumentException("Refresh project.");var a=h.CurrentAgreement??throw new ArgumentException("Register reviewed agreement.");
   if(MessageBox.Show(this,"Explicitly authorize engineering work for this project based on the registered agreement? This is a separate decision from recording execution.","Authorize project start",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
   var note=string.IsNullOrWhiteSpace(startNote.Text)?"Manager explicitly authorized project start using the recorded reviewed agreement and current conflict screening.":startNote.Text;var outcome=service.AuthorizeProjectStart(project,h.IssuedHash,a.Id,a.PdfHash,true,note);if(outcome is "Active" or "AlreadyActive")startNote.Clear();var refreshed=Refresh();status.Text=outcome+(refreshed?"":" — "+status.Text);
-  if(outcome=="Active"&&service.IsProductionAcceptance){try{status.Text+=" — "+service.ProvisionConfiguredFoldersAfterStart(project);}catch(Exception){status.Text+=" — Project started. Folder setup needs attention; use Create project folders to retry.";}}
+  if(outcome=="Active"&&service.IsProductionAcceptance){try{status.Text+=" — "+service.ProvisionConfiguredFoldersAfterStart(project);}catch(Exception){status.Text+=" — Project started. Folder setup needs attention; return to the project list and select Complete folder setup or Folder settings.";}}
  }
 }
