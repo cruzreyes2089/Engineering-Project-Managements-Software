@@ -49,11 +49,11 @@ public sealed partial class LocalPractice
   if(!confirmed)throw new ArgumentException("Confirm the firm's screening policy.");
   InitializeFirmCompliance(c,t,actor,mode);t.Commit();
  }
- private static void InitializeFirmCompliance(SqliteConnection c,SqliteTransaction t,long actor,string mode,bool fresh53=false,bool fresh54=false)
+ private static void InitializeFirmCompliance(SqliteConnection c,SqliteTransaction t,long actor,string mode,bool fresh53=false,bool fresh54=false,bool configured54=false)
  {
   if(mode is not ("Standard" or "Enhanced"))throw new ArgumentException("Select Standard or Enhanced screening.");
   if(Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"))!=(fresh54?54:fresh53?53:47)||
-     ((fresh53||fresh54)&&(Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=(fresh54?0:ProductionWorkspaceIdentityCandidate.ApplicationId)||Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM sqlite_schema WHERE name='firm_compliance_policy'"))!=0||Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action IN ('InitializeFirmComplianceStandard','InitializeFirmComplianceEnhanced')"))!=0))||
+     ((fresh53||fresh54)&&(Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=(fresh54&&!configured54?0:ProductionWorkspaceIdentityCandidate.ApplicationId)||Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM sqlite_schema WHERE name='firm_compliance_policy'"))!=0||Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity='Firm' AND entity_id=1 AND action IN ('InitializeFirmComplianceStandard','InitializeFirmComplianceEnhanced')"))!=0))||
      Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM proposals"))!=0||
      Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM jurisdiction_policy_events"))!=0)
    throw new ArgumentException("Initial policy selection requires an unused schema-47 firm.");
@@ -89,7 +89,7 @@ public sealed partial class LocalPractice
  internal static string VerifyFirmComplianceLayout(SqliteConnection c,SqliteTransaction? t)
  {
   var schema=Convert.ToInt64(Scalar(c,t,"PRAGMA user_version"));
-  if(schema!=FirmComplianceCandidateSchema&&(schema is not (51 or 52 or 53 or 54)||(Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0&&(schema!=53||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id")) is not (ProductionWorkspaceIdentityCandidate.ApplicationId or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId)))))throw new ArgumentException("Expected firm compliance schema.");
+  if(schema!=FirmComplianceCandidateSchema&&(schema is not (51 or 52 or 53 or 54)||(Convert.ToInt64(Scalar(c,t,"PRAGMA application_id"))!=0&&(schema is not (53 or 54)||Convert.ToInt64(Scalar(c,t,"PRAGMA application_id")) is not (ProductionWorkspaceIdentityCandidate.ApplicationId or ProductionWorkspaceIdentityCandidate.RecoveryApplicationId)))))throw new ArgumentException("Expected firm compliance schema.");
   foreach(var (name,sql) in FirmComplianceObjects())
    if(Scalar(c,t,"SELECT sql FROM sqlite_schema WHERE name=$n",("$n",name)) is not string actual||actual!=sql)
     throw new ArgumentException("Firm compliance policy layout requires review.");
