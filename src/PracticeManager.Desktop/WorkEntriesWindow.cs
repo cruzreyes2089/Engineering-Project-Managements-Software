@@ -175,6 +175,7 @@ internal sealed class WorkEntriesPage:UserControl
    try
    {
     if(committed)return;
+    if(!RequiredFields.Check(feedback,(project,project.SelectedItem is DirectWorkChoice,"Select an authorized project."),(category,category.SelectedItem is string,"Select an expense category."),(amount,decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var entered)&&entered>0,"Enter a positive expense amount or business mileage."),(note,!string.IsNullOrWhiteSpace(note.Text),"Enter the business purpose and supporting details.")))return;
     if(project.SelectedItem is not DirectWorkChoice selected||category.SelectedItem is not string cat)throw new ArgumentException("Select a project and category.");
     if(!decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new ArgumentException(cat=="Mileage"?"Enter business miles.":"Enter a valid USD amount.");
     if(original!=null&&confirm.IsChecked!=true)throw new ArgumentException("Confirm corrected expense.");

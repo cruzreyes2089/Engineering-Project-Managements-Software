@@ -27,6 +27,15 @@ public static class InstalledPracticeStartup
  // Create only a new dedicated child of an explicitly selected existing
  // local parent, or use the proposed fixed defaults. Never alter an ACL
  // or adopt an existing populated folder. Verify both choices before writes.
+ public static string ReviewInitialAdministrativeDirectory(InstalledReleaseAuthorization authorization,string projects,string administration,string backups)
+ {
+  authorization.VerifyLive();var profile=authorization.Profile;
+  var engineering=LocalStoragePath.Normalize(projects);var recovery=LocalStoragePath.Normalize(backups);
+  var admin=ProductionStorageBoundary.ReviewProposedProjectDirectory(profile,administration,recovery).ProjectRoot;
+  if(ProjectFolderPolicy.Overlaps(engineering,admin))throw new ArgumentException("Administrative and project locations must be separate.");
+  if(Exists(admin)&&(!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(admin)||Directory.EnumerateFileSystemEntries(admin).Any()))throw new ArgumentException("Choose a new dedicated administrative folder or an empty protected one.");
+  return admin;
+ }
  public static LocalPractice Create(InstalledReleaseAuthorization authorization,string projects,string backups)
  {
   authorization.VerifyLive();

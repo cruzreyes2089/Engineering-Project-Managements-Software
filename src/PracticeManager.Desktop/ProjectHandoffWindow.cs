@@ -14,6 +14,8 @@ internal sealed class ProjectHandoffWindow:Window
  readonly StackPanel setupHome=new(),quickScreening=new();
  readonly Button billingTerms=new(){Content="Review billing terms",IsEnabled=false};
  readonly TextBlock billingStatus=new(){TextWrapping=TextWrapping.Wrap};
+ readonly TextBlock folderReadiness=new(){TextWrapping=TextWrapping.Wrap};
+ readonly Button prepareFolders=new(){Content="Complete folder setup",Visibility=Visibility.Collapsed};
  readonly ContentControl screeningBody=new();
  readonly CheckBox unchanged=new(){Content="I confirm the prior four No answers remain accurate and known participants introduce no new conflict."};
  readonly TextBlock priorReview=new(){TextWrapping=TextWrapping.Wrap};
@@ -37,6 +39,7 @@ internal sealed class ProjectHandoffWindow:Window
   panel.Children.Add(new TextBlock{Text="Review the agreement and current conflict status before starting work. The software does not verify signatures or legal enforceability.",TextWrapping=TextWrapping.Wrap});
   panel.Children.Add(summary);panel.Children.Add(clientSummary);panel.Children.Add(nextStep);
   panel.Children.Add(status);
+  if(service.IsProductionAcceptance){panel.Children.Add(folderReadiness);panel.Children.Add(prepareFolders);prepareFolders.Click+=(_,_)=>Run(()=>{if(handoff?.State=="Pending"&&service.SupportsPendingEngineeringFolders){status.Text=service.ProvisionConfiguredFoldersAfterAcceptance(project,automatic:false);RefreshFolders();}else{new ProjectFolderTemplateWindow(service,project,handoff?.ProjectNumber){Owner=this}.ShowDialog();RefreshFolders();}});}
   quickScreening.Children.Add(priorReview);quickScreening.Children.Add(unchanged);
   var quickConfirm=new Button{Content="Confirm unchanged screening"};quickConfirm.Click+=(_,_)=>Run(()=>{var prior=initialScreening??throw new ArgumentException("Refresh project screening.");var result=service.ConfirmInitialProjectScreening(project,prior,unchanged.IsChecked==true);Refresh();status.Text=result=="Clear"?"Project screening confirmed.":"Screening recorded — hold. Review current participants and facts.";});quickScreening.Children.Add(quickConfirm);panel.Children.Add(quickScreening);
   var conflict=new Button{Content="Detailed conflict review",IsEnabled=service.Can("Compliance.View")};
@@ -50,6 +53,13 @@ internal sealed class ProjectHandoffWindow:Window
   attach.Click+=(_,_)=>Run(Attach);authorize.Click+=(_,_)=>Run(Authorize);Refresh();
  }
  void Run(Action action){try{action();}catch(UnauthorizedAccessException){status.Text="Access denied.";}catch(ArgumentException e){status.Text=e.Message;}catch(Exception){status.Text="Operation failed; refresh before retrying.";}}
+ void RefreshFolders()
+ {
+  folderReadiness.Text="";prepareFolders.Visibility=Visibility.Collapsed;if(!service.IsProductionAcceptance)return;
+  try{var path=service.ReadConfiguredProjectFolder(project);if(path!=null){folderReadiness.Text="Engineering folders ready: "+path;return;}var settings=service.ReadProjectFolderPreferences(project);folderReadiness.Text=settings.Automatic?"Engineering folders are not yet prepared. Review the configured storage location.":"Automatic engineering folder creation is disabled.";
+   if(service.Can("Projects.Setup")&&(handoff?.State=="Active"||handoff?.State=="Pending"&&service.SupportsPendingEngineeringFolders))prepareFolders.Visibility=Visibility.Visible;
+  }catch(ArgumentException ex){folderReadiness.Text="Engineering folder needs attention: "+ex.Message;}catch(UnauthorizedAccessException){folderReadiness.Text="Engineering folder access restricted.";}catch(Exception){folderReadiness.Text="Engineering folder readiness unavailable. Review storage settings.";}
+ }
  bool HasUnsavedChecklist()=>fields.Any(x=>(x.Complete.IsChecked==true)!=x.Original.Complete)||!string.IsNullOrWhiteSpace(setupNote.Text);
  void ClearChecklist(){setupSnapshot=null;fields.Clear();checklist.Children.Clear();setupNote.Clear();saveSetup.IsEnabled=setupNote.IsEnabled=false;}
  bool Refresh(bool discardSetup=false)
@@ -66,6 +76,7 @@ internal sealed class ProjectHandoffWindow:Window
     initialScreening=service.ReadInitialScreeningConfirmation(project);
     if(initialScreening!=null){priorReview.Text="Prior screening: "+initialScreening.Jurisdiction+" — all four answers No. Evidence: "+initialScreening.Evidence;quickScreening.Visibility=Visibility.Visible;nextStep.Text="Next: confirm the previous screening if facts and participants are unchanged, or open detailed review.";}
    }}catch(Exception){initialScreening=null;quickScreening.Visibility=Visibility.Collapsed;}
+  RefreshFolders();
   billingTerms.IsEnabled=false;billingStatus.Text="";
   if(service.Can("Billing.Invoices.View"))try{var policy=service.ReadBillingPolicy(project);billingStatus.Text=policy!=null?"Billing terms: "+policy.Mode+" — recorded.":handoff?.State=="Active"?"Next: review billing terms against the signed agreement.":"Billing terms can be recorded after project start is authorized.";billingTerms.IsEnabled=policy==null&&handoff?.State=="Active"&&service.Can("Billing.Invoices.Edit");}catch(Exception){billingStatus.Text="Billing terms unavailable.";}
   evidence.IsEnabled=reviewed.IsEnabled=attach.IsEnabled;startNote.IsEnabled=authorize.IsEnabled;
@@ -108,6 +119,6 @@ internal sealed class ProjectHandoffWindow:Window
   var h=handoff??throw new ArgumentException("Refresh project.");var a=h.CurrentAgreement??throw new ArgumentException("Register reviewed agreement.");
   if(MessageBox.Show(this,"Explicitly authorize engineering work for this project based on the registered agreement? This is a separate decision from recording execution.","Authorize project start",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;
   var note=string.IsNullOrWhiteSpace(startNote.Text)?"Manager explicitly authorized project start using the recorded reviewed agreement and current conflict screening.":startNote.Text;var outcome=service.AuthorizeProjectStart(project,h.IssuedHash,a.Id,a.PdfHash,true,note);if(outcome is "Active" or "AlreadyActive")startNote.Clear();var refreshed=Refresh();status.Text=outcome+(refreshed?"":" — "+status.Text);
-  if(outcome=="Active"&&service.IsProductionAcceptance){try{status.Text+=" — "+service.ProvisionConfiguredFoldersAfterStart(project);}catch(Exception){status.Text+=" — Project started. Folder setup needs attention; return to the project list and select Complete folder setup or Folder settings.";}}
+  if(outcome=="Active"&&service.IsProductionAcceptance){try{status.Text+=" — "+service.ProvisionConfiguredFoldersAfterStart(project);}catch(ArgumentException ex){status.Text+=" — Project started. Folder setup needs attention: "+ex.Message;}catch(Exception){status.Text+=" — Project started. Folder setup needs attention; review the storage location.";}RefreshFolders();}
  }
 }

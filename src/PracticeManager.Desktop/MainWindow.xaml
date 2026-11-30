@@ -11,6 +11,7 @@
      <TextBlock Text="Project files location"/>
      <DockPanel Margin="0,3,0,12"><Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseSetupProjects_Click"/><TextBox x:Name="SetupProjectsPath" IsReadOnly="True" Margin="0" AutomationProperties.Name="Project files location"/></DockPanel>
      <TextBlock Text="Backup location"/>
+     <StackPanel x:Name="SetupAdministrativePanel" Visibility="Collapsed"><TextBlock Text="Administrative documents location"/><DockPanel Margin="0,3,0,12"><Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseSetupAdministration_Click"/><TextBox x:Name="SetupAdministrationPath" Margin="0" AutomationProperties.Name="Administrative documents location"/></DockPanel></StackPanel>
      <DockPanel Margin="0,3,0,12"><Button DockPanel.Dock="Right" Content="Browse…" Click="BrowseSetupBackups_Click"/><TextBox x:Name="SetupBackupsPath" IsReadOnly="True" Margin="0" AutomationProperties.Name="Backup location"/></DockPanel>
      <TextBlock x:Name="SetupBackupInstructions" Text="These folders remain separate from the installed application. This test backup is local, not disaster recovery." TextWrapping="Wrap" Foreground="#55697C" Margin="0,0,0,14"/>
      <StackPanel Orientation="Horizontal"><Button x:Name="CompleteWorkspaceSetup" Content="Continue to company setup" Click="CompleteWorkspaceSetup_Click" IsDefault="True"/><Button Content="Cancel" Click="CancelWorkspaceSetup_Click" IsCancel="True"/></StackPanel>
