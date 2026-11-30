@@ -147,6 +147,7 @@ internal static class InstalledSchema53Tests
   Refuse(()=>q54.Bootstrap("Synthetic","owner",pw,"QA"),"configured schema-54 requires explicit company policy");
   q54.BootstrapConfiguredFirm("Synthetic configured 54","owner",pw,"QA","Standard",automaticProjectFolders:true);
   check(q54.Login("owner",pw)&&q54.ReadFirmComplianceStatus()==("Standard",54,"Explicit initial company policy")&&q54.SupportsDirectWork&&q54.SupportsProposalIntake&&q54.SupportsDirectExpenses&&q54.SupportsPersistentWeeklyDrafts,"configured schema-54 exposes integrated capabilities and explicit policy");
+  check(!q54.IsReleaseBoundSchema54,"isolated schema54 is not release-bound");
   check(!q54.CanTestAccountingConnection()&&!q54.Can("Accounting.WireDraft.Rehearse"),"configured qualification cannot connect to external accounting");
   var q54Settings=q54.SaveAdministrativeFolderSettings(0,q54Admin,true);
   var q54Client=q54.SaveClient(new Client(0,"","Business / Company","Synthetic configured client","","","","","","","","","","","Active"));
@@ -225,6 +226,7 @@ internal static class InstalledSchema53Tests
    fresh.Service.BootstrapConfiguredFirm("Synthetic "+mode,"owner",pw,"CL",mode,automaticProjectFolders:true,administrativeRoot:freshAdmin,initialProjectRoot:freshProjects,initialBackupRoot:freshBackups);
    check(fresh.Service.Login("owner",pw)&&fresh.Service.ReadFirmComplianceStatus()==(mode,54,"Explicit initial company policy"),"fresh installed setup preserves selected "+mode+" policy and schema 54");
    var engineer=fresh.Service.ReadStaffRoles().Single(x=>x.Name=="Engineer");check(fresh.Service.ReadStaffGrants(engineer.Id).Where(x=>x.Allowed).Select(x=>x.Permission).SequenceEqual(new[]{"Work.Own"}),"fresh installed Engineer preset matches accepted schema54");
+   check(fresh.Service.IsReleaseBoundSchema54,"fresh installed schema54 is release-bound");
    check(!fresh.Service.Can("Accounting.Connection.Manage")&&!fresh.Service.Can("Accounting.Posting.Rehearse"),"fresh installed schema54 retains external accounting hold");
    var fClient=fresh.Service.SaveClient(new Client(0,"","Business / Company","Synthetic Client","","","","","","","","","","","Active"));
 
@@ -237,6 +239,7 @@ internal static class InstalledSchema53Tests
    var reopened=ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(freshProfile,launch);
    check(reopened.Identity==fresh.Identity&&reopened.Service.Login("owner",pw)&&reopened.Service.ReadFirmComplianceMode()==mode&&reopened.Service.ReadAdministrativeFolder("Proposal",fProposal)==fFolder,"fresh origin reopens exact company and settings");
    check(reopened.Service.SupportsDirectExpenses&&reopened.Service.ReadFirmComplianceStatus().Schema==54,"installed restart retains exact accepted schema54");
+   check(reopened.Service.IsReleaseBoundSchema54&&!reopened.Service.CanTestAccountingConnection(),"restart preserves release-bound mode and accounting hold");
    reopened.Service.Logout();
    var freshLayout=ProductionStorageBoundary.Review(freshProfile,freshProjects,freshBackups);var originPath=Path.Combine(freshLayout.DataRoot,FreshSchema54Workspace.FileName);check(File.Exists(originPath)&&!File.Exists(Path.Combine(freshLayout.DataRoot,FreshSchema53Workspace.FileName)),"installed fresh origin is release-bound schema54 only");
    Refuse(()=>ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(freshProfile,launch with{Inventory=new string('9',64)}),"fresh origin rejects mismatched release");
