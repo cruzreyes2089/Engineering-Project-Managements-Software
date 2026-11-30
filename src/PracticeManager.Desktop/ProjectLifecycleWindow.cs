@@ -17,7 +17,7 @@ internal sealed class ProjectLifecycleWindow:Window
   var panel=new StackPanel{Margin=new Thickness(18)};
   panel.Children.Add(new TextBlock{Text=Title,FontSize=22,FontWeight=FontWeights.SemiBold});
   panel.Children.Add(new TextBlock{Text="Operational closure stops new planning, work submissions and additional-scope authorization. It is not contractual release, final delivery or financial settlement. Synthetic development data only.",TextWrapping=TextWrapping.Wrap});
-  panel.Children.Add(summary);panel.Children.Add(new TextBlock{Text="Decision evidence / reason"});panel.Children.Add(note);panel.Children.Add(close);panel.Children.Add(reopen);
+  panel.Children.Add(summary);RequiredFields.Add(panel,"Decision evidence / reason",note);panel.Children.Add(close);panel.Children.Add(reopen);
   var refresh=new Button{Content="Refresh"};refresh.Click+=(_,_)=>Refresh();panel.Children.Add(refresh);panel.Children.Add(status);
   history.Height=220;WorkWindowFields.Columns(history,("Event","Id"),("State","State"),("Reason","Note"),("Actor","ActorId"),("UTC","RecordedUtc"));panel.Children.Add(history);
   Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
@@ -43,7 +43,7 @@ internal sealed class ProjectLifecycleWindow:Window
  void Record(bool closing)
  {
   if(!loaded||!(closing?close.IsEnabled:reopen.IsEnabled))return;
-  if(string.IsNullOrWhiteSpace(note.Text)){status.Text="Enter the decision evidence or reason before confirming.";note.Focus();return;}
+  if(!RequiredFields.Check(status,(note,RequiredFields.Present(note),"Enter decision evidence or reason.")))return;
   var confirmedEvent=expected;var confirmedNote=note.Text;
   var question=closing?"Record operational closure? This does not settle invoices or release contractual obligations.":"Explicitly reopen this project for operational work subject to current controls?";
   if(MessageBox.Show(this,question,"Confirm lifecycle decision",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)return;

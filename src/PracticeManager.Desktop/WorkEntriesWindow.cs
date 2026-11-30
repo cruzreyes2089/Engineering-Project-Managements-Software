@@ -20,7 +20,7 @@ internal static class WorkWindowFields
  public static void Button(WrapPanel p,string label,Action action){var b=new Button{Content=label,Margin=new Thickness(2)};b.Click+=(_,_)=>action();p.Children.Add(b);}
  public static string? Note(Window owner,string title,bool ownerException=false)
  {
-  var w=new Window{Owner=owner,Title=title,Width=500,Height=270,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(16)};if(ownerException){w.Height=420;p.Children.Add(new TextBlock{Text="Single-owner exception — explicit confirmation required",FontSize=18,FontWeight=FontWeights.Bold,TextWrapping=TextWrapping.Wrap});}var n=new TextBox{MaxLength=1000,AcceptsReturn=true,Height=90,TextWrapping=TextWrapping.Wrap};RequiredFields.Add(p,"Reason / evidence",n);var confirm=new CheckBox{Content=new TextBlock{Text="I explicitly confirm this self-review / billing decision under the enabled owner exception.",TextWrapping=TextWrapping.Wrap},Margin=new Thickness(0,8,0,8)};if(ownerException)p.Children.Add(confirm);var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var ok=new Button{Content="Confirm"};p.Children.Add(ok);ok.Click+=(_,_)=>{if(!RequiredFields.Check(feedback,(n,!string.IsNullOrWhiteSpace(n.Text),"Enter a reason.")))return;if(ownerException&&confirm.IsChecked!=true){feedback.Text="Confirm the owner exception.";return;}w.DialogResult=true;};w.Content=p;return w.ShowDialog()==true?n.Text:null;
+  var w=new Window{Owner=owner,Title=title,Width=500,Height=270,WindowStartupLocation=WindowStartupLocation.CenterOwner};var p=new StackPanel{Margin=new Thickness(16)};if(ownerException){w.Height=420;p.Children.Add(new TextBlock{Text="Single-owner exception — explicit confirmation required",FontSize=18,FontWeight=FontWeights.Bold,TextWrapping=TextWrapping.Wrap});}var n=new TextBox{MaxLength=1000,AcceptsReturn=true,Height=90,TextWrapping=TextWrapping.Wrap};RequiredFields.Add(p,"Reason / evidence",n);var confirm=new CheckBox{Content=new TextBlock{Text="I explicitly confirm this self-review / billing decision under the enabled owner exception.",TextWrapping=TextWrapping.Wrap},Margin=new Thickness(0,8,0,8)};if(ownerException)RequiredFields.Add(p,"Owner exception confirmation",confirm);var feedback=new TextBlock{TextWrapping=TextWrapping.Wrap};p.Children.Add(feedback);var ok=new Button{Content="Confirm"};p.Children.Add(ok);ok.Click+=(_,_)=>{if(!RequiredFields.CheckRegistered(feedback,p))return;w.DialogResult=true;};w.Content=p;return w.ShowDialog()==true?n.Text:null;
  }
 }
 internal sealed class WorkEntriesWindow:Window
@@ -156,7 +156,7 @@ internal sealed class WorkEntriesPage:UserControl
   Field("Expense date",date);Field("Project",project);Field("Category",category);var quantityLabel=RequiredFields.Add(p,"Amount (USD)",amount,true,()=>decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value)&&value>0);var evidenceLabel=RequiredFields.Add(p,"Description and receipt evidence reference",note);
   void QuantityLabel(){var miles=Equals(category.SelectedItem,"Mileage");void Label(TextBlock b,string label){b.Inlines.Clear();b.Inlines.Add(new System.Windows.Documents.Run(label));b.Inlines.Add(new System.Windows.Documents.Run(" *"){Foreground=System.Windows.Media.Brushes.Firebrick});}Label(quantityLabel,miles?"Business miles":"Amount (USD)");Label(evidenceLabel,miles?"Business purpose / trip description":"Description and receipt evidence reference");}
   category.SelectionChanged+=(_,_)=>{amount.Clear();QuantityLabel();};QuantityLabel();
-  if(original!=null)p.Children.Add(confirm);
+  if(original!=null)RequiredFields.Add(p,"Correction confirmation",confirm);
   p.Children.Add(feedback);p.Children.Add(save);w.Content=new ScrollViewer{Content=p};
   void Load()
   {
@@ -175,6 +175,7 @@ internal sealed class WorkEntriesPage:UserControl
    try
    {
     if(committed)return;
+    if(!RequiredFields.CheckRegistered(feedback,p))return;
     if(!RequiredFields.Check(feedback,(project,project.SelectedItem is DirectWorkChoice,"Select an authorized project."),(category,category.SelectedItem is string,"Select an expense category."),(amount,decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var entered)&&entered>0,"Enter a positive expense amount or business mileage."),(note,!string.IsNullOrWhiteSpace(note.Text),"Enter the business purpose and supporting details.")))return;
     if(project.SelectedItem is not DirectWorkChoice selected||category.SelectedItem is not string cat)throw new ArgumentException("Select a project and category.");
     if(!decimal.TryParse(amount.Text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var value))throw new ArgumentException(cat=="Mileage"?"Enter business miles.":"Enter a valid USD amount.");

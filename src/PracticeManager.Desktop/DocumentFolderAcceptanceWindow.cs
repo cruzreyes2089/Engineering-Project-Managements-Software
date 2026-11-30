@@ -19,17 +19,17 @@ internal sealed class DocumentFolderAcceptanceWindow:Window
   Label("Synthetic local paths only. Existing directories are never renamed, deleted or moved. Directory creation is limited to the dedicated synthetic workspace. Consultant MEP belongs in Reference Documents. QA-QC is standard.");
   void Command(WrapPanel bar,string key,string label,Action action){var b=new Button{Content=label,IsEnabled=false,Margin=new Thickness(2)};b.Click+=(_,_)=>action();commands.Add(key,b);bar.Children.Add(b);}
   var actions=new WrapPanel();WorkWindowFields.Button(actions,"Reload current records",()=>Refresh());Command(actions,"root","Prepare synthetic root",PrepareRoot);body.Children.Add(actions);
-  Label("Reviewed dedicated project root (existing local folder)");body.Children.Add(rootPath);
-  Label("Template: one folder per line; prefix optional/unselected labels with '- '");body.Children.Add(template);
-  Label("Reason for configuration or folder change");body.Children.Add(reason);
+  RequiredFields.Add(body,"Reviewed dedicated project root (existing local folder)",rootPath);
+  RequiredFields.Add(body,"Template: one folder per line; prefix optional/unselected labels with '- '",template);
+  RequiredFields.Add(body,"Reason for configuration or folder change",reason);
   var configBar=new WrapPanel();Command(configBar,"config","Record configuration revision",SaveConfig);body.Children.Add(configBar);
   configurations.Height=125;WorkWindowFields.Columns(configurations,("Revision","Revision"),("Root","RootPath"),("Reason","Reason"),("Recorded UTC","Utc"));body.Children.Add(configurations);
-  Label("Relative path of existing project folder (within current root)");body.Children.Add(relative);
+  RequiredFields.Add(body,"Relative path of existing project folder (for registration)",relative);
   var folderBar=new WrapPanel();Command(folderBar,"parent","Prepare synthetic project directory",PrepareParent);Command(folderBar,"register","Register existing folder",Register);Command(folderBar,"children","Preview / create template folders",CreateChildren);Command(folderBar,"retire","Retire current reference",Retire);body.Children.Add(folderBar);
   folders.Height=150;WorkWindowFields.Columns(folders,("Revision","Revision"),("State","State"),("Folder","DisplayPath"),("Configuration","ConfigurationHash"),("Reason","Reason"));body.Children.Add(folders);body.Children.Add(status);
   Content=new ScrollViewer{Content=body};foreach(var field in new[]{rootPath,template,reason,relative})field.TextChanged+=(_,_)=>UpdateActions();Closed+=(_,_)=>{closed=true;Clear();};Refresh();
  }
- void UpdateActions(){var available=ready&&!closed;var why=!string.IsNullOrWhiteSpace(reason.Text);commands["root"].IsEnabled=available;commands["config"].IsEnabled=available&&why&&!string.IsNullOrWhiteSpace(rootPath.Text)&&!string.IsNullOrWhiteSpace(template.Text);commands["parent"].IsEnabled=available&&current!=null;commands["register"].IsEnabled=available&&current!=null&&why&&!string.IsNullOrWhiteSpace(relative.Text);commands["children"].IsEnabled=available&&current!=null&&prior is {State:"Registered"}&&prior.ConfigurationHash==current.Hash;commands["retire"].IsEnabled=available&&why&&prior is {State:"Registered"};}
+ void UpdateActions(){var available=ready&&!closed;commands["root"].IsEnabled=available;commands["config"].IsEnabled=available;commands["parent"].IsEnabled=available&&current!=null;commands["register"].IsEnabled=available&&current!=null;commands["children"].IsEnabled=available&&current!=null&&prior is {State:"Registered"}&&prior.ConfigurationHash==current.Hash;commands["retire"].IsEnabled=available&&prior is {State:"Registered"};}
  void Clear(){ready=false;current=null;prior=null;configurations.ItemsSource=null;folders.ItemsSource=null;rootPath.Clear();template.Clear();reason.Clear();relative.Clear();status.Text="";UpdateActions();}
  bool Refresh()
  {
@@ -56,6 +56,7 @@ internal sealed class DocumentFolderAcceptanceWindow:Window
  }
  void Recorded(string message){if(!closed){if(Refresh())status.Text=message;else status.Text=message+" Reload failed; reconcile before retrying.";}}
  void SaveConfig()=>Act(()=>{
+  if(!RequiredFields.Check(status,(rootPath,RequiredFields.Present(rootPath),"Enter dedicated root."),(template,RequiredFields.Present(template),"Enter folder template."),(reason,RequiredFields.Present(reason),"Enter reason.")))return;
   var path=rootPath.Text;var why=reason.Text;var expected=current?.Hash;
   var items=template.Text.Split(new[]{"\r\n","\n"},StringSplitOptions.RemoveEmptyEntries).Select(x=>x.StartsWith("- ",StringComparison.Ordinal)?new ProjectFolderTemplateItem(x[2..],false):new ProjectFolderTemplateItem(x,true)).ToArray();
   var preview=ProjectFolderTemplate.Preview(items);
@@ -63,11 +64,13 @@ internal sealed class DocumentFolderAcceptanceWindow:Window
   service.SaveAcceptanceFolderConfiguration(Guid.NewGuid(),expected,path,items,why,true);Recorded("Configuration revision recorded.");
  });
  void Register()=>Act(()=>{
+  if(!RequiredFields.Check(status,(relative,RequiredFields.Present(relative),"Enter relative path."),(reason,RequiredFields.Present(reason),"Enter reason.")))return;
   var config=current??throw new ArgumentException("Record a reviewed root first.");var path=relative.Text;var why=reason.Text;var expected=prior?.Hash;
   if(!Confirm("Register existing folder reference only?\n"+config.RootPath+"\n"+path))return;
   service.SaveAcceptanceProjectFolder(project,Guid.NewGuid(),expected,config.Hash,"Registered",path,why,true);Recorded("Folder reference registered.");
  });
  void Retire()=>Act(()=>{
+  if(!RequiredFields.Check(status,(reason,RequiredFields.Present(reason),"Enter reason.")))return;
   var record=prior is {State:"Registered"} p?p:throw new ArgumentException("No current reference.");var why=reason.Text;
   if(!Confirm("Retire reference without deleting files?\n"+record.DisplayPath))return;
   service.SaveAcceptanceProjectFolder(project,Guid.NewGuid(),record.Hash,record.ConfigurationHash,"Retired",record.PathKey,why,true);Recorded("Reference retired; directory unchanged.");

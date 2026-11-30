@@ -16,7 +16,7 @@ internal sealed class DueFixtureWindow:Window
   this.service=service;Title="Due-date fixture review — read only";Width=950;Height=600;WindowStartupLocation=WindowStartupLocation.CenterOwner;
   var root=new DockPanel{Margin=new Thickness(16)};var p=new StackPanel();
   p.Children.Add(new TextBlock{Text="Dedicated three-invoice USD test only. Credential used once, not stored. Internal reminder preview requires fresh read and token; no email delivery, posting, or change to saved profile.",TextWrapping=TextWrapping.Wrap});
-  p.Children.Add(new TextBlock{Text="Loopback API endpoint"});p.Children.Add(endpoint);p.Children.Add(new TextBlock{Text="API token"});p.Children.Add(token);p.Children.Add(confirmed);p.Children.Add(run);p.Children.Add(reminder);p.Children.Add(status);
+  RequiredFields.Add(p,"Loopback API endpoint",endpoint);RequiredFields.Add(p,"API token",token,true,()=>!string.IsNullOrWhiteSpace(token.Password));RequiredFields.Add(p,"Fixture confirmation",confirmed);p.Children.Add(run);p.Children.Add(reminder);p.Children.Add(status);
   DockPanel.SetDock(p,Dock.Top);root.Children.Add(p);WorkWindowFields.Columns(grid,("Reference","Reference"),("Issued","Issued"),("Due date","DueDate"),("Outstanding USD","Outstanding"),("Days overdue","DaysOverdue"),("Status","Status"));root.Children.Add(grid);Content=root;
   run.Click+=async(_,_)=>await Read();reminder.Click+=async(_,_)=>await PreviewReminder();grid.SelectionChanged+=(_,_)=>UpdateReminder();Closed+=(_,_)=>{closed=true;pending?.Cancel();token.Clear();grid.ItemsSource=null;};
   endpoint.TextChanged+=(_,_)=>Invalidate();confirmed.Unchecked+=(_,_)=>Invalidate();
@@ -26,7 +26,7 @@ internal sealed class DueFixtureWindow:Window
  async Task PreviewReminder()
  {
   if(pending!=null||observation==null||grid.SelectedItem is not CollectionDueAgeRow row||row.DaysOverdue is not >0)return;
-  if(string.IsNullOrWhiteSpace(token.Password)){status.Text="Enter the synthetic API token again to acquire fresh balances before preview.";return;}
+  if(!ValidateInputs())return;
   var prior=observation;using var ct=new CancellationTokenSource();pending=ct;run.IsEnabled=false;reminder.IsEnabled=false;grid.IsEnabled=false;endpoint.IsEnabled=false;token.IsEnabled=false;confirmed.IsEnabled=false;
   status.Text="Rechecking selected invoice...";
   try{
@@ -39,9 +39,10 @@ internal sealed class DueFixtureWindow:Window
   }catch(UnauthorizedAccessException){if(!closed){Invalidate();status.Text="Access denied.";}}catch(Exception){if(!closed){Invalidate();status.Text="Reminder preview unavailable.";}}
   finally{token.Clear();pending=null;if(!closed){run.IsEnabled=true;grid.IsEnabled=true;endpoint.IsEnabled=true;token.IsEnabled=true;confirmed.IsEnabled=true;UpdateReminder();}}
  }
+ bool ValidateInputs()=>RequiredFields.Check(status,(endpoint,RequiredFields.Present(endpoint),"Enter loopback endpoint."),(token,!string.IsNullOrWhiteSpace(token.Password),"Enter synthetic API token."),(confirmed,confirmed.IsChecked==true,"Confirm the synthetic fixture."));
  async Task Read()
  {
-  if(pending!=null)return;observation=null;grid.ItemsSource=null;UpdateReminder();
+  if(pending!=null)return;observation=null;grid.ItemsSource=null;UpdateReminder();if(!ValidateInputs())return;
   using var ct=new CancellationTokenSource();pending=ct;run.IsEnabled=false;endpoint.IsEnabled=false;token.IsEnabled=false;confirmed.IsEnabled=false;status.Text="Observing fixture...";
   try{
    var result=await service.ReadDueDateFixtureAsync(endpoint.Text,token.Password,confirmed.IsChecked==true,ct.Token);token.Clear();
