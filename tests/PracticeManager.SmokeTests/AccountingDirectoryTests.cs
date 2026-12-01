@@ -57,7 +57,7 @@ internal static class AccountingDirectoryTests
   // Independent synthetic fixture: a valid customer page is not sufficient
   // when the enrolled marker changes before the local mapping transaction.
   var linkCustomer=Guid.NewGuid();var linkMarker=marker;var changedMarker=Guid.NewGuid();
-  var linkClient=s.SaveClient(new Client(0,"","Business / Company","Synthetic Link Client","","","","","","","","","","Active"));
+  var linkClient=s.SaveClient(new Client(0,"","Business / Company","Synthetic Link Client","","","","","","","","","","","Active"));
   // The previous directory fixture retained its enrolled marker after removal.
   string LinkMarker(Guid selected)=>JsonSerializer.Serialize(new{business=new{name="Synthetic"},skip=0,pageSize=2,totalRecords=1,textCustomFields=new[]{new{key=selected,name=BusinessMarker.TestName}}});
   string LinkPage()=>JsonSerializer.Serialize(new{business=new{name="Synthetic"},skip=0,pageSize=20,totalRecords=1,customers=new[]{new{key=linkCustomer,name="Synthetic Link Customer",status="Paid"}}});
