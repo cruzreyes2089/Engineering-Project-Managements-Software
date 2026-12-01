@@ -258,4 +258,50 @@ internal static class InstalledWorkspaceUpgradePreparation
   return new(identity,53,54,expectedSourceHash,targetHash,length,directory,rollback,staged,receiptPath,records.Length);
  }
 
+ // A same-schema update does not migrate, replace or write the active DB.
+ // The caller owns exclusive program/workspace leases and holds the source
+ // read lease through registration and origin rebinding.
+ internal sealed record SameSchema54Backup(string Directory,string Database,string Preferences,string Origin,string Receipt,string Hash,long Bytes);
+ internal static SameSchema54Backup PrepareSameSchema54(ProductionStorageBoundary layout,string identity,FileStream input,
+  InstalledReleaseAuthorization.Binding previous,InstalledReleaseAuthorization.Binding next,Func<IReadOnlyList<byte[]>> readPreferences)
+ {
+  Require(previous.Inventory!=next.Inventory);
+  ProductionWorkspaceIdentityCandidate.VerifyMarkerAndLayout(layout,identity);
+  FreshSchema54Workspace.Verify(layout.DataRoot,identity,previous);
+  var live=LocalStoragePath.FilePath(layout.DatabasePath,mustExist:true,rejectSidecars:true);
+  Require(input.Name==live&&WorkspaceConfidentiality.HasWorkspaceFileAcl(live));
+  var root=layout.VerifyBackupDestination();
+  var length=input.Length;Require(length is >=512 and <=4L*1024*1024*1024);
+  var hash=Hash(input);var records=readPreferences().ToArray();
+  void CheckDatabase(string path)
+  {
+   using var db=Open(path,SqliteOpenMode.ReadOnly);using var t=db.BeginTransaction(deferred:true);
+   ProductionWorkspaceIdentityCandidate.VerifyConnectionIdentity(db,t,identity,allow54:true);
+   ProductionWorkspaceIdentityCandidate.VerifyConfiguredRoots(db,t,layout);
+   Require(Number(db,t,"PRAGMA user_version")==54);
+   DirectExpenseMigrationCandidate.Verify(db,t,ProductionWorkspaceIdentityCandidate.ApplicationId);
+   _=LocalPractice.ValidateWorkflowPreferenceBytes(identity,LocalPractice.WorkflowPreferenceDigests(db,t),records);
+   Integrity(db,t);
+  }
+  CheckDatabase(live);
+  var directory=Path.Combine(root,"schema54-update-"+Guid.NewGuid().ToString("N"));
+  Require(!File.Exists(directory)&&!Directory.Exists(directory));
+  var rollback=Path.Combine(directory,"rollback.db");RecoveryStaging.ReviewDatabasePathLength(rollback);
+  WorkspaceConfidentiality.EnsureWorkspaceDirectory(directory);
+  Require(WorkspaceConfidentiality.HasRestrictedDirectoryAcl(directory)&&!Directory.EnumerateFileSystemEntries(directory).Any());
+  Copy(input,rollback,length,hash);
+  CheckDatabase(rollback);
+  var preferences=Path.Combine(directory,"preferences.json");var preferenceBytes=JsonSerializer.SerializeToUtf8Bytes(records);
+  Write(preferences,preferenceBytes);
+  var origin=Path.Combine(directory,"previous-origin.json");
+  var originBytes=File.ReadAllBytes(LocalStoragePath.FilePath(Path.Combine(layout.DataRoot,FreshSchema54Workspace.FileName),mustExist:true,rejectSidecars:true));
+  Write(origin,originBytes);
+  FreshSchema54Workspace.Verify(layout.DataRoot,identity,previous);
+  Require(Hash(input)==hash&&input.Length==length&&HashFile(rollback)==hash&&
+   JsonSerializer.SerializeToUtf8Bytes(readPreferences().ToArray()).SequenceEqual(preferenceBytes)&&layout.VerifyBackupDestination()==root);
+  var receipt=Path.Combine(directory,"prepared.json");
+  Write(receipt,JsonSerializer.SerializeToUtf8Bytes(new{Format="CRC-SameSchema54UpdateBackup-v1",Workspace=identity,Previous=previous,Next=next,Schema=54,SourceSha256=hash,SourceBytes=length,PreferencesSha256=HashFile(preferences),OriginSha256=HashFile(origin)}));
+  return new(directory,rollback,preferences,origin,receipt,hash,length);
+ }
+
 }
