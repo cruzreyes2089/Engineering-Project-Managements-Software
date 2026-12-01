@@ -42,13 +42,29 @@ internal sealed class ProjectReportsPage:UserControl
    if(access.Operations&&service.Can("Projects.Budget.View"))
     WorkWindowFields.Button(extra,"Direct-cost scenario",()=>{if(projects.SelectedItem is not PendingProject p){status.Text="Select project.";return;}new ProjectCostScenarioWindow(service,p.Id){Owner=owner}.ShowDialog();});
   }
+  CancellationTokenSource? overviewPending=null;long reportGeneration=0;
   var export=new Button{Content="Export CSV",IsEnabled=false};filters.Children.Add(export);
   bool IsCloseout()=>((tabs.SelectedItem as TabItem)?.Header as string)=="Closeout review (all dates)";
   bool IsFinancial()=>((tabs.SelectedItem as TabItem)?.Header as string)=="Project costs";
-  void Update(){var selected=projects.SelectedItem is PendingProject;var dated=start.SelectedDate is DateTime a&&end.SelectedDate is DateTime b&&b>=a;generate.IsEnabled=selected&&(IsCloseout()||dated);export.IsEnabled=selected&&dated&&!IsCloseout();start.IsEnabled=end.IsEnabled=!IsCloseout();}
-  generate.Click+=(_,_)=>{if(IsCloseout())RefreshCloseout();else Refresh();};export.Click+=(_,_)=>{if(!IsCloseout())Export(IsFinancial());};
-  root.Children.Add(tabs);Content=root;void ClearReports(){ops.Text=finance.Text=closeout.Text="";status.Text="Select project and view report.";Update();}
-  projects.SelectionChanged+=(_,_)=>ClearReports();start.SelectedDateChanged+=(_,_)=>ClearReports();end.SelectedDateChanged+=(_,_)=>ClearReports();tabs.SelectionChanged+=(_,_)=>Update();Update();
+  void Update(){var selected=projects.SelectedItem is PendingProject;var dated=start.SelectedDate is DateTime a&&end.SelectedDate is DateTime b&&b>=a;generate.IsEnabled=overviewPending==null&&selected&&(IsCloseout()||dated);export.IsEnabled=overviewPending==null&&selected&&dated&&!IsCloseout();export.Content=IsFinancial()?"Export cost CSV":"Export CSV";start.IsEnabled=end.IsEnabled=!IsCloseout();}
+  generate.Click+=async(_,_)=>{
+   if(overviewPending!=null)return;
+   if(IsCloseout()){RefreshCloseout();return;}
+   Refresh();
+   if(!IsFinancial()||!service.CanReadProjectAccounting()||finance.Text.Length==0)return;
+   var filter=CurrentFilter();var generation=reportGeneration;
+   using var cts=new CancellationTokenSource();overviewPending=cts;Update();
+   status.Text="Checking Manager invoices for the selected period...";
+   try{
+    var overview=await service.ReadProjectFinancialOverviewAsync(filter.Project,filter.Start,filter.End,cts.Token);
+    if(!cts.IsCancellationRequested&&reportGeneration==generation){finance.Text=FormatOverview(overview);status.Text="Project financial overview generated.";}
+   }catch(OperationCanceledException){}
+   catch(UnauthorizedAccessException){if(reportGeneration==generation){finance.Text="";status.Text="Access denied.";}}
+   catch(Exception){if(reportGeneration==generation)status.Text="Manager report unavailable; showing local project costs only.";}
+   finally{overviewPending=null;Update();}
+  };export.Click+=(_,_)=>{if(!IsCloseout())Export(IsFinancial());};
+  root.Children.Add(tabs);Content=root;void ClearReports(){reportGeneration++;overviewPending?.Cancel();ops.Text=finance.Text=closeout.Text="";status.Text="Select project and view report.";Update();}
+  projects.SelectionChanged+=(_,_)=>ClearReports();start.SelectedDateChanged+=(_,_)=>ClearReports();end.SelectedDateChanged+=(_,_)=>ClearReports();tabs.SelectionChanged+=(_,_)=>Update();Unloaded+=(_,_)=>{reportGeneration++;overviewPending?.Cancel();};Update();
  }
  (long Project,DateOnly Start,DateOnly End) CurrentFilter()
  {
@@ -83,6 +99,12 @@ internal sealed class ProjectReportsPage:UserControl
    closeout.Text=$"{r.ProjectNumber} • All dates (ignores report date filters)\n\nProject state: {r.ProjectState}\nSetup state: {r.SetupState}\nConflict screening: {r.ConflictStatus}\n\nPhases: {r.Phases}\nOutstanding tasks (excluding cancelled/discontinued): {r.OpenTasks}\nOpen QA items: {r.OpenQualityItems}\nScope proposals awaiting decision: {r.PendingScopeDecisions}\nTime submissions awaiting review: {r.PendingTimeSubmissions}\nExpense submissions awaiting review: {r.PendingExpenseSubmissions}\n\nRead-only operational snapshot. Zero outstanding counts do not authorize closure, final delivery or billing. Financial and contractual closeout require separate review.";
    status.Text="Operational closeout snapshot generated.";
   }catch(UnauthorizedAccessException){ops.Text=finance.Text=closeout.Text="";status.Text="Access denied.";}catch(ArgumentException e){status.Text=e.Message;}catch(Exception){status.Text="Closeout review unavailable.";}
+ }
+ static string FormatOverview(ProjectFinancialOverview o)
+ {
+  var r=o.Costs;string Money(decimal? amount)=>amount.HasValue?amount.Value.ToString("C2",System.Globalization.CultureInfo.GetCultureInfo("en-US")):"Unavailable";
+  var observed=o.Accounting.ObservedUtc?.ToLocalTime().ToString("g")??"Not available";
+  return $"{r.ProjectNumber} • {r.Start:yyyy-MM-dd} through {r.End:yyyy-MM-dd}\n\nMANAGER.IO — READ ONLY\nTagged invoices issued in period: {Money(o.TaggedInvoicesIssuedInPeriod)}\nCurrent outstanding on those invoices: {Money(o.CurrentOutstandingOnPeriodInvoices)}\nBalance observation: {observed}\nAccounting status: {o.Accounting.Outcome}\nCustomer invoices without recognized project tag: {o.Accounting.UnassignedCustomerInvoices}\n\nCRC PROJECT COSTS — SELECTED PERIOD\nApproved hours: {r.ApprovedMinutes/60m:0.00}\nBillable: {r.BillableMinutes/60m:0.00} h\nNonbillable: {r.NonbillableMinutes/60m:0.00} h\nUnclassified: {r.UnclassifiedMinutes/60m:0.00} h\nEstimated labor cost: {Money(r.EstimatedLaborCost)}\nMissing cost rates: {r.MissingCostRates}\nApproved expense cost (including approved mileage): {Money(r.ApprovedExpenseCost)}\nRecorded direct cost: {Money(r.TotalOperationalCost)}\n\nGross billed less recorded direct cost: {Money(o.BilledLessRecordedDirectCost)}\nThis comparison is not net profit, earned revenue or cash collected. Invoice amounts may include tax; overhead and unrecorded costs are excluded. The outstanding balance is current, not as of the report end date. Internal worksheets are not added to official invoice totals. Export cost CSV contains the local cost report only.";
  }
  void Refresh()
  {

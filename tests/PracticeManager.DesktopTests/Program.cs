@@ -251,13 +251,13 @@ internal static class Program
    service.RecordBillingPolicy(new(pending.Id,"FixedFee",5000m,5000m,false,"Synthetic reviewed fixed-fee agreement"));
    var invoicePage=new InvoicePreparationPage(service,host,exerciseDraftForm:form=>{
     var desc=Descendants<TextBox>(form).Single(b=>b.MaxLength==1000);var amount=Descendants<TextBox>(form).Single(b=>b.MaxLength==20);
-    Click(ButtonNamed(form,"Save draft"));Check(service.ReadInvoiceDrafts(pending.Id).Count==0&&Equals(desc.BorderBrush,Brushes.Firebrick)&&Equals(amount.BorderBrush,Brushes.Firebrick),"fixed-fee draft cannot save missing description and amount");
+    Click(ButtonNamed(form,"Save worksheet"));Check(service.ReadInvoiceDrafts(pending.Id).Count==0&&Equals(desc.BorderBrush,Brushes.Firebrick)&&Equals(amount.BorderBrush,Brushes.Firebrick),"fixed-fee draft cannot save missing description and amount");
     desc.Text="Synthetic design milestone";amount.Text="2500";
     Check(!Equals(desc.BorderBrush,Brushes.Firebrick)&&!Equals(amount.BorderBrush,Brushes.Firebrick),"fixed-fee draft errors clear when corrected");
-    Click(ButtonNamed(form,"Save draft"));
+    Click(ButtonNamed(form,"Save worksheet"));
    });host.Content=invoicePage;
    var projectPicker=Descendants<ComboBox>(invoicePage).Single(c=>c.ItemsSource is IEnumerable<PendingProject>);projectPicker.SelectedItem=projectPicker.Items.OfType<PendingProject>().Single(p=>p.Id==pending.Id);
-   Click(ButtonNamed(invoicePage,"New draft"));
+   Click(ButtonNamed(invoicePage,"New worksheet"));
    var savedDraft=service.ReadInvoiceDrafts(pending.Id).Single();
    Check(savedDraft.State=="Draft"&&savedDraft.Total==2500m&&service.ReadInvoiceDraft(pending.Id,savedDraft.Id).Lines.Count==1,"actual fixed-fee draft action saves 2500 USD without adding time or expense charges");
    worker.Logout();

@@ -19,5 +19,16 @@ internal static class ProjectAccountingAttributionTests
   check(ProjectAccountingAttribution.Select("26-0001",client,new("CollectionRegisterIncompleteOrInvalid")).Invoiced==null,"incomplete acquisition never displays zero as verified");
   check(ProjectAccountingAttribution.Select("26-0001",client,Obs(b,c)).Invoiced==0m,"other project and customer invoices excluded");
   check(ProjectAccountingAttribution.Select("26-0001",client,Obs(a with{Reference="26-00010 / INV-001"})).UnassignedCustomerInvoices==1,"partial project number not matched");
+  var prior=Row("26-0001 / INV-005",client,300m,50m) with{Issued=date.AddDays(-31)};
+  var costs=new ProjectFinancialReport("26-0001",date.AddDays(-30),date,600,480,120,0,350m,0,100m,0,600m,0);
+  var complete=ProjectAccountingAttribution.Select("26-0001",client,Obs(a,b,c,prior));
+  var overview=ProjectFinancialOverview.Combine(costs,complete);
+  check(overview.TaggedInvoicesIssuedInPeriod==1200m&&overview.CurrentOutstandingOnPeriodInvoices==500m,"financial overview matches invoice issue dates to cost reporting period");
+  check(overview.BilledLessRecordedDirectCost==750m,"financial overview subtracts recorded labor and expense once without adding internal worksheets");
+  check(overview.Accounting.Outstanding==550m,"all-date observed balances remain separate from period invoice balances");
+  check(ProjectFinancialOverview.Combine(costs,result).BilledLessRecordedDirectCost==null,"unassigned invoices withhold billed less direct cost metric");
+  check(ProjectFinancialOverview.Combine(costs with{EstimatedLaborCost=null,MissingCostRates=1},complete).BilledLessRecordedDirectCost==null,"missing labor rates withhold financial comparison");
+  var unavailable=ProjectFinancialOverview.Combine(costs,new("NotConfigured"));
+  check(unavailable.TaggedInvoicesIssuedInPeriod==null&&unavailable.Costs.TotalOperationalCost==450m&&unavailable.BilledLessRecordedDirectCost==null,"unavailable accounting retains local costs without assuming zero revenue");
  }
 }
