@@ -21,11 +21,15 @@ public sealed partial class ManagerDesktopProbe
  // accounting profile. Only this exact business and three known invoices qualify.
  public Task<CollectionPreview> ReadSyntheticDueDateFixtureAsync(string endpoint,string secret,bool explicitlyConfirmed,CancellationToken cancellationToken=default)
   =>ReadCollectionsScopeAsync(endpoint,secret,null,explicitlyConfirmed,true,cancellationToken);
- private async Task<CollectionPreview> ReadCollectionsScopeAsync(string endpoint,string secret,Guid? marker,bool singleUsdConfirmed,bool dueFixture,CancellationToken cancellationToken)
+ // Installed read-only adapter: caller supplies the enrolled marker and locally linked business name.
+ // Unlike synthetic fixtures, require explicit USD register amounts and exact customer identities.
+ internal Task<CollectionPreview> ReadLinkedBusinessInvoicesAsync(string endpoint,string secret,Guid marker,string business,CancellationToken ct)
+  =>string.IsNullOrWhiteSpace(business)?Task.FromResult(new CollectionPreview("BusinessScopeRequired")):ReadCollectionsScopeAsync(endpoint,secret,marker,true,false,ct,business);
+ private async Task<CollectionPreview> ReadCollectionsScopeAsync(string endpoint,string secret,Guid? marker,bool singleUsdConfirmed,bool dueFixture,CancellationToken cancellationToken,string? linkedBusiness=null)
  {
   CollectionPreview Stop(string outcome)=>new(outcome);
   if(marker==Guid.Empty||!singleUsdConfirmed||!dueFixture&&marker==null)return Stop("OperatorScopeEvidenceRequired");
-  var business=dueFixture?"CRC DUE DATE TEST":FixtureBusiness;
+  var business=linkedBusiness??(dueFixture?"CRC DUE DATE TEST":FixtureBusiness);
   var markerName=dueFixture?"CRC Due Date Test Identity":BusinessMarker.TestName;
   using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);deadline.CancelAfter(TimeSpan.FromSeconds(90));var ct=deadline.Token;
   async Task<JsonElement> Read(AccountingDiscoveryResource? resource=null,AccountingDetailResource? detail=null,Guid? key=null,string? markerName=null)
@@ -47,7 +51,7 @@ public sealed partial class ManagerDesktopProbe
   async Task<(CollectionInvoice[] Rows,JsonElement[] Evidence,DateOnly[] Dates)> Sweep()
   {
    var root=await Read(AccountingDiscoveryResource.SalesInvoices).ConfigureAwait(false);
-   var parsed=FinancialPageParser.Parse(root,AccountingDiscoveryResource.SalesInvoices,explicitUsd:dueFixture);
+   var parsed=FinancialPageParser.Parse(root,AccountingDiscoveryResource.SalesInvoices,explicitUsd:dueFixture||linkedBusiness!=null);
    if(!parsed.Success||parsed.Financial is not { } page||page.BusinessName!=business)throw new AcquisitionStop("CollectionRegisterIncompleteOrInvalid");
    if(dueFixture&&page.Rows.Count!=3)throw new AcquisitionStop("DueFixtureCountMismatch");
    var evidence=new List<JsonElement>{root};var rows=new List<CollectionInvoice>();var dates=new List<DateOnly>();var references=new HashSet<string>(StringComparer.Ordinal);
@@ -67,6 +71,7 @@ public sealed partial class ManagerDesktopProbe
      if(customerNode.ValueKind!=JsonValueKind.String||!Guid.TryParseExact(customerNode.GetString(),"D",out var customerId)||customerId==Guid.Empty)throw new AcquisitionStop("CollectionCustomerIdentityInvalid");
      customer=customerId;
     }
+    if(linkedBusiness!=null&&customer==null)throw new AcquisitionStop("CollectionCustomerIdentityInvalid");
     var day=DateOnly.FromDateTime(issued);
     if(dueFixture){
      if(reference==null||!references.Add(reference)||customer==null||day!=new DateOnly(2026,11,1)||row.Amount!=100m||balance!=100m||Str(registerRow,"reference")!=reference||Str(registerRow,"issueDate")!="2026-11-01")throw new AcquisitionStop("DueFixtureIdentityMismatch");
