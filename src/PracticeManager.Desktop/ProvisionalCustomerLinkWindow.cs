@@ -22,10 +22,11 @@ internal sealed class ProvisionalCustomerLinkWindow : Window
  public ProvisionalCustomerLinkWindow(LocalPractice service,string revision,string business,int skip,AccountingCustomer customer)
  {
   this.service=service;this.revision=revision;this.business=business;this.skip=skip;this.customer=customer;
-  Title="Provisional customer link — synthetic test only";Width=550;SizeToContent=SizeToContent.Height;MaxHeight=SystemParameters.WorkArea.Height-40;WindowStartupLocation=WindowStartupLocation.CenterOwner;ShowInTaskbar=false;
+  Title=service.UsesInstalledReadOnlyAccounting?"Link accounting customer":"Provisional customer link — synthetic test only";Width=550;SizeToContent=SizeToContent.Height;MaxHeight=SystemParameters.WorkArea.Height-40;WindowStartupLocation=WindowStartupLocation.CenterOwner;ShowInTaskbar=false;
+  if(service.UsesInstalledReadOnlyAccounting)link.Content="Save customer link";
   var layout=new StackPanel{Margin=new Thickness(20)};
   layout.Children.Add(new TextBlock{Text="Local customer mapping",FontSize=23,FontWeight=FontWeights.SemiBold});
-  layout.Children.Add(new TextBlock{Text="Development only. Business identity is not verified. Links are scoped to this saved connection revision, cannot transfer after replacement, and cannot post invoices or change Manager records.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,12)});
+  layout.Children.Add(new TextBlock{Text=service.UsesInstalledReadOnlyAccounting?"Choose the matching CRC client. The enrolled business marker is checked during retrieval; links are local and must be re-established after replacing the saved connection.":"Development only. Business identity is not verified. Links are scoped to this saved connection revision, cannot transfer after replacement, and cannot post invoices or change Manager records.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,12)});
   layout.Children.Add(new TextBlock{Text="Selected Manager customer: "+customer.Name,TextWrapping=TextWrapping.Wrap});
   RequiredFields.Add(layout,"Active CRC client (when linking)",clients);layout.Children.Add(link);layout.Children.Add(unlink);layout.Children.Add(refresh);layout.Children.Add(status);
   var close=new Button{Content="Close",Margin=new Thickness(0,12,0,0)};close.Click+=(_,_)=>Close();layout.Children.Add(close);
