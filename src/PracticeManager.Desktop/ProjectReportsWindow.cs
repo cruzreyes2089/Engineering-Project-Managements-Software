@@ -51,16 +51,20 @@ internal sealed class ProjectReportsPage:UserControl
    if(overviewPending!=null)return;
    if(IsCloseout()){RefreshCloseout();return;}
    Refresh();
-   if(!IsFinancial()||!service.CanReadProjectAccounting()||finance.Text.Length==0)return;
+   // View report populates both dated tabs. Do not make accounting retrieval
+   // depend on which tab happened to be visible when the user clicked.
+   if(!service.CanReadProjectAccounting()||finance.Text.Length==0)return;
    var filter=CurrentFilter();var generation=reportGeneration;
    using var cts=new CancellationTokenSource();overviewPending=cts;Update();
    status.Text="Checking Manager invoices for the selected period...";
+   var localCosts=finance.Text;
+   finance.Text="Checking Manager invoices...\n\n"+localCosts;
    try{
     var overview=await service.ReadProjectFinancialOverviewAsync(filter.Project,filter.Start,filter.End,cts.Token);
     if(!cts.IsCancellationRequested&&reportGeneration==generation){finance.Text=FormatOverview(overview);status.Text="Project financial overview generated.";}
    }catch(OperationCanceledException){}
    catch(UnauthorizedAccessException){if(reportGeneration==generation){finance.Text="";status.Text="Access denied.";}}
-   catch(Exception){if(reportGeneration==generation)status.Text="Manager report unavailable; showing local project costs only.";}
+   catch(Exception){if(reportGeneration==generation){finance.Text="Manager report unavailable.\n\n"+localCosts;status.Text="Manager report unavailable; showing local project costs only.";}}
    finally{overviewPending=null;Update();}
   };export.Click+=(_,_)=>{if(!IsCloseout())Export(IsFinancial());};
   root.Children.Add(tabs);Content=root;void ClearReports(){reportGeneration++;overviewPending?.Cancel();ops.Text=finance.Text=closeout.Text="";status.Text="Select project and view report.";Update();}
