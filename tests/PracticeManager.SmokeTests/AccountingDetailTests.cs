@@ -50,8 +50,8 @@ internal static class AccountingDetailTests
    var result=await s.InspectFinancialDetailsAsync();
    check(result.Outcome=="Connected"&&result.Report?.Contains("Sales invoice — HTTP 200")==true&&result.Report.Contains("OfficeExpense — HTTP 200"),"five detail checks complete");
    check(result.Report!=null&&!result.Report.Contains(id.ToString())&&!result.Report.Contains("Private description"),"combined report sanitized");
-   check(requests.Count==21&&requests.Last().StartsWith("GET /api2/text-custom-fields?"),"detail sequence bounded and final marker checked");
-  },21,requests.Add,Reply);
+   check(requests.Count==23&&requests.Last().StartsWith("GET /api2/text-custom-fields?"),"detail sequence bounded and final marker checked");
+  },23,requests.Add,Reply);
   s.Logout();
   try{await s.ReconcileSavedSyntheticAsync(evidence);throw new Exception("FAIL: reconciliation without session");}catch(UnauthorizedAccessException){check(true,"reconciliation denied without active authorized session");}
  }
