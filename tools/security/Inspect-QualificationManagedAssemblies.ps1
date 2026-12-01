@@ -5,6 +5,7 @@
 param([Parameter(Mandatory=$true)][string]$PayloadRoot)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+Add-Type -AssemblyName System.Reflection.Metadata
 function HashBytes([byte[]]$bytes) {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
 }
@@ -26,7 +27,7 @@ function Observe-Assembly([string]$name) {
             $reader=[System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
             $module=$reader.GetModuleDefinition()
             $mvid=$reader.GetGuid($module.Mvid)
-            $metadata=[byte[]]$pe.GetMetadata().GetContent().ToArray()
+            $metadata=[byte[]]$pe.GetMetadata().GetContent()
             # Locate the actual GUID heap, not a global search/replace in code.
             if((Read-U32 $metadata 0) -ne 0x424A5342){throw 'Bad CLR metadata signature'}
             $pos=16+[int](Read-U32 $metadata 12)
@@ -49,21 +50,23 @@ function Observe-Assembly([string]$name) {
             if([guid]::new([byte[]]$metadata[$mvidOffset..($mvidOffset+15)]) -ne $mvid){throw 'MVID offset verification failed'}
             [Array]::Clear($metadata,$mvidOffset,16)
             $methodRows=[Collections.Generic.List[string]]::new()
+            $methodIndex=0
             foreach($h in $reader.MethodDefinitions){
+                $methodIndex++
                 $method=$reader.GetMethodDefinition($h)
                 if($method.RelativeVirtualAddress -eq 0){continue}
                 $body=[System.Reflection.Metadata.PEReaderExtensions]::GetMethodBody($pe,$method.RelativeVirtualAddress)
-                $raw=[byte[]]$pe.GetSectionData($method.RelativeVirtualAddress).GetContent(0,$body.Size).ToArray()
-                $methodRows.Add(('{0:x8}|{1}|{2}' -f [System.Reflection.Metadata.Ecma335.MetadataTokens]::GetToken($h),$body.Size,(HashBytes $raw)))
+                $raw=[byte[]]$pe.GetSectionData($method.RelativeVirtualAddress).GetContent(0,$body.Size)
+                $methodRows.Add(('{0:x8}|{1}|{2}' -f (0x06000000+$methodIndex),$body.Size,(HashBytes $raw)))
             }
             $cor=$pe.PEHeaders.CorHeader
             $res=$cor.ResourcesDirectory
-            $resourceHash=if($res.Size -gt 0){HashBytes ([byte[]]$pe.GetSectionData($res.RelativeVirtualAddress).GetContent(0,$res.Size).ToArray())}else{HashBytes ([byte[]]@())}
+            $resourceHash=if($res.Size -gt 0){HashBytes ([byte[]]$pe.GetSectionData($res.RelativeVirtualAddress).GetContent(0,$res.Size))}else{HashBytes ([byte[]]@())}
             $section=@($pe.PEHeaders.SectionHeaders | Where-Object {$_.Name -ceq '.text'})
             if($section.Count -ne 1){throw 'Expected one .text section'}
             $prefixLength=$cor.MetadataDirectory.RelativeVirtualAddress-$section[0].VirtualAddress
             if($prefixLength -lt 0 -or $prefixLength -gt $section[0].SizeOfRawData){throw 'Unexpected managed metadata layout'}
-            $prefix=[byte[]]$pe.GetSectionData($section[0].VirtualAddress).GetContent(0,$prefixLength).ToArray()
+            $prefix=[byte[]]$pe.GetSectionData($section[0].VirtualAddress).GetContent(0,$prefixLength)
             [ordered]@{
                 file=$name
                 sha256=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
