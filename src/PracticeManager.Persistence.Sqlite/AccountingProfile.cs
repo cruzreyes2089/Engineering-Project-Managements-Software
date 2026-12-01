@@ -69,13 +69,16 @@ public sealed partial class LocalPractice
    actor=Require(c,t,"Accounting.Connection.Test");profile=ReadProfile(c,t,actor);marker=ReadMarker(c,t);
   }
   if(profile==null)return new("NotConfigured");
-  if(requireStableMarker&&!marker.HasValue)return new("MarkerNotEnrolled");
+  // Installed customers and account data require an enrolled marker, not just a successful connection test.
+  var installedDataRead=UsesInstalledReadOnlyAccounting&&(customerSkip.HasValue||resource.HasValue||readAccounts||inspect);
+  if((requireStableMarker||installedDataRead)&&!marker.HasValue)return new("MarkerNotEnrolled");
+  if(UsesInstalledReadOnlyAccounting&&(resource.HasValue||readAccounts||inspect))return new("DiagnosticNotAvailable");
   if(!OperatingSystem.IsWindows())return new("CredentialUnavailable");
   byte[] clear;
   try{clear=ProtectedData.Unprotect(profile.ProtectedValue,Context(actor,profile.Endpoint),DataProtectionScope.CurrentUser);}
   catch(CryptographicException){return new("CredentialUnavailable");}
   AccountingProbeResult result;
-  try{var probe=new ManagerDesktopProbe();var key=Encoding.UTF8.GetString(clear);if(marker.HasValue){var verified=await VerifyMarkerAtAsync(profile.Endpoint,key,marker.Value,ct);if(!verified.Success)return verified;}result=readAccounts?await probe.ReadAccountsAsync(profile.Endpoint,key,ct):resource is AccountingDiscoveryResource target?await probe.InspectResourceAsync(profile.Endpoint,key,target,ct):customerSkip is int offset?await probe.ReadCustomerPageAsync(profile.Endpoint,key,offset,ct):inspect?await probe.InspectCustomersAsync(profile.Endpoint,key,ct):await probe.TestAsync(profile.Endpoint,key,ct);if((requireStableMarker||verifyMarkerAfterRead)&&marker.HasValue&&result.Success){var after=await VerifyMarkerAtAsync(profile.Endpoint,key,marker!.Value,ct);if(!after.Success)return after;}}
+  try{var probe=new ManagerDesktopProbe();var key=Encoding.UTF8.GetString(clear);if(marker.HasValue){var verified=await VerifyMarkerAtAsync(profile.Endpoint,key,marker.Value,ct);if(!verified.Success)return verified;}result=readAccounts?await probe.ReadAccountsAsync(profile.Endpoint,key,ct):resource is AccountingDiscoveryResource target?await probe.InspectResourceAsync(profile.Endpoint,key,target,ct):customerSkip is int offset?await probe.ReadCustomerPageAsync(profile.Endpoint,key,offset,ct):inspect?await probe.InspectCustomersAsync(profile.Endpoint,key,ct):await probe.TestAsync(profile.Endpoint,key,ct);if((requireStableMarker||verifyMarkerAfterRead||installedDataRead)&&marker.HasValue&&result.Success){var after=await VerifyMarkerAtAsync(profile.Endpoint,key,marker!.Value,ct);if(!after.Success)return after;}}
   finally{CryptographicOperations.ZeroMemory(clear);}
   using var write=Open();using var tx=write.BeginTransaction(deferred:false);
   CheckProfileSession(write,tx,generation,actor,false);
