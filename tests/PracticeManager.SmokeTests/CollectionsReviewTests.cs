@@ -32,22 +32,29 @@ internal static class CollectionsReviewTests
   string Ref(int index)=>"26-0001 / INV-"+(index+1).ToString("D3");
   object Usd(decimal value)=>new{currency="USD",value};
   var linkedBusiness=new{name="Synthetic linked practice"};
-  async Task<CollectionPreview> ReadLinked(bool duplicate=false,bool changed=false)
+  var projectField=Guid.NewGuid();
+  async Task<CollectionPreview> ReadLinked(bool duplicate=false,bool changed=false,bool withProjectField=false,bool fieldChanged=false)
   {
-   CollectionPreview? result=null;int secondPageReads=0;
+   CollectionPreview? result=null;int secondPageReads=0,fieldReads=0;
    string Respond(string request)
    {
     var route=request.Split(' ')[1];
-    if(route.StartsWith("/api2/text-custom-fields?"))return J(new{business=linkedBusiness,skip=0,pageSize=2,totalRecords=1,textCustomFields=new[]{new{key=marker,name=BusinessMarker.TestName}}});
+    if(route.StartsWith("/api2/text-custom-fields?")){
+     if(Uri.UnescapeDataString(route).Contains("term="+ProjectAccountingAttribution.FieldName,StringComparison.Ordinal)){
+      fieldReads++;
+      return J(new{business=linkedBusiness,skip=0,pageSize=2,totalRecords=withProjectField?1:0,textCustomFields=withProjectField?new[]{new{key=fieldChanged&&fieldReads>1?Guid.NewGuid():projectField,name=ProjectAccountingAttribution.FieldName}}:Array.Empty<object>()});
+     }
+     return J(new{business=linkedBusiness,skip=0,pageSize=2,totalRecords=1,textCustomFields=new[]{new{key=marker,name=BusinessMarker.TestName}}});
+    }
     if(route.StartsWith("/api2/sales-invoices?")){
      var skip=route.Contains("skip=20&")?20:0;
      if(skip==20)secondPageReads++;
-     return J(new{business=linkedBusiness,skip,pageSize=20,totalRecords=21,salesInvoices=Enumerable.Range(skip,skip==0?20:1).Select(index=>new{key=duplicate&&index==20?ids[0]:ids[index],reference=Ref(index),invoiceAmount=Usd(100),balanceDue=Usd(changed&&skip==20&&secondPageReads>1?61:60)})});
+     return J(new{business=linkedBusiness,skip,pageSize=20,totalRecords=21,salesInvoices=Enumerable.Range(skip,skip==0?20:1).Select(index=>new{key=duplicate&&index==20?ids[0]:ids[index],reference=withProjectField?"INV-"+(index+1).ToString("D3"):Ref(index),invoiceAmount=Usd(100),balanceDue=Usd(changed&&skip==20&&secondPageReads>1?61:60)})});
     }
     var id=Guid.Parse(route.Split('/').Last());var index=Array.IndexOf(ids,id);
-    return J(new{Key=id,id,Reference=Ref(index),IssueDate="2026-10-01T00:00:00",Customer=customer});
+    return J(new{Key=id,id,Reference=withProjectField?"INV-"+(index+1).ToString("D3"):Ref(index),IssueDate="2026-10-01T00:00:00",Customer=customer,CustomFields2=new{Strings=withProjectField?new Dictionary<string,string>{{projectField.ToString("D"),"26-0001"}}:new Dictionary<string,string>()}});
    }
-   await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>result=await probe.ReadLinkedBusinessInvoicesAsync(url,"synthetic-key",marker,linkedBusiness.name,default),requestCount:duplicate?3:48,responseFor:Respond);
+   await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>result=await probe.ReadLinkedBusinessInvoicesAsync(url,"synthetic-key",marker,linkedBusiness.name,default),requestCount:duplicate?4:50,responseFor:Respond);
    return result!;
   }
   var linked=await ReadLinked();
@@ -55,6 +62,9 @@ internal static class CollectionsReviewTests
   check(ProjectAccountingAttribution.Select("26-0001",customer,linked).Invoiced==2100m,"project totals include all verified pages");
   check((await ReadLinked(duplicate:true)).Outcome=="DuplicateInvoiceAcrossPages","duplicate invoice across page boundary blocked");
   check((await ReadLinked(changed:true)).Outcome=="CollectionRegisterChanged","second page drift blocks full project totals");
+  var explicitField=await ReadLinked(withProjectField:true);
+  check(explicitField.Outcome=="ObservedForReview"&&explicitField.Invoices!.All(x=>x.ProjectNumberField=="26-0001"&&x.Reference.StartsWith("INV-"))&&ProjectAccountingAttribution.Select("26-0001",customer,explicitField).Invoiced==2100m,"dedicated project field links plain invoice references across both pages");
+  check((await ReadLinked(withProjectField:true,fieldChanged:true)).Outcome=="ProjectFieldDefinitionChanged","changed field UUID blocks publication");
   var draft=new InvoiceDraftSummary(1,2,"DRAFT-1",new DateOnly(2026,10,1),new DateOnly(2026,10,31),100m,"Approved","synthetic");
   var candidate=InvoiceCandidateComparison.Compare(draft,"TEST-1",customer,ok);
   check(candidate.Outcome=="CandidateForManualReview"&&candidate.ObservedTotal==100m&&candidate.Outstanding==60m&&!candidate.MayPost&&!candidate.MayMarkIssued&&!candidate.MaySendReminder,"exact candidate match does not authorize posting or issuance");
