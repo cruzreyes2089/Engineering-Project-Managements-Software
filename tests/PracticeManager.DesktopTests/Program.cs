@@ -202,8 +202,12 @@ internal static class Program
    Check(!worker.ReadAttendancePreference().Enabled,"optional attendance disabled by default; manual work entry still works");
    var attendancePreference=service.ReadAttendancePreference();service.SaveAttendancePreference(attendancePreference.Revision,true);
    Check(worker.ReadAttendancePreference().Enabled,"employee sees enabled company attendance preference");
+   Click(ButtonNamed(startup,"Dashboard"));
+   Check(((StackPanel)startup.FindName("DashboardClocks")).Visibility==Visibility.Visible&&((Button)startup.FindName("ClockInButton")).IsEnabled,"enabled attendance exposes dashboard clock in");
    service.SaveAttendancePreference(service.ReadAttendancePreference().Revision,false);
    Check(!worker.ReadAttendancePreference().Enabled,"optional attendance can be disabled again");
+   Click(ButtonNamed(startup,"Dashboard"));
+   Check(((StackPanel)startup.FindName("DashboardClocks")).Visibility==Visibility.Collapsed,"disabling attendance hides dashboard clocks again");
    service.AddMileageRate(0,today,0.60m);
    Exception? mileageFailure=null;
    var mileagePage=new WorkEntriesPage(worker,host,form=>{try{
@@ -271,6 +275,9 @@ internal static class Program
    phaseGrid.SelectedIndex=0;taskGrid.SelectedIndex=0;
    Check(ButtonNamed(planning,"Edit phase").IsEnabled&&ButtonNamed(planning,"Edit planned task").IsEnabled,"selected phase and task can be edited");
    Check(Descendants<GroupBox>(planning).Where(g=>Equals(g.Header,"Phases")||Equals(g.Header,"Tasks")).All(g=>g.ActualHeight>=70),"compact planning layout preserves both list viewports");
+   planning.Measure(new Size(560,250));planning.Arrange(new Rect(0,0,560,250));planning.UpdateLayout();
+   var planningViewport=(ScrollViewer)planning.Content;
+   Check(planningViewport.VerticalScrollBarVisibility==ScrollBarVisibility.Auto&&planningViewport.ExtentHeight>planningViewport.ViewportHeight,"short planning viewport scrolls rather than clipping task rows");
    service.Logout();
    var reopened=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-session",session.SessionId}).Service;
    Check(reopened.Login("owner",pw)&&reopened.ReadConfiguredProjectFolder(pending.Id)==projectFolder&&reopened.ReadAdministrativeFolder("Proposal",proposal.Id)==adminFolder,"same session reopens with both folder bindings");
