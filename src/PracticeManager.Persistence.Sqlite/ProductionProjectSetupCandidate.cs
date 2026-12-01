@@ -50,13 +50,13 @@ public sealed partial class LocalPractice
    _=ProductionProjectFolderPolicy.ValidateBoundRelativeDirectory(number,byYear,relative);
    var path=ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,byYear,root,qualifiedSchema53,qualifiedSchema54,relative);
    if(path==null&&completed)throw new ArgumentException("Recorded project folder unavailable. Restore or reconcile its location before retrying.");
-   return(byYear,path,root,relative);
+   return(byYear,path,root,path==null?relative:Path.GetRelativePath(root,path).Replace('\\','/'));
   }
   var flatPath=ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,false,root,qualifiedSchema53,qualifiedSchema54);
   var annualPath=annual==flat?null:ProductionProjectFolderCreationCandidate.ReadVerifiedFolder(layout,identity,number,true,root,qualifiedSchema53,qualifiedSchema54);
   if(flatPath!=null&&annualPath!=null)throw new ArgumentException("Multiple verified project folders require review.");
-  if(flatPath!=null)return(false,flatPath,root,flat);
-  if(annualPath!=null)return(true,annualPath,root,annual);
+  if(flatPath!=null)return(false,flatPath,root,Path.GetRelativePath(root,flatPath).Replace('\\','/'));
+  if(annualPath!=null)return(true,annualPath,root,Path.GetRelativePath(root,annualPath).Replace('\\','/'));
   if(completed)throw new ArgumentException("Recorded project folder unavailable. Restore or reconcile its location before retrying.");
   return(null,null,root,null);
  }
