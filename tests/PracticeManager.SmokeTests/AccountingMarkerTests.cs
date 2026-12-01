@@ -75,6 +75,27 @@ internal static class AccountingMarkerTests
    if(++detailReads==2)form["Lines"]![0]!["SalesUnitPrice"]=126m;
    return form.ToJsonString();
   });
+  form["Lines"]![0]!["SalesUnitPrice"]=125m;
+  string RegisterReply(string req,bool incomplete=false,bool empty=false){
+   if(req.StartsWith("GET /api2/text-custom-fields?"))return Marker(id);
+   if(req.StartsWith("GET /api2/sales-invoice-form/"))return form.ToJsonString();
+   if(req.StartsWith("GET /api2/sales-invoices?"))return JsonSerializer.Serialize(new{business=new{name="Synthetic"},skip=0,pageSize=20,totalRecords=incomplete?21:empty?0:1,salesInvoices=empty?Array.Empty<object>():new object[]{new{key=external,invoiceAmount=new{currency="USD",value=125m},balanceDue=new{currency="USD",value=125m}}}});
+   if(req.StartsWith("GET /api2/receipts?"))return "{\"business\":{\"name\":\"Synthetic\"},\"skip\":0,\"pageSize\":20,\"totalRecords\":0,\"receipts\":[]}";
+   if(req.StartsWith("GET /api2/payments?"))return "{\"business\":{\"name\":\"Synthetic\"},\"skip\":0,\"pageSize\":20,\"totalRecords\":0,\"payments\":[]}";
+   throw new InvalidOperationException("Unexpected recovery route");
+  }
+  await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+   var assessment=await probe.AcquireSyntheticRecoveryAsync(url,token,payload.RecoveryTarget(external),"Synthetic",true);
+   check(assessment.Finding==SyntheticRecoveryFinding.MatchedForReview&&!assessment.MayRetry&&!assessment.MayReleaseHold,"complete native recovery matches without granting replay");
+  },11,responseFor:req=>RegisterReply(req));
+  await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+   var assessment=await probe.AcquireSyntheticRecoveryAsync(url,token,payload.RecoveryTarget(),"Synthetic",true);
+   check(assessment.Finding==SyntheticRecoveryFinding.ReviewRequired&&assessment.Reason=="IncompleteRecoveryRegister","partial register cannot establish recovery");
+  },2,responseFor:req=>RegisterReply(req,incomplete:true));
+  await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+   var assessment=await probe.AcquireSyntheticRecoveryAsync(url,token,payload.RecoveryTarget(),"Synthetic",true);
+   check(assessment.Finding==SyntheticRecoveryFinding.NoMatchObserved&&!assessment.MayRetry,"complete empty registers never grant retry");
+  },9,responseFor:req=>RegisterReply(req,empty:true));
   var nested=JsonSerializer.Serialize(new{salesInvoices=new[]{new{invoiceAmount=new{value=100.00m,currency="USD"},balanceDue=new{value=60.00m},unrelated=new{privateField="private"}}}});
   await AccountingProbeTests.WithServer(200,nested,async(url,_)=>{
    var r=await probe.InspectResourceAsync(url,token,AccountingDiscoveryResource.SalesInvoices);
