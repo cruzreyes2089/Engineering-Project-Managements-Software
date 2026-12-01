@@ -24,11 +24,11 @@ internal sealed class AccountingCustomerWindow : Window
  int requested;
  public AccountingCustomerWindow(LocalPractice service)
  {
-  this.service=service;Title="Manager.io customer register — read-only development preview";Width=880;Height=620;MinWidth=580;MinHeight=430;WindowStartupLocation=WindowStartupLocation.CenterOwner;ShowInTaskbar=false;Background=Brushes.White;
+  this.service=service;Title=service.UsesInstalledReadOnlyAccounting?"Manager.io customers (read-only)":"Manager.io customer register — read-only development preview";Width=880;Height=620;MinWidth=580;MinHeight=430;WindowStartupLocation=WindowStartupLocation.CenterOwner;ShowInTaskbar=false;Background=Brushes.White;
   var layout=new DockPanel{Margin=new Thickness(20)};
   var top=new StackPanel();
   top.Children.Add(new TextBlock{Text="Accounting customers",FontSize=23,FontWeight=FontWeights.SemiBold});
-  top.Children.Add(new TextBlock{Text="Synthetic test business only. Provisional local links only; no accounting writes. Names and IDs are shown locally; share only the sanitized report.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,10)});
+  top.Children.Add(new TextBlock{Text=service.UsesInstalledReadOnlyAccounting?"View Manager customers and link them to CRC clients. Links are stored in CRC only. Use synthetic data during qualification.":"Synthetic test business only. Provisional local links only; no accounting writes. Names and IDs are shown locally; share only the sanitized report.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,10)});
   top.Children.Add(business);top.Children.Add(status);
   DockPanel.SetDock(top,Dock.Top);layout.Children.Add(top);
   var bottom=new StackPanel();
@@ -39,6 +39,7 @@ internal sealed class AccountingCustomerWindow : Window
   grid.Columns.Add(new DataGridTextColumn{Header="Customer name",Binding=new Binding("Name"),Width=new DataGridLength(2,DataGridLengthUnitType.Star)});
   grid.Columns.Add(new DataGridTextColumn{Header="Status",Binding=new Binding("Status"),Width=new DataGridLength(1,DataGridLengthUnitType.Star)});
   grid.Columns.Add(new DataGridTextColumn{Header="Manager customer UUID",Binding=new Binding("Key"),Width=new DataGridLength(2,DataGridLengthUnitType.Star)});
+  if(service.UsesInstalledReadOnlyAccounting){grid.Columns.RemoveAt(2);evidence.Visibility=Visibility.Collapsed;((TextBlock)bottom.Children[1]).Visibility=Visibility.Collapsed;map.Content="Link to CRC client";}
   layout.Children.Add(grid);Content=layout;
   previous.IsEnabled=next.IsEnabled=map.IsEnabled=false;
   grid.SelectionChanged+=(_,_)=>UpdateMappingButton();
