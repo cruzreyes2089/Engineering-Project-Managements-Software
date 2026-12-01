@@ -155,6 +155,54 @@ internal static class ProductionWorkspaceStartupCandidate
   }
   public void Dispose(){if(disposed)return;disposed=true;lease.Dispose();}
  }
+
+ // Called only under the existing registration transaction's program lease.
+ // No migration or database replacement is permitted on this route.
+ internal static IDisposable AcquireSameSchema54Update(InstallerReleaseEvidence.Evidence release,string localAppData,InstalledReleaseAuthorization.Binding next)
+ {
+  Require(release.SameSchema54&&release.Plan.Action==InstallerCoordinatorCandidate.Operation.Upgrade&&
+   release.Plan.Version==next.Inventory&&release.Commit==next.Commit&&release.Plan.UninstallerSha256==next.UninstallerSha256);
+  var profile=LocalStoragePath.DirectoryPath(localAppData);
+  var boundary=InstalledProgramBoundary.ReviewInitialized(profile);
+  var previous=InstalledReleaseAuthorization.ReadInstalledBinding(boundary,release.Plan.PreviousVersion!);
+  var control=Control(profile);var lease=Acquire(control,false);
+  FileStream? input=null;
+  try
+  {
+   var opened=OpenAuthorizedUnderLease(profile,control,previous);
+   Require(opened.Service.IsReleaseBoundSchema54);
+   var layout=ProductionWorkspaceIdentityCandidate.ReadStoredLayout(profile,opened.Identity,allow54:true);
+   var live=LocalStoragePath.FilePath(layout.DatabasePath,mustExist:true,rejectSidecars:true);
+   input=new FileStream(live,FileMode.Open,FileAccess.Read,FileShare.Read);
+   var backup=InstalledWorkspaceUpgradePreparation.PrepareSameSchema54(layout,opened.Identity,input,previous,next,opened.Service.ReadWorkflowPreferenceBytes);
+   Require(ReadBinding(control)==opened.Identity);
+   return new SameSchema54Commit(lease,input,control,layout,opened,previous,next,backup,release);
+  }
+  catch{input?.Dispose();lease.Dispose();throw;}
+ }
+ sealed class SameSchema54Commit(FileStream lease,FileStream input,string control,ProductionStorageBoundary layout,Opened opened,
+  InstalledReleaseAuthorization.Binding previous,InstalledReleaseAuthorization.Binding next,
+  InstalledWorkspaceUpgradePreparation.SameSchema54Backup backup,InstallerReleaseEvidence.Evidence release):IInstallerWorkspaceCommit
+ {
+  bool disposed,committed;
+  string LiveHash(){input.Position=0;return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)).ToLowerInvariant();}
+  public void PromoteAndVerify()
+  {
+   ObjectDisposedException.ThrowIf(disposed,this);
+   Require(!committed&&ReadBinding(control)==opened.Identity&&DateTimeOffset.UtcNow.ToUnixTimeSeconds()<release.ExpiresUnix);
+   ReviewControl(control,true);
+   Require(input.Length==backup.Bytes&&LiveHash()==backup.Hash&&WorkspaceConfidentiality.HasRestrictedDirectoryAcl(backup.Directory)&&
+    WorkspaceConfidentiality.HasRestrictedFileAcl(backup.Database)&&WorkspaceConfidentiality.HasRestrictedFileAcl(backup.Preferences)&&WorkspaceConfidentiality.HasRestrictedFileAcl(backup.Receipt));
+   RecoveryStaging.VerifyIdentity(backup.Database,backup.Bytes,backup.Hash);
+   Require(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(opened.Service.ReadWorkflowPreferenceBytes().ToArray()).SequenceEqual(File.ReadAllBytes(backup.Preferences)));
+   ProductionWorkspaceIdentityCandidate.VerifyMarkerAndLayout(layout,opened.Identity);
+   FreshSchema54Workspace.RebindForSameSchemaUpdate(layout,opened.Identity,previous,next,backup.Origin);
+   Require(input.Length==backup.Bytes&&LiveHash()==backup.Hash&&ReadBinding(control)==opened.Identity);
+   FreshSchema54Workspace.Verify(layout.DataRoot,opened.Identity,next);
+   ReviewControl(control,true);committed=true;
+  }
+  public void Dispose(){if(disposed)return;disposed=true;input.Dispose();lease.Dispose();}
+ }
  internal static Opened ReopenAuthorizedInstalled(string localAppData,InstalledReleaseAuthorization.Binding launch)
  {
   var profile=LocalStoragePath.DirectoryPath(localAppData);
