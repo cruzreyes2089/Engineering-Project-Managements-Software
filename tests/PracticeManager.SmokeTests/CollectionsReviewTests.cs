@@ -28,6 +28,33 @@ internal static class CollectionsReviewTests
   check((await probe.ReadSyntheticCollectionsAsync("http://127.0.0.1:1/api2","synthetic-key",marker,false)).Outcome=="OperatorScopeEvidenceRequired","no implied currency");
   check(ok.Invoices!.Single().CustomerKey==customer,"collection detail customer identity retained");
   check((await Read((route,_)=>route.StartsWith("sales-invoice-form")?responses[route].Replace(customer.ToString(),"invalid"):responses[route])).Outcome=="CollectionCustomerIdentityInvalid","invalid customer identity blocks acquisition");
+  var ids=Enumerable.Range(0,21).Select(_=>Guid.NewGuid()).ToArray();
+  string Ref(int index)=>"26-0001 / INV-"+(index+1).ToString("D3");
+  object Usd(decimal value)=>new{currency="USD",value};
+  var linkedBusiness=new{name="Synthetic linked practice"};
+  async Task<CollectionPreview> ReadLinked(bool duplicate=false,bool changed=false)
+  {
+   CollectionPreview? result=null;int secondPageReads=0;
+   string Respond(string request)
+   {
+    var route=request.Split(' ')[1];
+    if(route.StartsWith("/api2/text-custom-fields?"))return J(new{business=linkedBusiness,skip=0,pageSize=2,totalRecords=1,textCustomFields=new[]{new{key=marker,name=BusinessMarker.TestName}}});
+    if(route.StartsWith("/api2/sales-invoices?")){
+     var skip=route.Contains("skip=20&")?20:0;
+     if(skip==20)secondPageReads++;
+     return J(new{business=linkedBusiness,skip,pageSize=20,totalRecords=21,salesInvoices=Enumerable.Range(skip,skip==0?20:1).Select(index=>new{key=duplicate&&index==20?ids[0]:ids[index],reference=Ref(index),invoiceAmount=Usd(100),balanceDue=Usd(changed&&skip==20&&secondPageReads>1?61:60)})});
+    }
+    var id=Guid.Parse(route.Split('/').Last());var index=Array.IndexOf(ids,id);
+    return J(new{Key=id,id,Reference=Ref(index),IssueDate="2026-10-01T00:00:00",Customer=customer});
+   }
+   await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>result=await probe.ReadLinkedBusinessInvoicesAsync(url,"synthetic-key",marker,linkedBusiness.name,default),requestCount:duplicate?3:48,responseFor:Respond);
+   return result!;
+  }
+  var linked=await ReadLinked();
+  check(linked.Outcome=="ObservedForReview"&&linked.Invoices?.Count==21&&linked.TotalOutstanding==1260m,"linked business invoice acquisition completes two pages and both sweeps");
+  check(ProjectAccountingAttribution.Select("26-0001",customer,linked).Invoiced==2100m,"project totals include all verified pages");
+  check((await ReadLinked(duplicate:true)).Outcome=="DuplicateInvoiceAcrossPages","duplicate invoice across page boundary blocked");
+  check((await ReadLinked(changed:true)).Outcome=="CollectionRegisterChanged","second page drift blocks full project totals");
   var draft=new InvoiceDraftSummary(1,2,"DRAFT-1",new DateOnly(2026,10,1),new DateOnly(2026,10,31),100m,"Approved","synthetic");
   var candidate=InvoiceCandidateComparison.Compare(draft,"TEST-1",customer,ok);
   check(candidate.Outcome=="CandidateForManualReview"&&candidate.ObservedTotal==100m&&candidate.Outstanding==60m&&!candidate.MayPost&&!candidate.MayMarkIssued&&!candidate.MaySendReminder,"exact candidate match does not authorize posting or issuance");
