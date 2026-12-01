@@ -1,7 +1,6 @@
 using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Text.Json;
 namespace PracticeManager.Core;
 
 // Internal transport component; no installed application caller or production
@@ -13,8 +12,17 @@ internal sealed record NativePostingObservation(bool SendEntered,int? StatusCode
  public bool MayRetry=>false;
  public bool MayMarkPosted=>false;
 }
-internal sealed class NativePostingTransport(HttpClient client)
+internal sealed class NativePostingTransport : IDisposable
 {
+ private readonly HttpClient client;
+ internal NativePostingTransport():this(new HttpClientHandler{
+  AllowAutoRedirect=false,UseProxy=false,UseCookies=false,AutomaticDecompression=System.Net.DecompressionMethods.None}){}
+ // Test seam: only the synthetic test harness supplies a custom handler.
+ internal NativePostingTransport(HttpMessageHandler handler)
+ {
+  client=new HttpClient(handler){Timeout=Timeout.InfiniteTimeSpan};
+ }
+ public void Dispose()=>client.Dispose();
  private int entered;
  private const int ResponseLimit=1_048_576;
  internal async Task<NativePostingObservation> SendOnceAsync(string endpoint,string secret,SyntheticWirePayload payload,CancellationToken cancellationToken=default)
