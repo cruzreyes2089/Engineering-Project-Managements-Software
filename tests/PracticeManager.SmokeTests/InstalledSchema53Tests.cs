@@ -296,6 +296,26 @@ internal static class InstalledSchema53Tests
    Refuse(()=>ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(freshProfile,launch with{Inventory=new string('9',64)}),"fresh origin rejects mismatched release");
    Refuse(()=>ProductionWorkspaceStartupCandidate.Reopen(freshProfile),"legacy startup cannot open fresh installed schema-54");
    Refuse(()=>ProductionWorkspaceStartupCandidate.CreateNew(freshProfile,freshProjects,freshBackups,launch),"fresh setup never overwrites an existing workspace");
+   // Same-schema update recovery/rebinding fixture: no migration and no live DB writes.
+   var nextLaunch=launch with{Commit=new string('8',40),Inventory=new string('7',64),DesktopSha256=new string('6',64)};
+   var beforeUpdate=Hash(freshLayout.DatabasePath);var oldOrigin=File.ReadAllBytes(originPath);
+   using(var input=new FileStream(freshLayout.DatabasePath,FileMode.Open,FileAccess.Read,FileShare.Read))
+   {
+    Refuse(()=>InstalledWorkspaceUpgradePreparation.PrepareSameSchema54(freshLayout,fresh.Identity,input,nextLaunch,launch,reopened.Service.ReadWorkflowPreferenceBytes),"same-schema backup refuses unrelated origin");
+    var update=InstalledWorkspaceUpgradePreparation.PrepareSameSchema54(freshLayout,fresh.Identity,input,launch,nextLaunch,reopened.Service.ReadWorkflowPreferenceBytes);
+    check(update.Hash==beforeUpdate&&Hash(update.Database)==beforeUpdate&&Hash(freshLayout.DatabasePath)==beforeUpdate,"same-schema update creates exact rollback copy and leaves live DB unchanged");
+    check(File.ReadAllBytes(update.Origin).SequenceEqual(oldOrigin)&&File.Exists(update.Preferences)&&File.Exists(update.Receipt),"same-schema recovery retains prior origin and preference evidence");
+    Refuse(()=>FreshSchema54Workspace.RebindForSameSchemaUpdate(freshLayout,fresh.Identity,launch,nextLaunch,update.Preferences),"same-schema rebind rejects wrong retained origin");
+    check(File.ReadAllBytes(originPath).SequenceEqual(oldOrigin),"failed origin rebind leaves current binding unchanged");
+    FreshSchema54Workspace.RebindForSameSchemaUpdate(freshLayout,fresh.Identity,launch,nextLaunch,update.Origin);
+    check(Hash(freshLayout.DatabasePath)==beforeUpdate&&Hash(update.Database)==beforeUpdate,"same-schema origin promotion leaves both exact database copies unchanged");
+   }
+   Refuse(()=>ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(freshProfile,launch),"updated origin rejects old launch");
+   var updated=ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(freshProfile,nextLaunch);
+   check(updated.Identity==fresh.Identity&&updated.Service.Login("owner",pw)&&updated.Service.ReadFirmComplianceMode()==mode&&updated.Service.ReadAdministrativeFolder("Proposal",fProposal)==fFolder,"updated schema54 reopens previous company and proposal folder association");
+   check(File.ReadAllText(Path.Combine(fFolder,"Proposals","rename-test.txt"))=="synthetic retained proposal","same-schema update retains external administrative file");
+   updated.Service.Logout();
+
   }
  }
 }
