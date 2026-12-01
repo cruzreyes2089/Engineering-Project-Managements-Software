@@ -319,8 +319,8 @@ internal static class Program
   var review=new ConflictReviewInput("Synthetic jurisdiction","No","No","No","No","Synthetic review");
   service.RecordProposalConflictReview(proposal,1,null,review,true);
   var hash=service.RecordProposalIssued(proposal,1);
-  var project=service.RecordProposalDecision(proposal,hash,true,"Synthetic acceptance").ProjectId!.Value;
-  var agreement=service.RecordSignedAgreement(project,hash,"test.pdf","%PDF-1.7\nSynthetic agreement\n%%EOF"u8.ToArray(),"Reviewed",true);
+  var project=service.AcceptProposalWithAgreement(proposal,hash,"Signed proposal","test.pdf","%PDF-1.7\nSynthetic agreement\n%%EOF"u8.ToArray(),"Reviewed",true).ProjectId!.Value;
+  var agreement=service.ReadProjectHandoff(project).CurrentAgreement!;
   service.RecordConflictReview(project,null,review,true);
   Check(service.AuthorizeProjectStart(project,hash,agreement.Id,agreement.PdfHash,true,"Synthetic start")=="Active","installed report fixture project active");
   var page=new ProjectReportsPage(service,host);host.Content=page;
