@@ -53,6 +53,28 @@ internal static class AccountingMarkerTests
   await AccountingProbeTests.WithServer(200,Envelope(new{key="bad",name}),async(url,_)=>check((await probe.FindMarkerAsync(url,token,name)).Outcome=="InvalidMarkerResponse","malformed key rejected"));
   await AccountingProbeTests.WithServer(200,Envelope(new{key=id,name=name+" different"}),async(url,_)=>check((await probe.FindMarkerAsync(url,token,name)).Outcome=="MarkerMissing","partial marker name rejected"));
   check((await probe.FindMarkerAsync("http://127.0.0.1:1/api2",token,"wrong")).Outcome=="InvalidMarker","invalid marker request rejected");
+  var external=Guid.NewGuid();
+  var intent=new SyntheticWireIntent(Guid.NewGuid(),id,RehearsalKind.Invoice,Guid.NewGuid(),125m,new DateOnly(2026,11,25),"USD",Guid.NewGuid());
+  var payload=SyntheticWireCompiler.Compile(intent);
+  var form=System.Text.Json.Nodes.JsonNode.Parse(payload.Json)!.AsObject();
+  form["IssueDate"]="2026-11-25T00:00:00";form["Key"]=external.ToString("D");form["id"]=external.ToString("D");
+  form["text"]="Synthetic";form["UniqueName"]="Synthetic";form["TaxCodeEnabled"]=true;form["ProjectEnabled"]=true;
+  string DetailReply(string req)=>req.StartsWith("GET /api2/text-custom-fields?")?Marker(id):form.ToJsonString();
+  await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+   var acquired=await probe.AcquireSyntheticDetailAsync(url,token,payload.RecoveryTarget(external),external,"Synthetic",true);
+   check(acquired.Outcome=="DetailMatchedForReview"&&acquired.Candidate?.ExternalKey==external,"read-only native detail acquisition matches observed invoice");
+  },4,responseFor:DetailReply);
+  await AccountingProbeTests.WithServer(200,Marker(other),async(url,_)=>{
+   check((await probe.AcquireSyntheticDetailAsync(url,token,payload.RecoveryTarget(external),external,"Synthetic",true)).Candidate==null,"native detail acquisition rejects wrong marker");
+  });
+  int detailReads=0;
+  await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+   check((await probe.AcquireSyntheticDetailAsync(url,token,payload.RecoveryTarget(external),external,"Synthetic",true)).Outcome=="DetailChanged","native detail acquisition rejects changed amount");
+  },4,responseFor:req=>{
+   if(req.StartsWith("GET /api2/text-custom-fields?"))return Marker(id);
+   if(++detailReads==2)form["Lines"]![0]!["SalesUnitPrice"]=126m;
+   return form.ToJsonString();
+  });
   var nested=JsonSerializer.Serialize(new{salesInvoices=new[]{new{invoiceAmount=new{value=100.00m,currency="USD"},balanceDue=new{value=60.00m},unrelated=new{privateField="private"}}}});
   await AccountingProbeTests.WithServer(200,nested,async(url,_)=>{
    var r=await probe.InspectResourceAsync(url,token,AccountingDiscoveryResource.SalesInvoices);
