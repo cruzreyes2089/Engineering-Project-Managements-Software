@@ -18,7 +18,7 @@ public static class ProjectAccountingAttribution
   if(projectNumber==null||!System.Text.RegularExpressions.Regex.IsMatch(projectNumber,@"\A[0-9]{2}-[0-9]{4}\z")||customer==Guid.Empty)return new("ProjectScopeRequired");
   if(observation.Outcome!="ObservedForReview"||observation.Invoices==null||observation.ObservedUtc==null)return new(observation.Outcome=="ObservedForReview"?"IncompleteObservation":observation.Outcome);
   var rows=observation.Invoices;
-  if(rows.Count>20||rows.Select(x=>x.Key).Distinct().Count()!=rows.Count||
+  if(rows.Count>100||rows.Select(x=>x.Key).Distinct().Count()!=rows.Count||
    rows.Any(x=>x.Key==Guid.Empty||x.CustomerKey==null||x.CustomerKey==Guid.Empty||x.Amount<0||x.Outstanding<0||x.Outstanding>x.Amount||decimal.Round(x.Amount,2)!=x.Amount||decimal.Round(x.Outstanding,2)!=x.Outstanding))return new("InvalidObservation");
   var selected=new List<CollectionInvoice>();int unassigned=0;
   var references=new HashSet<string>(StringComparer.Ordinal);
