@@ -1,0 +1,59 @@
+name: Frozen assembly provenance investigation
+on:
+  push:
+    branches: ['qualification/1502a41efb04']
+    paths: ['.github/workflows/frozen-assembly-provenance.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out exact frozen application source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 1502a41efb0431e7888c3f392c5593adf36000d9
+          persist-credentials: false
+      - name: Fetch pinned inspection script and historical inventory
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $base='https://raw.githubusercontent.com/cruzreyes2089/Engineering-Project-Managements-Software/61616698ae46a43c12081cfbf16d5c2ffd7411d0'
+          Invoke-WebRequest -Uri "$base/tools/security/Inspect-QualificationManagedAssemblies.ps1" -OutFile "$env:RUNNER_TEMP/Inspect-QualificationManagedAssemblies.ps1"
+          Invoke-WebRequest -Uri "$base/docs/qualification/1502a41efb04-ci-inventory.json" -OutFile "$env:RUNNER_TEMP/CRC-Historical-Inventory.json"
+          if((Get-FileHash "$env:RUNNER_TEMP/CRC-Historical-Inventory.json" -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'b7e249477f8c46e7f05dd62095cd881620625e2a8fcfbc8cd704b060f3cad500'){throw 'Historical manifest hash mismatch'}
+          if((git rev-parse HEAD).Trim() -cne '1502a41efb0431e7888c3f392c5593adf36000d9'){throw 'Source mismatch'}
+          $errors=$null;$tokens=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile("$env:RUNNER_TEMP/Inspect-QualificationManagedAssemblies.ps1",[ref]$tokens,[ref]$errors)
+          if(@($errors).Count -ne 0){throw ($errors|Out-String)}
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.404'
+      - name: Reproduce historical publish without running application
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if((dotnet --version).Trim() -cne '10.0.404'){throw 'SDK mismatch'}
+          dotnet build src/PracticeManager.Desktop/PracticeManager.Desktop.csproj -c Release
+          if($LASTEXITCODE -ne 0){throw 'Build failed'}
+          dotnet publish src/PracticeManager.Desktop/PracticeManager.Desktop.csproj -c Release -r win-x64 --self-contained true -o artifacts/win-x64
+          if($LASTEXITCODE -ne 0){throw 'Publish failed'}
+      - name: Reconcile exact original file hashes and inspect managed contents
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=(Resolve-Path artifacts/win-x64).Path
+          $original=Get-Content "$env:RUNNER_TEMP/CRC-Historical-Inventory.json" -Raw | ConvertFrom-Json
+          $mismatch=@(foreach($row in $original.files){
+            $p=Join-Path $root $row.path
+            if(-not(Test-Path -LiteralPath $p -PathType Leaf)){[string]$row.path;continue}
+            if((Get-Item -LiteralPath $p).Length -ne $row.bytes -or (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() -cne $row.sha256){[string]$row.path}
+          })
+          $count=@(Get-ChildItem -LiteralPath $root -File -Recurse -Force).Count
+          Write-Host "Reproduced file count: $count; historical mismatches: $($mismatch.Count)"
+          $mismatch | Write-Host
+          if($count -ne 409 -or $mismatch.Count -ne 0){throw 'Original CI payload not reproduced; cannot treat new observation as historical equivalent'}
+          & "$env:RUNNER_TEMP/Inspect-QualificationManagedAssemblies.ps1" -PayloadRoot $root
+          Write-Host 'Historical payload matched. No package or application executed; no release authorization.'
