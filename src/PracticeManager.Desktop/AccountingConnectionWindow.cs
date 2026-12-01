@@ -50,14 +50,14 @@ internal sealed class AccountingConnectionWindow : Window
         layout.Children.Add(buttons);
         layout.Children.Add(new TextBlock{Text="Paste reads the Windows clipboard and clears its current value when possible. Windows clipboard history is separate.",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.DimGray,Margin=new Thickness(0,8,0,0)});
         layout.Children.Add(test);layout.Children.Add(save);layout.Children.Add(savedTest);layout.Children.Add(inspect);layout.Children.Add(customers);layout.Children.Add(accounts);layout.Children.Add(discovery);layout.Children.Add(marker);layout.Children.Add(financial);layout.Children.Add(directory);layout.Children.Add(details);layout.Children.Add(reconcile);layout.Children.Add(collections);layout.Children.Add(safeguards);layout.Children.Add(remove);layout.Children.Add(result);layout.Children.Add(schema);
-        if(service.UsesInstalledReadOnlyAccounting){foreach(var control in new[]{inspect,customers,accounts,discovery,financial,directory,details,reconcile,collections,safeguards})control.Visibility=Visibility.Collapsed;}
+        if(service.UsesInstalledReadOnlyAccounting){foreach(var control in new[]{inspect,accounts,discovery,financial,directory,details,reconcile,collections,safeguards})control.Visibility=Visibility.Collapsed;}
         var close=new Button{Content="Close",HorizontalAlignment=HorizontalAlignment.Right,Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,12,0,0)};
         close.Click+=(_,_)=>Close();layout.Children.Add(close);
         Content=new ScrollViewer{Content=layout,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};MaxHeight=SystemParameters.WorkArea.Height-40;
         paste.Click+=Paste_Click;test.Click+=async (_,_)=>await ExecuteAsync("test");save.Click+=async (_,_)=>await ExecuteAsync("save");savedTest.Click+=async (_,_)=>await ExecuteAsync("saved");inspect.Click+=async (_,_)=>await ExecuteAsync("inspect");
         discovery.Click+=(_,_)=>{if(pending==null)new AccountingDiscoveryWindow(service){Owner=this}.ShowDialog();};remove.Click+=(_,_)=>RemoveProfile();customers.Click+=(_,_)=>{if(pending==null)new AccountingCustomerWindow(service){Owner=this}.ShowDialog();};
         accounts.Click+=(_,_)=>{if(pending==null)new AccountingAccountsWindow(service){Owner=this}.ShowDialog();};
-        marker.Click+=(_,_)=>{if(pending==null&&service.CanManageBusinessMarker())new AccountingMarkerWindow(service){Owner=this}.ShowDialog();};
+        marker.Click+=(_,_)=>{if(pending==null&&service.CanManageBusinessMarker()){new AccountingMarkerWindow(service){Owner=this}.ShowDialog();RefreshProfile(false);}};
         financial.Click+=(_,_)=>{if(pending==null&&service.CanManageBusinessMarker())new AccountingFinancialWindow(service){Owner=this}.ShowDialog();};
         directory.Click+=(_,_)=>{if(pending==null&&service.CanSyncDirectory())new AccountingDirectoryWindow(service){Owner=this}.ShowDialog();};
         details.Click+=(_,_)=>{if(pending==null&&service.CanSyncDirectory())new AccountingDetailWindow(service){Owner=this}.ShowDialog();};
@@ -92,6 +92,7 @@ internal sealed class AccountingConnectionWindow : Window
         remove.IsEnabled=p!=null&&service.CanManageAccountingConnection();
         savedTest.IsEnabled=inspect.IsEnabled=customers.IsEnabled=accounts.IsEnabled=discovery.IsEnabled=p!=null;
         marker.IsEnabled=financial.IsEnabled=p!=null&&service.CanManageBusinessMarker();
+        if(service.UsesInstalledReadOnlyAccounting)customers.IsEnabled=p!=null&&service.CanManageBusinessMarker()&&service.ReadBusinessMarker().Enrolled;
         directory.IsEnabled=details.IsEnabled=reconcile.IsEnabled=p!=null&&service.CanSyncDirectory();
         collections.IsEnabled=p!=null&&service.CanReviewCollections();
         safeguards.IsEnabled=service.CanRehearsePosting();
