@@ -1,6 +1,6 @@
 # CRC Practice Manager — final private qualification handoff
 
-Status: desktop payload provenance resolved; owner-authorized zero-cost private synthetic qualification may proceed after exact-artifact authorization. Independent human approval not obtained. Preserve the exact candidate. No public release or production use authorized.
+Status: owner-authorized zero-cost private installation succeeded; installed functional acceptance pending. Independent human approval not obtained. Preserve the exact candidate. No public release or production use authorized.
 
 ## Completed evidence — do not repeat
 
@@ -15,15 +15,15 @@ Status: desktop payload provenance resolved; owner-authorized zero-cost private 
 
 Owner reiterated that independent authentication and security approval are declined due to zero budget. For this exact candidate, independent third-party review is no longer a mandatory prerequisite to private synthetic qualification. This supersedes earlier private-only hold language; it is not a security certification or permission for production/public distribution. Original blocked archive remains excluded; no warning bypass. Maintain exact hashes, full inventory validation, original scan evidence, Defender and firewall, ordinary isolated account, protected authorization folder and existing project key. Independent review remains recommended, not obtained. Public distribution gates are unchanged.
 
-## Gate B — exact private installation authorization
+## Gate B — exact private installation authorization — PASS (owner-reported)
 
-Prepare the exact candidate-bound authorization using the existing owner key and the candidate-specific preparation script pinned at a200e6dc8d6a473d861e3e03a00fe25b77730121, on the dedicated ordinary Windows qualification account. Confirm current security controls and unchanged exact artifact bytes; do not reuse older candidate authorization metadata, create a new key, delete existing workspaces, or disable security controls. If warnings occur, stop. Any new artifact requires separate review. No production data.
+The original private preparation stopped safely because the previous test account had an existing installation and did not hold the original key. The revised three-account transfer at 38f76ab14ba8dcadaa518db8acdf6c4ea0acb99e completed successfully, as reported by the owner: exact input transfer from prior test account PASS; original owner key authorization PASS; fresh standard test account recipient verification PASS; explicit INSTALL confirmation and installer exit code 0. Owner authorized synthetic data only with ordinary Windows security controls and no independent approval or production/public distribution. No previous installation deleted and no new key generated. This is actual owner-reported installation evidence, not yet startup, functional, recovery, upgrade or uninstall acceptance. Do not repeat installation.
 
 ## Gate C — consolidated installed acceptance (not yet run on this revision)
 
 Use one isolated synthetic fixture for the following focused end-to-end acceptance. Carry earlier acceptance results forward only as historical evidence, not as new-version passes. Cross-reference existing full acceptance register and retain its remaining required cases; this is not a waiver or replacement. Record PASS/FAIL/BLOCKED, actual observations and exact version, not blanket pass.
 
-1. Clean installer succeeds as ordinary user; correct version/schema, separate program and data; no security-warning bypass.
+1. Clean installer succeeds as ordinary user — owner-reported PASS; correct startup/version/schema, separate program and data remain to be observed. No security-warning bypass.
 2. Set up synthetic company and protected project/admin/backup roots; verify initial profile and direct dashboard clock in/out.
 3. Client/contact -> proposal with address and fee -> conflict screen -> issue -> accepted signed synthetic agreement -> start authorization; verify number, both folder roots, editable descriptive suffix, no duplicate folders, correct project/contact.
 4. Grant project time access; record direct time, expense and mileage without a task; confirm miles displayed, mileage detail and 3-state classification legend; approve, classify and verify privacy/rate permissions. Optional phases/tasks remain usable.
@@ -37,4 +37,4 @@ Confirm all applicable existing gates, exact-artifact approval, installed accept
 
 ## User action at current checkpoint
 
-Run the exact candidate preparation script after reviewing its contents. Confirm the private-only owner authorization truthfully. Preserve existing data and stop on a warning or preflight failure. The script prepares detached authorization only; it does not launch the installer. No further generic build/scan/comparison requested. This is not a release certificate.
+Launch the installed application using its Start menu entry in the new test account. Complete focused installed acceptance with synthetic records and record actual results. No repeat install, build, scan, or binary comparison requested. Do not attempt an unsupported upgrade or overwrite a workspace. This is not a release certificate.
