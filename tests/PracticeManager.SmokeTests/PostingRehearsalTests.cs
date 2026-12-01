@@ -84,7 +84,7 @@ internal static class PostingRehearsalTests
   await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
    check((await s.SaveAccountingProfileAsync(url,key)).Success,"same-marker replacement profile saved");
    check((await s.SyncCustomerDirectoryAsync()).Outcome=="Synchronized","replacement scope synchronized");
-  },6,responseFor:Reply);
+  },7,responseFor:Reply);
   var reopened=new LocalPractice(path);check(reopened.Login("admin",pw),"journal reopened");
   check(reopened.ReserveSyntheticPosting(i).Outcome=="AlreadyRecorded"&&reopened.BeginSyntheticPosting(second).Outcome=="DispatchNotAllowed","restart and profile rotation cannot replay");
   check(reopened.ReserveSyntheticPosting(payment).Outcome=="AlreadyRecorded"&&reopened.BeginSyntheticPosting(payment).Outcome=="DispatchNotAllowed","expense replay blocked after restart");
