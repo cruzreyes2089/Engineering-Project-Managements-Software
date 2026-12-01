@@ -20,9 +20,30 @@ public static class ProductionProjectFolderPolicy
   // Annual numbering is explicitly limited to 2000–2099 by the numbering policy.
   return byYear&&annual?("20"+projectNumber[..2]+"/"+projectNumber):projectNumber;
  }
- public static string ResolveProjectDirectory(ProductionStorageBoundary layout,string projectNumber,bool byYear=false)
+ // Freeze the address-derived component in the project placement record before creating files.
+ // Windows-invalid characters become spaces; the project number remains the unique identifier.
+ public static string NamedRelativeProjectDirectory(string projectNumber,bool byYear,string? address)
  {
   var relative=RelativeProjectDirectory(projectNumber,byYear);
+  if(!System.Text.RegularExpressions.Regex.IsMatch(projectNumber,@"\A[0-9]{2}-[0-9]{4}\z"))return relative;
+  var clean=new string((address??"").Select(c=>char.IsControl(c)||"<>:\"/\\|?*".Contains(c)?' ':c).ToArray());
+  clean=System.Text.RegularExpressions.Regex.Replace(clean,@"\s+"," ").Trim().TrimEnd('.',' ');
+  if(clean.Length>80)clean=clean[..80].TrimEnd('.',' ');
+  if(clean.Length>0&&char.IsHighSurrogate(clean[^1]))clean=clean[..^1].TrimEnd('.',' ');
+  return relative+" - "+(clean.Length==0?"Address pending":clean);
+ }
+ public static string ValidateBoundRelativeDirectory(string projectNumber,bool byYear,string relative)
+ {
+  var plain=RelativeProjectDirectory(projectNumber,byYear);
+  if(relative==plain)return relative;
+  var prefix=plain+" - ";
+  if(!relative.StartsWith(prefix,StringComparison.Ordinal)||NamedRelativeProjectDirectory(projectNumber,byYear,relative[prefix.Length..])!=relative)
+   throw new ArgumentException("Invalid project folder placement.");
+  return relative;
+ }
+ public static string ResolveProjectDirectory(ProductionStorageBoundary layout,string projectNumber,bool byYear=false,string? boundRelative=null)
+ {
+  var relative=boundRelative==null?RelativeProjectDirectory(projectNumber,byYear):ValidateBoundRelativeDirectory(projectNumber,byYear,boundRelative);
   var root=ProjectFolderPolicy.ReviewRoot(layout.ProjectRoot,layout.DatabasePath);
   if(!OperatingSystem.IsWindows()||!WorkspaceConfidentiality.HasRestrictedDirectoryAcl(root))
    throw new ArgumentException("Project root permissions require review.");
@@ -30,9 +51,9 @@ public static class ProductionProjectFolderPolicy
   if(relative.Contains('/'))InspectDirectoryIfPresent(Path.GetDirectoryName(target)!);
   return target;
  }
- public static IReadOnlyList<string> ResolveTemplateDirectories(ProductionStorageBoundary layout,string projectNumber,IReadOnlyList<ProjectFolderTemplateItem> template,bool byYear=false)
+ public static IReadOnlyList<string> ResolveTemplateDirectories(ProductionStorageBoundary layout,string projectNumber,IReadOnlyList<ProjectFolderTemplateItem> template,bool byYear=false,string? boundRelative=null)
  {
-  var target=ResolveProjectDirectory(layout,projectNumber,byYear);
+  var target=ResolveProjectDirectory(layout,projectNumber,byYear,boundRelative);
   var names=ProjectFolderTemplate.Preview(template);
   // Review all existing directories before any future writer is allowed to
   // create missing entries. A file/reparse collision is never adopted.
