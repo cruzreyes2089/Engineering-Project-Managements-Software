@@ -83,6 +83,12 @@ internal static class InstalledProgramBoundaryTests
    var unsignedV3=V3(unsignedV2);
    var unsignedBound=InstallerReleaseEvidence.VerifyPublic(unsignedV3,Sign(unsignedV3),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now);
    check(unsignedBound.DesktopPublisherSha256=="unsigned"&&unsignedBound.DesktopSha256==new string('d',64),"explicit signed v3 binds exact unsigned desktop");
+   var sameSchema=System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(unsignedV3).Replace("CRC-Detached-Installer-Evidence-v3","CRC-Detached-Schema54-Update-v1",StringComparison.Ordinal));
+   var sameBound=InstallerReleaseEvidence.VerifyPublic(sameSchema,Sign(sameSchema),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now);
+   check(sameBound.Release.SameSchema54&&!unsignedBound.Release.SameSchema54&&sameBound.Release.Plan==unsignedBound.Release.Plan,"signed explicit same-schema scope binds exact predecessor and candidate without changing legacy upgrade");
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublic(sameSchema,Sign(unsignedV3),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"same-schema scope cannot be forged from ordinary upgrade authorization");
+   Refuse(()=>InstallerReleaseEvidence.VerifyPublic(sameSchema,Sign(sameSchema),publicKey,pin,InstallerCoordinatorCandidate.Operation.Fresh,package,coordinator,commit,now),"same-schema scope cannot authorize fresh installation");
+
    Refuse(()=>InstallerReleaseEvidence.VerifyPublic(unsignedV3,Sign(unsignedV2),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"unsigned policy requires its own authentic signature");
    var invalidV3=V3(PublicDocument(new string('d',64),"not verified"));
    Refuse(()=>InstallerReleaseEvidence.VerifyPublic(invalidV3,Sign(invalidV3),publicKey,pin,InstallerCoordinatorCandidate.Operation.Upgrade,package,coordinator,commit,now),"v3 rejects unknown publisher status");
