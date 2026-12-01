@@ -37,8 +37,16 @@ public static class ProductionProjectFolderPolicy
   var plain=RelativeProjectDirectory(projectNumber,byYear);
   if(relative==plain)return relative;
   var prefix=plain+" - ";
-  if(!relative.StartsWith(prefix,StringComparison.Ordinal)||NamedRelativeProjectDirectory(projectNumber,byYear,relative[prefix.Length..])!=relative)
+  // The original number is immutable; a user may edit the descriptive suffix.
+  // Validate it as a single ordinary Windows path component, not as an address
+  // that must match the application's original sanitization/truncation rules.
+  if(!System.Text.RegularExpressions.Regex.IsMatch(projectNumber,@"\A[0-9]{2}-[0-9]{4}\z")||
+     relative.Length>240||!relative.StartsWith(prefix,StringComparison.Ordinal))
    throw new ArgumentException("Invalid project folder placement.");
+  var suffix=relative[prefix.Length..];
+  if(string.IsNullOrWhiteSpace(suffix)||suffix.EndsWith('.')||suffix.EndsWith(' ')||
+     suffix.Any(c=>char.IsControl(c)||"<>:\"/\\|?*".Contains(c)))
+   throw new ArgumentException("Invalid project folder description.");
   return relative;
  }
  public static string ResolveProjectDirectory(ProductionStorageBoundary layout,string projectNumber,bool byYear=false,string? boundRelative=null)
