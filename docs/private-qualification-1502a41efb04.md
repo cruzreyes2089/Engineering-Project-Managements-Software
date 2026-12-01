@@ -14,4 +14,20 @@ Engineering and administrative folders use the original assigned number, verifie
 
 Use the frozen source commit, not the documentation branch head. Build locally in a fresh detached checkout using tools/release/Build-LocalQualificationCandidate.ps1 -ExpectedCommit 1502a41efb0431e7888c3f392c5593adf36000d9. On the dedicated Windows qualification account with active Defender, official NSIS, PowerShell 7, .NET SDK and Python, preserve the candidate directory and its separate build JSON. Run tools/security/Invoke-FinalPackageStaticScan.ps1 with those exact paths. Do not launch, distribute or sign authorization metadata yet. Do not delete, overwrite, or reuse the earlier d2bed7327fd3 candidate. Stop on OS warning, detection, or script failure.
 
-Exact local build and scan evidence, independent security review/authorization, private synthetic installer acceptance and release decision remain outstanding. The owner has previously declined paid independent review; this does not establish independent approval. Public release remains held; no main merge. The current local build record is not a GitHub provenance attestation. Actual license/redistribution review remains incomplete. This document is not approval to execute a package.
+At initial handoff, exact local build and scan evidence, independent security review/authorization, private synthetic installer acceptance and release decision were outstanding. See the subsequent evidence checkpoint below. The owner has previously declined paid independent review; this does not establish independent approval. Public release remains held; no main merge. The current local build record is not a GitHub provenance attestation. Actual license/redistribution review remains incomplete. This document is not approval to execute a package.
+
+## Owner-reported exact candidate static scan — 2026-11-30 Pacific
+
+The owner reported completed local build and matched Defender scan events for the frozen source. Observed local payload: 409 files, 152623357 bytes; layout valid; full payload matches its retained inventory; bytes unchanged across the scan. Defender engine 1.1.26100.4, definitions 1.463.549.0 (8 hours old), active antivirus/service/realtime protection; zero detections and remediations. All four executable observations NotSigned. No executable launched; no authorization issued. Retain original scan events and build record privately.
+
+| Exact local candidate component | SHA-256 |
+| --- | --- |
+| Setup package | 802780c2059fba042f98bcb02c3200571d0c0f0027e55b0b8f5d5b9ca98104d1 |
+| Coordinator | 23eb364c99e41d15ca2ec775e4e9fea103f3425e84d2268dbfe761a94d0a6e81 |
+| Uninstaller | 23eb364c99e41d15ca2ec775e4e9fea103f3425e84d2268dbfe761a94d0a6e81 |
+| Desktop entry point | 10c8089c91e1adcde8b32f932629dae9de6d16296d9dced6b5c3b347a68cb980 |
+| Local payload inventory | a89f83fc10918e329cd6976d813af84f087009bec40c601084b2d99cf01a813e |
+
+Reconciliation with CI run 46554463361: frozen source commit and desktop entry-point SHA-256 match, and file counts match. Local payload is 84 bytes smaller; inventory hash differs from hosted b7e249477f8c46e7f05dd62095cd881620625e2a8fcfbc8cd704b060f3cad500. The complete payloads are not demonstrated identical. Hosted runner inventory and binaries were not retained in CI artifacts, so the cause is not established. The local self-consistency check is not independent provenance. Do not substitute the hosted inventory hash for the local hash or rebuild merely to repeat a clean scan.
+
+Static scan observation: PASS as reported, not independent security approval. The original report explicitly states independent verification of artifact bytes, expected-record authenticity, and unchanged security controls is false/not established; releaseAuthorized=false. Exact candidate security review and authorization, physical acceptance, licensing and release remain held. No release signing or launch authorized by this record. No additional source development or repeat regression/scan needed absent a changed artifact or identified defect.
