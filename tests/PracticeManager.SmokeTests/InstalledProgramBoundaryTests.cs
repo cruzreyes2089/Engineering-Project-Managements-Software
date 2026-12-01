@@ -1,4 +1,5 @@
 using PracticeManager.Core;
+using PracticeManager.Persistence;
 
 internal static class InstalledProgramBoundaryTests
 {
@@ -490,7 +491,37 @@ internal static class InstalledProgramBoundaryTests
      check(File.ReadAllText(helperSource)=="Synthetic nonexecutable uninstaller source","integrated install preserves helper source");
      check(!File.Exists(Path.Combine(installed.ProgramRoot,"registration-pending.txt")),"integrated registration completes only after readback");
      Refuse(()=>InstalledVersionSelectionCandidate.InstallFreshRegistered(integratedProfile,extracted.Digest,extracted.Source,extracted.Manifest,helperSource,helperHash,registry,integratedShortcut),"fresh install refuses existing registration");
+
+     // Real populated schema54 fixture, confined to disposable roots and
+     // registry/shortcut test namespace; no shipped binary is executed.
+     var workProjects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(integratedProfile,"Engineering"));
+     var workAdmin=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(integratedProfile,"Administration"));
+     var workBackups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(integratedProfile,"Recovery"));
+     var fixtureLaunch=new InstalledReleaseAuthorization.Binding(new string('a',40),extracted.Digest,new string('b',64),"unsigned",helperHash,"unsigned");
+     var work=ProductionWorkspaceStartupCandidate.CreateNew(integratedProfile,workProjects,workBackups,fixtureLaunch);
+     var owner=work.Service;const string fixturePassword="Synthetic-uninstall-retention-54";
+     owner.BootstrapConfiguredFirm("Synthetic retained practice","owner",fixturePassword,"CL","Standard",automaticProjectFolders:true,administrativeRoot:workAdmin,initialProjectRoot:workProjects,initialBackupRoot:workBackups);
+     check(owner.Login("owner",fixturePassword),"uninstall fixture initialized with real schema54 records");
+     var client=owner.SaveClient(new Client(0,"","Business / Company","Synthetic retained client","","","","","","","","","","","Active"));
+     var proposal=owner.CreateProposalIntakeCandidate(new(client,"Retained project","Synthetic site","Synthetic scope",1000m));
+     var adminPath=owner.ProvisionAdministrativeFolder("Proposal",proposal,true)!;
+     var facts=new ConflictReviewInput("Synthetic city","No","No","No","No","Synthetic current facts");
+     owner.RecordProposalConflictReview(proposal,1,null,facts,true);
+     var issued=owner.RecordProposalIssued(proposal,1);
+     var project=owner.AcceptProposalWithAgreement(proposal,issued,"Signed proposal","test.pdf","%PDF-1.7\nSynthetic agreement\n%%EOF"u8.ToArray(),"Synthetic review",true).ProjectId!.Value;
+     owner.ProvisionConfiguredFoldersAfterAcceptance(project);
+     var engineeringPath=owner.ReadConfiguredProjectFolder(project)!;
+     File.WriteAllText(Path.Combine(engineeringPath,"retained-drawing.txt"),"Synthetic engineering document");
+     File.WriteAllText(Path.Combine(adminPath,"retained-contract.txt"),"Synthetic administrative document");
+     var managedBackup=owner.CreateManagedBackup();
+     check(owner.VerifyManagedBackup(managedBackup.FileName).Projects==1,"populated uninstall fixture has verified backup");
+     owner.Logout();
+     var retainedRoots=new[]{Path.Combine(integratedProfile,"CRC Practice Manager DATA"),Path.Combine(integratedProfile,"CRC Practice Manager WORKSPACE"),workProjects,workAdmin,workBackups};
+     string[] SnapshotRetained()=>retainedRoots.SelectMany(dir=>Directory.EnumerateFileSystemEntries(dir,"*",SearchOption.AllDirectories)).OrderBy(x=>x,StringComparer.Ordinal).Select(x=>Directory.Exists(x)?"DIR "+x:Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(x)))+" "+x).ToArray();
+     var retainedBefore=SnapshotRetained();
      check(InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(installed,extracted.Digest,registry,integratedShortcut)==17,"integrated installed version can be removed by registered lifecycle");
+     check(retainedBefore.SequenceEqual(SnapshotRetained()),"registered removal preserves all populated workspace files, project/admin documents and backups byte-for-byte");
+
      var ready=Path.Combine(installed.ProgramRoot,"reinstall-ready.json");
      check(File.Exists(ready),"completed registered removal retains reinstall receipt");
      Refuse(()=>InstalledVersionSelectionCandidate.ReinstallRemovedRegistered(installed,upgrade.Digest,upgrade.Source,upgrade.Manifest,helperHash,registry,integratedShortcut),"different version requires separate recovery qualification");
@@ -507,6 +538,12 @@ internal static class InstalledProgramBoundaryTests
      var reinstalledReceipt=System.Text.Json.JsonSerializer.Deserialize<WindowsRegistrationCandidate.Registration>(File.ReadAllBytes(Path.Combine(installed.ProgramRoot,"registration-receipt.json")))!;
      WindowsRegistrationCandidate.VerifyOwnedRegistration(installed,registry,integratedShortcut,reinstalledReceipt);
      check(reinstalledReceipt.Identity==receipt.Identity,"reinstall preserves installation identity");
+     check(retainedBefore.SequenceEqual(SnapshotRetained()),"exact registered reinstall preserves populated workspace and backup bytes");
+     var restored=ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(integratedProfile,fixtureLaunch);
+     check(restored.Identity==work.Identity&&restored.Service.Login("owner",fixturePassword)&&restored.Service.SearchClients("").Single().Id==client&&restored.Service.ReadAdministrativeFolder("Project",project)==adminPath&&restored.Service.ReadConfiguredProjectFolder(project)==engineeringPath,"reinstalled fixture reopens same company, client and project folders");
+     restored.Service.Logout();
+     var retainedAfterLogin=SnapshotRetained();
+
      var newHelper=Path.Combine(parent,"synthetic-uninstaller-v2.bin");
      File.WriteAllText(newHelper,"Synthetic replacement uninstaller source, never executed");
      var newHelperHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(newHelper))).ToLowerInvariant();
@@ -536,7 +573,7 @@ internal static class InstalledProgramBoundaryTests
      check(!File.Exists(ready)&&File.ReadAllBytes(removedManifest).SequenceEqual(removedBytes)&&InstalledVersionSelectionCandidate.ReviewCurrent(installed)==newest.Digest,"different-version reinstall preserves old manifest and selects exact new payload");
      check(InstalledVersionSelectionCandidate.RemoveRegisteredInstallation(installed,newest.Digest,registry,integratedShortcut)==17,"different-version reinstall supports registered removal");
 
-     check(!Directory.Exists(Path.Combine(integratedProfile,"CRC Practice Manager DATA"))&&!Directory.Exists(Path.Combine(integratedProfile,"CRC Practice Manager DEV")),"integrated install and removal create no business database");
+     check(retainedAfterLogin.SequenceEqual(SnapshotRetained())&&!Directory.Exists(Path.Combine(integratedProfile,"CRC Practice Manager DEV")),"subsequent program-only lifecycle operations preserve populated workspace and never create DEV data");
     }
     finally{registry.DeleteSubKey(WindowsRegistrationCandidate.ProductKey,false);}
    }
