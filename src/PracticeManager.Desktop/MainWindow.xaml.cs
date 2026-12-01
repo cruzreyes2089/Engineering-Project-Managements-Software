@@ -254,8 +254,18 @@ public partial class MainWindow : Window
   page.OpenEntry(kind);
   if(CheckSession()){RefreshWorkProfile();RefreshIdentity();}
  }
- void RecordProjectTime_Click(object sender,RoutedEventArgs e)=>Run(()=>OpenDashboardTimeEntry("project"));
- void RecordOfficeTime_Click(object sender,RoutedEventArgs e)=>Run(()=>OpenDashboardTimeEntry("office"));
+ internal Action<Window>? ExerciseWeeklyTimeForm { get; set; }
+ void RecordTime_Click(object sender,RoutedEventArgs e)=>Run(()=>{
+  if(!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active")throw new UnauthorizedAccessException();
+  if(!CheckSession())return;
+  // The approved primary time entry combines project and office hours.
+  // Preserve the established separate submission ledgers and leave workflow.
+  if(!S.SupportsDirectWork){ShowWorkEntries();return;}
+  var monday=TimesheetWeekSummary.MondayOf(DateOnly.FromDateTime(DateTime.Today));
+  var form=new WeeklyTimeEntryWindow(S,monday);
+  if(ExerciseWeeklyTimeForm==null){form.Owner=this;form.ShowDialog();}else ExerciseWeeklyTimeForm(form);
+  if(CheckSession()){RefreshWorkProfile();RefreshIdentity();}
+ });
  void RecordExpense_Click(object sender,RoutedEventArgs e)=>Run(()=>OpenDashboardTimeEntry("expense"));
  void RequestTimeOff_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Work.Own"))throw new UnauthorizedAccessException();new EmployeeRequestsWindow(S,openTimeOff:true){Owner=this}.ShowDialog();RefreshEmployeeRequestAlerts();});
  void Time_Click(object sender,RoutedEventArgs e)=>Run(()=>ShowWorkEntries());
