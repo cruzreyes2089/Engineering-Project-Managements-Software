@@ -31,6 +31,9 @@ public sealed partial class LocalPractice
   return new LocalPractice(layout,expectedIdentity,false,true,acceptanceRoot);
  }
  internal bool IsReleaseBoundSchema54 { get; }
+ public bool UsesInstalledReadOnlyAccounting=>IsReleaseBoundSchema54;
+ // Explicit capability allowlist: all unlisted accounting permissions remain denied.
+ private static bool IsInstalledReadOnlyAccountingPermission(string permission)=>permission is "Accounting.Connection.Test" or "Accounting.Connection.Manage" or "Accounting.Identity.Manage";
  internal static LocalPractice OpenReleaseBoundSchema54(ProductionStorageBoundary layout,string expectedIdentity,InstalledReleaseAuthorization.Binding launch)
  {
   FreshSchema54Workspace.Verify(layout.DataRoot,expectedIdentity,launch);
@@ -780,7 +783,7 @@ public sealed partial class LocalPractice
   var bytes=System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new{Actor=actor,Role=role,Revision=sessionCredentialRevision,Grants=grants});
   return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
  }
- long Require(SqliteConnection c,SqliteTransaction t,string permission){if((integratedWorkspace!=null||qualifiedSchema54)&&(permission.StartsWith("Accounting.",StringComparison.Ordinal)||permission is "Administration.LegacyCrmImport" or "Administration.HistoricalProjectImport"))throw new UnauthorizedAccessException("External accounting and historical imports are disabled in integrated acceptance.");var id=SessionActor();var allowed=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM users u JOIN role_permissions rp ON rp.role_id=u.role_id WHERE u.id=$i AND u.active=1 AND u.force_password_change=0 AND u.credential_revision=$v AND rp.permission_code=$p AND rp.allowed=1",("$i",id),("$p",permission),("$v",sessionCredentialRevision)));if(allowed!=1)throw new UnauthorizedAccessException("Permission denied.");return id;}
+ long Require(SqliteConnection c,SqliteTransaction t,string permission){if((integratedWorkspace!=null||qualifiedSchema54)&&(permission is "Administration.LegacyCrmImport" or "Administration.HistoricalProjectImport" || permission.StartsWith("Accounting.",StringComparison.Ordinal)&&!(IsReleaseBoundSchema54&&integratedWorkspace==null&&IsInstalledReadOnlyAccountingPermission(permission))))throw new UnauthorizedAccessException("This accounting or historical import capability is not available in this workspace.");var id=SessionActor();var allowed=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM users u JOIN role_permissions rp ON rp.role_id=u.role_id WHERE u.id=$i AND u.active=1 AND u.force_password_change=0 AND u.credential_revision=$v AND rp.permission_code=$p AND rp.allowed=1",("$i",id),("$p",permission),("$v",sessionCredentialRevision)));if(allowed!=1)throw new UnauthorizedAccessException("Permission denied.");return id;}
  public bool Can(string permission){using var c=Open();using var t=c.BeginTransaction();try{Require(c,t,permission);return true;}catch(UnauthorizedAccessException){return false;}}
  // Accounting permissions are separate from CRM permissions and checked for each operation.
  public bool CanTestAccountingConnection()=>Can("Accounting.Connection.Test");
