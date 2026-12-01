@@ -74,6 +74,12 @@ internal static class ProductionStorageBoundaryTests
    check(ProductionProjectFolderPolicy.ResolveProjectDirectory(folders,"26-0001")==Path.Combine(protectedProjects,"26-0001"),"annual project number maps to safe flat folder");
    check(ProductionProjectFolderPolicy.RelativeProjectDirectory("26-0001",true)=="2026/26-0001"&&ProductionProjectFolderPolicy.RelativeProjectDirectory("27-0001",true)=="2027/27-0001","year rollover is derived from assigned project numbers, not current date");
    check(ProductionProjectFolderPolicy.RelativeProjectDirectory("PRJ-000001",true)=="PRJ-000001","historical identifiers stay flat");
+   check(ProductionProjectFolderPolicy.NamedRelativeProjectDirectory("26-0001",true,"123 Main Street")=="2026/26-0001 - 123 Main Street","address naming follows annual project convention");
+   check(ProductionProjectFolderPolicy.NamedRelativeProjectDirectory("27-0001",true,"456 Oak Avenue")=="2027/27-0001 - 456 Oak Avenue","address naming preserves annual rollover");
+   check(ProductionProjectFolderPolicy.NamedRelativeProjectDirectory("26-0001",false," 123 Main / Unit: 2. ")=="26-0001 - 123 Main Unit 2","address naming sanitizes Windows path characters");
+   check(ProductionProjectFolderPolicy.NamedRelativeProjectDirectory("26-0001",true,"")=="2026/26-0001 - Address pending","missing address explicitly identified");
+   check(ProductionProjectFolderPolicy.ValidateBoundRelativeDirectory("26-0001",true,"2026/26-0001 - Original Address")=="2026/26-0001 - Original Address","bound folder remains stable after address changes");
+   Refuse(()=>ProductionProjectFolderPolicy.ValidateBoundRelativeDirectory("26-0001",true,"2026/26-0001 - ../Other"),"address placement cannot escape project root");
    foreach(var invalid in new[]{"PRJ-1","PRJ-000000","PRJ-000001/other","prj-000001","PRJ-0000001","../PRJ-000001","26-0000","26-001","26-00001","26-0001/other","xx-0001","26-00a1"})
     Refuse(()=>ProductionProjectFolderPolicy.ResolveProjectDirectory(folders,invalid),"noncanonical project number refused: "+invalid);
    File.WriteAllText(target,"existing file");
