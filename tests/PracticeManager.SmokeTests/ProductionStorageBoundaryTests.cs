@@ -207,7 +207,7 @@ internal static class ProductionStorageBoundaryTests
    {
     sql.Open();using var command=sql.CreateCommand();
     command.CommandText="SELECT count(*) FROM audit_events WHERE action='ProductionFixtureFolderSetupCompleted'";
-    check(Convert.ToInt64(command.ExecuteScalar())==4,"successful project setup records completion audit");
+    check(Convert.ToInt64(command.ExecuteScalar())==5,"successful project setup including renamed-folder retry records completion audit");
     command.CommandText="UPDATE role_permissions SET allowed=0 WHERE permission_code='Projects.Setup'";
     command.ExecuteNonQuery();
    }
