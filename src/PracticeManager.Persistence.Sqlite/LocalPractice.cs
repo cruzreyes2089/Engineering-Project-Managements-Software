@@ -33,7 +33,7 @@ public sealed partial class LocalPractice
  internal bool IsReleaseBoundSchema54 { get; }
  public bool UsesInstalledReadOnlyAccounting=>IsReleaseBoundSchema54;
  // Explicit capability allowlist: all unlisted accounting permissions remain denied.
- private static bool IsInstalledReadOnlyAccountingPermission(string permission)=>permission is "Accounting.Connection.Test" or "Accounting.Connection.Manage" or "Accounting.Identity.Manage";
+ private static bool IsInstalledReadOnlyAccountingPermission(string permission)=>permission is "Accounting.Connection.Test" or "Accounting.Connection.Manage" or "Accounting.Identity.Manage" or "Accounting.Customers.Map";
  internal static LocalPractice OpenReleaseBoundSchema54(ProductionStorageBoundary layout,string expectedIdentity,InstalledReleaseAuthorization.Binding launch)
  {
   FreshSchema54Workspace.Verify(layout.DataRoot,expectedIdentity,launch);
