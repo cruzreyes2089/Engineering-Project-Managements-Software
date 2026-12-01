@@ -22,6 +22,7 @@ public sealed partial class LocalPractice
    actor=RequireMapping(c,t);
    if(!ProfileMatches(c,t,actor,revision))return new("ProfileChanged");
    marker=ReadMarker(c,t);
+   if(UsesInstalledReadOnlyAccounting&&!marker.HasValue)return new("MarkerNotEnrolled");
   }
   if(string.IsNullOrWhiteSpace(business))return new("BusinessChanged");
   var result=await ReadMappedCustomersAsync(skip,ct);
