@@ -38,3 +38,15 @@ Confirm all applicable existing gates, exact-artifact approval, installed accept
 ## User action at current checkpoint
 
 Launch the installed application using its Start menu entry in the new test account. Complete focused installed acceptance with synthetic records and record actual results. No repeat install, build, scan, or binary comparison requested. Do not attempt an unsupported upgrade or overwrite a workspace. This is not a release certificate.
+
+## First installed acceptance feedback — owner-reported
+
+The installed desktop opens and the owner reports successful company setup. The checklist selections mark 15 items PASS: startup, company/three storage roots, six client/proposal/project/folder workflows (including address suffix rename and Open Folder), five direct work/mileage/classification workflows, internal billing worksheet and local project cost reports. Preserve these as observations on this exact installed revision; the screenshot also shows a verified-backup status but does not establish isolated restoration. Restart/persistence was marked BLOCKED without a reason yet. Do not infer the remaining unselected items passed.
+
+Confirmed UI findings:
+- Dashboard shows My time with no clock controls. Source deliberately collapses them when optional attendance is disabled; owner expects the controls directly visible. Keep the optional company setting and permissions; show disabled state and an explicit administrator enable action rather than hiding controls. Do not mark attendance passed.
+- Conflict screening displays the unwanted long label "Done — save and complete". Use "Done", keep existing actual save/complete and return behavior. Owner's screening workflow was marked PASS; visual correction remains required.
+- Accounting navigation was disabled for all installed production-mode sessions by MainWindow login guard even though installed read-only accounting mode is supported by the service. Restore it only when installed read-only support and authorization permit. Manager synthetic connection and reporting are not yet physically qualified.
+- Optional phases/tasks and Manager.io test instructions were unclear to the owner; clarify exact actions rather than count as defects or pass.
+
+Batched source corrections on development/schema54-accounting: 4f6051ac4e8f0a499de1bf2d3c31f96b0df6ea19, 5eb970600e0098105e5cef964fb3c716520d87ae, c83d2405697c4606359e9bfa7c983da095b26875, regression revision 77616c6eabcae05b85bb62e373cdc5293f767b56 (Windows run 46584764164, outcome pending at recording). These are not part of the installed frozen candidate. Keep current test installation and records; no claim of automatic update or actual fixed UI until a separately qualified install. No generic repeat security review requested.
