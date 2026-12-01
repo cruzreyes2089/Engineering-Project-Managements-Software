@@ -1,6 +1,6 @@
 # CRC Practice Manager — final private qualification handoff
 
-Status: owner-authorized zero-cost private installation succeeded; installed functional acceptance pending. Independent human approval not obtained. Preserve the exact candidate. No public release or production use authorized.
+Status: owner-authorized zero-cost private installation succeeded; installed consolidated functional acceptance 20 PASS / 2 BLOCKED; corrected source verified in CI but not installed. Independent human approval not obtained. Preserve the exact candidate. No public release or production use authorized.
 
 ## Completed evidence — do not repeat
 
@@ -19,7 +19,7 @@ Owner reiterated that independent authentication and security approval are decli
 
 The original private preparation stopped safely because the previous test account had an existing installation and did not hold the original key. The revised three-account transfer at 38f76ab14ba8dcadaa518db8acdf6c4ea0acb99e completed successfully, as reported by the owner: exact input transfer from prior test account PASS; original owner key authorization PASS; fresh standard test account recipient verification PASS; explicit INSTALL confirmation and installer exit code 0. Owner authorized synthetic data only with ordinary Windows security controls and no independent approval or production/public distribution. No previous installation deleted and no new key generated. This is actual owner-reported installation evidence, not yet startup, functional, recovery, upgrade or uninstall acceptance. Do not repeat installation.
 
-## Gate C — consolidated installed acceptance (not yet run on this revision)
+## Gate C — consolidated installed acceptance (20 PASS / 2 BLOCKED on this revision)
 
 Use one isolated synthetic fixture for the following focused end-to-end acceptance. Carry earlier acceptance results forward only as historical evidence, not as new-version passes. Cross-reference existing full acceptance register and retain its remaining required cases; this is not a waiver or replacement. Record PASS/FAIL/BLOCKED, actual observations and exact version, not blanket pass.
 
@@ -50,3 +50,36 @@ Confirmed UI findings:
 - Optional phases/tasks and Manager.io test instructions were unclear to the owner; clarify exact actions rather than count as defects or pass.
 
 Batched source corrections on development/schema54-accounting: 4f6051ac4e8f0a499de1bf2d3c31f96b0df6ea19, 5eb970600e0098105e5cef964fb3c716520d87ae, c83d2405697c4606359e9bfa7c983da095b26875, regression revision 77616c6eabcae05b85bb62e373cdc5293f767b56 (Windows run 46584764164, outcome pending at recording). These are not part of the installed frozen candidate. Keep current test installation and records; no claim of automatic update or actual fixed UI until a separately qualified install. No generic repeat security review requested.
+
+## Consolidated owner-reported installed acceptance results
+
+Exact installed source 1502a41efb0431e7888c3f392c5593adf36000d9, isolated standard test account. All 22 consolidated items reported; 20 PASS, 0 FAIL, 2 BLOCKED.
+
+| Area | Result |
+| --- | --- |
+| Startup | PASS — opens without errors |
+| Company setup and three storage roots | PASS |
+| Employee profile and dashboard clock in/out functionality | PASS after enabling existing attendance preference; original visibility defect remains until corrected revision is installed |
+| Client and contact creation | PASS |
+| Proposal creation, issue, acceptance and signed synthetic agreement | PASS |
+| Conflict screening and authorized project start | PASS; original long Done label remains a visual issue until corrected revision is installed |
+| Automatic engineering and admin folders | PASS |
+| Number/address folder naming | PASS |
+| Editable descriptive suffix and Open Folder | PASS |
+| Task-independent time | PASS |
+| Direct expenses and mileage | PASS |
+| Mileage quantity and detail | PASS |
+| Classification legend | PASS |
+| Review and billing classification | PASS |
+| Optional phases and tasks | PASS |
+| Internal billing worksheet | PASS |
+| Project hours, expenses and direct cost report | PASS |
+| Synthetic Manager.io read-only integration | BLOCKED — installed navigation guard |
+| Billed and outstanding report totals | BLOCKED — dependent on Manager connection |
+| Backup completion | PASS |
+| Close/reopen persistence | PASS |
+| Isolated backup recovery | PASS — user reported verification of separate restored file; not full replacement of live database |
+
+Supersedes earlier partial checklist observations. This is owner-reported physical evidence on frozen installed revision, not proof of complete legacy-register/public-release acceptance. External drawings/documents are outside database recovery. Unsupported upgrade and uninstall are not established by these results. Preserve existing synthetic records.
+
+Corrected source 77616c6eabcae05b85bb62e373cdc5293f767b56, tree 82549268dea38bc325cd233a871c19a8393d98fa, Windows run 46584764164/job 142427847372 SUCCESS: 196 schema tests, 3731 smoke checks, WPF regression PASS, zero compiler warnings/errors, dependency review/inventory steps PASS. This is source/CI evidence for the three UI/navigation fixes, not physical acceptance of the corrected candidate. The previously passed scenarios remain historical evidence; target the changed controls and dependent accounting workflow for field retesting, and retain applicable installer/upgrade/uninstall and release gates. No independent third-party approval requested for private synthetic qualification. Do not rebuild or disturb the currently installed test workspace without a supported qualification plan.
