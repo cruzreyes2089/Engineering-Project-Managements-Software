@@ -183,6 +183,21 @@ internal static class Program
    Check(((StackPanel)startup.FindName("DashboardClocks")).Visibility==Visibility.Collapsed,"default dashboard hides optional clock controls");
    var personalRequests=new EmployeeRequestsWindow(worker,openTimeOff:true);var requestTabs=Descendants<TabControl>(personalRequests).Single();Check(Equals((requestTabs.SelectedItem as TabItem)?.Header,"Time off")&&ButtonNamed((TabItem)requestTabs.SelectedItem,"Request time off").IsEnabled,"personal time-off shortcut target opens directly on request tab");personalRequests.Close();
    var access=service.GrantDirectWorkCandidate(pending.Id,employee,null,today,null,"Synthetic project access");
+   Check(!Descendants<Button>(dashboardWork).Any(b=>Equals(b.Content,"Record office time")||Equals(b.Content,"Record project time")),"dashboard has one combined time entry rather than separate shortcuts");
+   bool combinedTimeFormReached=false;Exception? combinedTimeFormFailure=null;
+   startup.ExerciseWeeklyTimeForm=form=>{try{
+    combinedTimeFormReached=true;
+    var type=Descendants<ComboBox>(form).Single(x=>x.Items.Cast<object>().Contains("Project")&&x.Items.Cast<object>().Contains("Office"));
+    Check(type.Items.Count==2&&ButtonNamed(form,"Add to draft").IsEnabled,"combined weekly form offers both project and office time");
+    type.SelectedItem="Office";
+    Check(Descendants<ComboBox>(form).Any(x=>x.Items.Cast<object>().OfType<string>().Intersect(LocalPractice.OverheadCategories).Any()),"office categories available inside combined form");
+    form.Close();
+   }catch(Exception ex){combinedTimeFormFailure=ex;}};
+   Click(ButtonNamed(dashboardWork,"Record time"));
+   startup.ExerciseWeeklyTimeForm=null;
+   if(combinedTimeFormFailure!=null)throw new InvalidOperationException("Combined time form exercise failed.",combinedTimeFormFailure);
+   Check(combinedTimeFormReached&&((StackPanel)startup.FindName("DashboardPanel")).Visibility==Visibility.Visible,"Record time directly opens combined weekly form and returns to dashboard");
+
    var time=worker.SubmitDirectTimeCandidate(new(Guid.NewGuid(),access,"Structural design",today,WorkWindowFields.DecimalMinutes("2.5"),"Synthetic work"));
    bool expenseFormReached=false;Exception? expenseFormFailure=null;
    var expensePage=new WorkEntriesPage(worker,host,form=>{expenseFormReached=true;try{
