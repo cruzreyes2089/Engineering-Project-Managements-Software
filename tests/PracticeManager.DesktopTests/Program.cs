@@ -297,9 +297,51 @@ internal static class Program
    var reopened=ProductionAcceptanceStartup.Open(root,new[]{"--configured-acceptance-session",session.SessionId}).Service;
    Check(reopened.Login("owner",pw)&&reopened.ReadConfiguredProjectFolder(pending.Id)==projectFolder&&reopened.ReadAdministrativeFolder("Proposal",proposal.Id)==adminFolder,"same session reopens with both folder bindings");
    reopened.Logout();
+   VerifyInstalledReportTabOrder(root,pw,host);
    Console.WriteLine("CRC WPF DESKTOP WORKFLOW REGRESSION: PASS");
    return 0;
   }
   catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
  }
+ static void VerifyInstalledReportTabOrder(string root,string pw,Window host)
+ {
+  var profile=Directory.CreateDirectory(Path.Combine(root,"report54")).FullName;
+  var projects=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(profile,"Projects"));
+  var backups=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(profile,"Backups"));
+  var admin=WorkspaceConfidentiality.EnsureWorkspaceDirectory(Path.Combine(profile,"Admin"));
+  var binding=new InstalledReleaseAuthorization.Binding(new string('a',40),new string('b',64),new string('c',64),"unsigned",new string('d',64),"unsigned");
+  var opened=ProductionWorkspaceStartupCandidate.CreateNew(profile,projects,backups,binding);
+  var service=opened.Service;
+  service.BootstrapConfiguredFirm("Synthetic installed report","owner",pw,"CL","Standard",automaticProjectFolders:true,administrativeRoot:admin,initialProjectRoot:projects,initialBackupRoot:backups);
+  Check(service.Login("owner",pw)&&service.CanReadProjectAccounting(),"release-bound report fixture has actual installed read-only permission");
+  var client=service.SaveClient(new Client(0,"","Business / Company","Synthetic report client","","","","","","","","","","","Active"));
+  var proposal=service.CreateProposal(new(client,"Synthetic report project","123 Synthetic street","Synthetic scope",1000m));
+  var review=new ConflictReviewInput("Synthetic jurisdiction","No","No","No","No","Synthetic review");
+  service.RecordProposalConflictReview(proposal,1,null,review,true);
+  var hash=service.RecordProposalIssued(proposal,1);
+  var project=service.RecordProposalDecision(proposal,hash,true,"Synthetic acceptance").ProjectId!.Value;
+  var agreement=service.RecordSignedAgreement(project,hash,"test.pdf","%PDF-1.7\nSynthetic agreement\n%%EOF"u8.ToArray(),"Reviewed",true);
+  service.RecordConflictReview(project,null,review,true);
+  Check(service.AuthorizeProjectStart(project,hash,agreement.Id,agreement.PdfHash,true,"Synthetic start")=="Active","installed report fixture project active");
+  var page=new ProjectReportsPage(service,host);host.Content=page;
+  var picker=Descendants<ComboBox>(page).Single(c=>c.ItemsSource is IEnumerable<PendingProject>);
+  picker.SelectedItem=picker.Items.OfType<PendingProject>().Single(p=>p.Id==project);
+  var tabs=Descendants<TabControl>(page).Single();
+  var operations=tabs.Items.OfType<TabItem>().Single(t=>Equals(t.Header,"Operations"));
+  var costs=tabs.Items.OfType<TabItem>().Single(t=>Equals(t.Header,"Project costs"));
+  var finance=(TextBlock)((ScrollViewer)costs.Content).Content;
+  tabs.SelectedItem=operations;
+  Click(ButtonNamed(page,"View report"));
+  tabs.SelectedItem=costs;
+  Check(finance.Text.Contains("MANAGER.IO — READ ONLY")&&finance.Text.Contains("Accounting status: NotConfigured")&&finance.Text.Contains("Tagged invoices issued in period: Unavailable"),"operations-first report retrieves accounting status without second click or false zero");
+  Click(ButtonNamed(page,"View report"));
+  Check(finance.Text.Contains("Accounting status: NotConfigured"),"costs-first report retrieves same accounting status");
+  Descendants<DatePicker>(page).First().SelectedDate=DateTime.Today.AddDays(-10);
+  Check(finance.Text.Length==0,"changed date clears previous accounting result");
+  tabs.SelectedItem=tabs.Items.OfType<TabItem>().Single(t=>Equals(t.Header,"Closeout review (all dates)"));
+  Click(ButtonNamed(page,"View report"));
+  Check(finance.Text.Length==0,"all-dates closeout does not retrieve dated accounting");
+  service.Logout();
+ }
+
 }
