@@ -99,6 +99,23 @@ public sealed partial class LocalPractice
   var bytes=new byte[expected.Length];stream.ReadExactly(bytes);
   if(!bytes.SequenceEqual(expected))throw new ArgumentException("Administrative folder identity requires review.");
  }
+ // Only look at the assigned parent. The number is a lookup key, while the
+ // separate administrative marker proves which proposal/project owns the folder.
+ static string? FindAdministrativeNumber(string root,string relative,string number)
+ {
+  var canonical=ProjectFolderPolicy.ResolveReference(root,relative);
+  var parent=Path.GetDirectoryName(canonical)!;
+  if(!AdminExists(parent))return null;
+  VerifyAdminDirectory(parent);
+  var matches=Directory.EnumerateFileSystemEntries(parent,number+"*")
+   .Where(p=>Path.GetFileName(p)==number||(number.Length==7&&Path.GetFileName(p).StartsWith(number+" - ",StringComparison.Ordinal)))
+   .Take(2).ToArray();
+  if(matches.Length>1)throw new ArgumentException("Multiple administrative folders or files share this number. Resolve the duplicate before continuing.");
+  if(matches.Length==0)return null;
+  var name=Path.GetFileName(matches[0]);
+  _=ProductionProjectFolderPolicy.ValidateBoundRelativeDirectory(number,false,name);
+  return ProjectFolderPolicy.ResolveReference(root,Path.GetRelativePath(root,matches[0]).Replace('\\','/'));
+ }
  string? ResolveAdministrativeFolder(SqliteConnection c,SqliteTransaction t,string kind,long id,string number,string? root,bool create)
  {
   if(root==null)return null;
@@ -109,18 +126,27 @@ public sealed partial class LocalPractice
   var legacyLayout=UsesLegacyAdminLayout(c,t,kind,id);
   var proposalOwned=IsProposalOwnedAdminLayout(c,t,kind,id);
   var relative=AdministrativeFolderPolicy.RelativeDirectory(kind,number,legacyLayout,proposalOwned);
-  var target=ProjectFolderPolicy.ResolveReference(root,relative);
+  var existing=FindAdministrativeNumber(root,relative,number);
+  var target=existing??ProjectFolderPolicy.ResolveReference(root,relative);
   var marker=Encoding.UTF8.GetBytes("CRC-ADMIN-V1:"+productionFixtureIdentity+":"+kind+":"+id.ToString(System.Globalization.CultureInfo.InvariantCulture)+":"+number);
   var completed=Convert.ToInt64(Scalar(c,t,"SELECT count(*) FROM audit_events WHERE entity=$e AND entity_id=$i AND action=$a",("$e",kind),("$i",id),("$a",AdminCompleted)))>0;
-  if(AdminExists(target))VerifyAdminMarker(target,marker);
+  if(existing!=null)VerifyAdminMarker(target,marker);
   else if(completed)throw new ArgumentException("Established administrative folder is unavailable. Reconcile its location before retrying.");
   else if(!create)return null;
   else
   {
+   // New installed folders start with number and project address. Existing
+   // folders keep their current user-edited description, including no suffix.
+   if(IsReleaseBoundSchema54&&proposalOwned)
+   {
+    var address=Scalar(c,t,"SELECT site FROM proposals WHERE id=$i",("$i",id)) as string;
+    relative=relative[..(relative.LastIndexOf('/')+1)]+ProductionProjectFolderPolicy.NamedRelativeProjectDirectory(number,false,address);
+    target=ProjectFolderPolicy.ResolveReference(root,relative);
+   }
    var current=root;
    foreach(var part in relative.Split('/').SkipLast(1))
    {current=ProjectFolderPolicy.ResolveReference(current,part);if(!AdminExists(current))WorkspaceConfidentiality.EnsureWorkspaceDirectory(current);VerifyAdminDirectory(current);}
-   if(AdminExists(target))throw new ArgumentException("Administrative folder appeared; review before retrying.");
+   if(FindAdministrativeNumber(root,AdministrativeFolderPolicy.RelativeDirectory(kind,number,legacyLayout,proposalOwned),number)!=null||AdminExists(target))throw new ArgumentException("Administrative folder appeared; review before retrying.");
    WorkspaceConfidentiality.EnsureWorkspaceDirectory(target);VerifyAdminDirectory(target);
    if(Directory.EnumerateFileSystemEntries(target).Any())throw new ArgumentException("New administrative folder is not empty.");
    var path=LocalStoragePath.FilePath(Path.Combine(target,".crc-administration-identity"),mustExist:false,mustBeNew:true,rejectSidecars:true);
@@ -160,10 +186,8 @@ public sealed partial class LocalPractice
    if(bound==null)
    {
     if(kind!="Proposal")throw new ArgumentException("New administrative placement must belong to the original proposal.");
-    var destination=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory(kind,number,proposalOwned:true));
-    var previous=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory(kind,number,true));
-    var previousProject=ProjectFolderPolicy.ResolveReference(root,AdministrativeFolderPolicy.RelativeDirectory("Project",number,true));
-    if(AdminExists(destination)||AdminExists(previous)||AdminExists(previousProject))throw new ArgumentException("Unregistered administrative folder already exists. Review before adopting any contents.");
+    var candidates=new[]{AdministrativeFolderPolicy.RelativeDirectory(kind,number,proposalOwned:true),AdministrativeFolderPolicy.RelativeDirectory(kind,number,true),AdministrativeFolderPolicy.RelativeDirectory("Project",number,true)};
+    if(candidates.Any(relative=>FindAdministrativeNumber(root,relative,number)!=null))throw new ArgumentException("Unregistered administrative folder already exists. Review before adopting any contents.");
     Audit(c,t,actor,AdminPlacementPrefix+root,kind,id);
     Audit(c,t,actor,AdminProposalOwned,kind,id);
    }
