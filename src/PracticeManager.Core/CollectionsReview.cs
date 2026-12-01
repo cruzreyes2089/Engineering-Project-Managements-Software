@@ -31,11 +31,11 @@ public sealed partial class ManagerDesktopProbe
   if(marker==Guid.Empty||!singleUsdConfirmed||!dueFixture&&marker==null)return Stop("OperatorScopeEvidenceRequired");
   var business=linkedBusiness??(dueFixture?"CRC DUE DATE TEST":FixtureBusiness);
   var markerName=dueFixture?"CRC Due Date Test Identity":BusinessMarker.TestName;
-  using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);deadline.CancelAfter(TimeSpan.FromSeconds(90));var ct=deadline.Token;
-  async Task<JsonElement> Read(AccountingDiscoveryResource? resource=null,AccountingDetailResource? detail=null,Guid? key=null,string? markerName=null)
+  using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);deadline.CancelAfter(TimeSpan.FromSeconds(linkedBusiness==null?90:180));var ct=deadline.Token;
+  async Task<JsonElement> Read(AccountingDiscoveryResource? resource=null,AccountingDetailResource? detail=null,Guid? key=null,string? markerName=null,int offset=0)
   {
    JsonElement root=default;
-   var response=await RequestAsync(endpoint,secret,false,ct,resource:resource,markerName:markerName,readFinancial:resource==AccountingDiscoveryResource.SalesInvoices,detail:detail,detailKey:key,capture:j=>root=j).ConfigureAwait(false);
+   var response=await RequestAsync(endpoint,secret,false,ct,resource:resource,markerName:markerName,readFinancial:resource==AccountingDiscoveryResource.SalesInvoices,detail:detail,detailKey:key,capture:j=>root=j,financialSkip:offset).ConfigureAwait(false);
    if(!response.Success)throw new AcquisitionStop(response.Outcome);
    if(!UniqueTree(root))throw new AcquisitionStop("DuplicateCollectionFields");
    return root;
@@ -50,12 +50,22 @@ public sealed partial class ManagerDesktopProbe
   }
   async Task<(CollectionInvoice[] Rows,JsonElement[] Evidence,DateOnly[] Dates)> Sweep()
   {
-   var root=await Read(AccountingDiscoveryResource.SalesInvoices).ConfigureAwait(false);
-   var parsed=FinancialPageParser.Parse(root,AccountingDiscoveryResource.SalesInvoices,explicitUsd:dueFixture||linkedBusiness!=null);
-   if(!parsed.Success||parsed.Financial is not { } page||page.BusinessName!=business)throw new AcquisitionStop("CollectionRegisterIncompleteOrInvalid");
-   if(dueFixture&&page.Rows.Count!=3)throw new AcquisitionStop("DueFixtureCountMismatch");
-   var evidence=new List<JsonElement>{root};var rows=new List<CollectionInvoice>();var dates=new List<DateOnly>();var references=new HashSet<string>(StringComparer.Ordinal);
-   foreach(var row in page.Rows.OrderBy(x=>x.Key)){
+   var evidence=new List<JsonElement>();var rows=new List<CollectionInvoice>();var dates=new List<DateOnly>();var references=new HashSet<string>(StringComparer.Ordinal);
+   var register=new List<(FinancialRow Row,JsonElement Root)>();var keys=new HashSet<Guid>();int offset=0;int? total=null;
+   do{
+    var root=await Read(AccountingDiscoveryResource.SalesInvoices,offset:offset).ConfigureAwait(false);
+    var parsed=FinancialPageParser.Parse(root,AccountingDiscoveryResource.SalesInvoices,explicitUsd:dueFixture||linkedBusiness!=null,expectedOffset:linkedBusiness==null?null:offset);
+    if(!parsed.Success||parsed.Financial is not { } page||page.BusinessName!=business)throw new AcquisitionStop("CollectionRegisterIncompleteOrInvalid");
+    if(dueFixture&&page.Rows.Count!=3)throw new AcquisitionStop("DueFixtureCountMismatch");
+    var count=root.GetProperty("totalRecords").GetInt32();
+    if(count>100)throw new AcquisitionStop("InvoiceRegisterLimitExceeded");
+    if(total.HasValue&&total.Value!=count)throw new AcquisitionStop("CollectionRegisterChanged");
+    total=count;evidence.Add(root);
+    foreach(var row in page.Rows){if(!keys.Add(row.Key))throw new AcquisitionStop("DuplicateInvoiceAcrossPages");register.Add((row,root));}
+    offset+=page.Rows.Count;
+   }while(linkedBusiness!=null&&offset<total.Value);
+   if(register.Count!=total.Value)throw new AcquisitionStop("CollectionRegisterIncompleteOrInvalid");
+   foreach(var (row,root) in register.OrderBy(x=>x.Row.Key)){
     var detail=await Read(detail:AccountingDetailResource.Invoice,key:row.Key).ConfigureAwait(false);evidence.Add(detail);
     if(Id(detail,"Key")!=row.Key||Id(detail,"id")!=row.Key)throw new AcquisitionStop("CollectionInvoiceIdentityMismatch");
     var raw=Str(detail,"IssueDate");
