@@ -41,3 +41,20 @@ No repeat build, scan or regression is requested. Preserve the exact retained ca
 ## Recovered CI inventory and targeted reconciliation
 
 The full original manifest was recovered from the BEGIN/END CRC DEVELOPMENT BUILD INVENTORY markers in job 142325913155 (run 46554463361). It is retained unchanged as [1502a41efb04-ci-inventory.json](qualification/1502a41efb04-ci-inventory.json), 409 entries, 152623441 bytes aggregate, published expected SHA-256 b7e249477f8c46e7f05dd62095cd881620625e2a8fcfbc8cd704b060f3cad500. Verify the manifest hash against the original CI log before comparing. Compare exact path, file size and SHA-256 against the retained scanned local inventory a89f83fc10918e329cd6976d813af84f087009bec40c601084b2d99cf01a813e. Report differences only. Neither binary tree should be changed, executed, rebuilt or rescanned for this comparison. No independent approval follows even from a matching set of hashes; this is a narrower provenance investigation.
+
+## File-level reconciliation — owner-reported comparison
+
+Both original inventory fingerprints were verified by the comparison procedure. The 12 difference rows represent six paths; the other 403 of 409 files match by path, size and SHA-256. The only reported differences are three first-party managed assemblies and their corresponding portable debug-symbol files:
+
+| Path | CI bytes | Local bytes | CI SHA-256 | Local SHA-256 |
+| --- | ---: | ---: | --- | --- |
+| CRC.PracticeManager.dll | 730624 | 730624 | c7424caf8ee78f53e355bc06a9212200f0c2d3d6e71bbddc945025bfdb956694 | 0f9b8308dc5333e17b726c7fdc078ec62bcc609a949f7ab687273fb2fe085474 |
+| CRC.PracticeManager.pdb | 161292 | 161264 | aeff1a312aa99aaed73477d30f55b8d3cec832a50528687485b86d446cf9ca13 | 10a12a04f2997878c691e0611db3f6a74b5e29a8a32bf78be3a2d32fcd1f9f8b |
+| PracticeManager.Core.dll | 752128 | 752128 | 4ce3a86676f34488c734e28195905fd871c4d971f3f13b3c67859d91cad6066e | 6fa355a56ee905211f2f0fc49fffd66f9025a455d1c5ec514829e3a79fb3108c |
+| PracticeManager.Core.pdb | 141168 | 141140 | 3712a6881f5c373e15e3a57ac7a6947f7a020cd2e11adbdbe1c731b01e100eaa | c23793da54636c5ce435c13e97e467f7d8c3a09bc3ad8b7d02591616cf2a7781 |
+| PracticeManager.Persistence.Sqlite.dll | 1672704 | 1672704 | d3c7e4205798fa2f140d32b4e6b79a9ce3801c513a40788bdb570bf70ec1ce07 | 355c716d8774be4079dd5facf28d0ccdad9d34962d5588ee107207f3e8cdd4ea |
+| PracticeManager.Persistence.Sqlite.pdb | 518880 | 518852 | ca9fbaa331fe192c10e751a9f22e28f7b6a32a808b9c84b5afe6c07426d5554f | 65a10b96d2a1ed514312a70f643549f4f32b465f9c1d3f4af34e0e3666297656 |
+
+All 84 bytes of aggregate size difference are accounted for by the three PDBs (28 bytes each). The actual source Directory.Build.props enables deterministic compilation, but does not explicitly set PathMap or ContinuousIntegrationBuild. Both publish commands target Release/win-x64/self-contained. Different build roots affecting debug paths and related assembly identities are a plausible hypothesis, not established causation. Identical DLL lengths do not establish identical IL, metadata or resources. Do not classify the differences as harmless without evidence. The 403 matching files include the desktop apphost; the local package and coordinator have not been compared with corresponding hosted executable bytes. No executable code was changed by this documentation update.
+
+Disposition: comparison complete; discrepancy narrowed but not fully explained. Preserve the scanned candidate. No repeat generic scan or regression requested. Independent reviewer should assess the six differences and actual local source/build evidence, or obtain reproducible independently reviewed build evidence. Do not confuse a reviewer handoff with an independent approval or authorize public release.
