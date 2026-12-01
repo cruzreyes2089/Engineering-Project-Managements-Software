@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 namespace PracticeManager.Core;
 
-public sealed record CollectionInvoice(Guid Key,string Reference,DateOnly Issued,decimal Amount,decimal Outstanding,Guid? CustomerKey=null)
+public sealed record CollectionInvoice(Guid Key,string Reference,DateOnly Issued,decimal Amount,decimal Outstanding,Guid? CustomerKey=null,string? ProjectNumberField=null)
 {
  public override string ToString()=>"[Synthetic collection invoice]";
 }
@@ -48,7 +48,16 @@ public sealed partial class ManagerDesktopProbe
    if(dueFixture&&(!root.TryGetProperty("totalRecords",out var total)||!total.TryGetInt32(out var count)||count!=1))throw new AcquisitionStop("CollectionMarkerMismatch");
    marker=parsed.MarkerKey;
   }
-  async Task<(CollectionInvoice[] Rows,JsonElement[] Evidence,DateOnly[] Dates)> Sweep()
+  async Task<Guid?> ProjectField()
+  {
+   var root=await Read(AccountingDiscoveryResource.IdentityFields,markerName:ProjectAccountingAttribution.FieldName).ConfigureAwait(false);
+   var parsed=BusinessMarker.Parse(root,ProjectAccountingAttribution.FieldName);
+   if(!root.TryGetProperty("business",out var b)||b.ValueKind!=JsonValueKind.Object||Str(b,"name")!=business)throw new AcquisitionStop("ProjectFieldBusinessMismatch");
+   if(parsed.Outcome=="MarkerMissing")return null;
+   if(!parsed.Success||!parsed.MarkerKey.HasValue||parsed.MarkerKey==marker)throw new AcquisitionStop("ProjectFieldDefinitionUnverified");
+   return parsed.MarkerKey;
+  }
+  async Task<(CollectionInvoice[] Rows,JsonElement[] Evidence,DateOnly[] Dates)> Sweep(Guid? projectField)
   {
    var evidence=new List<JsonElement>();var rows=new List<CollectionInvoice>();var dates=new List<DateOnly>();var references=new HashSet<string>(StringComparer.Ordinal);
    var register=new List<(FinancialRow Row,JsonElement Root)>();var keys=new HashSet<Guid>();int offset=0;int? total=null;
@@ -90,13 +99,19 @@ public sealed partial class ManagerDesktopProbe
      if(parsedDue==null||parsedDue.DueDate!=expected||parsedDue.Mode!=(reference switch{"CRC-DUE-IMMEDIATE"=>"Immediate","CRC-DUE-NET30"=>"NetDays",_=>"FixedDate"})||reference=="CRC-DUE-NET30"&&parsedDue.NetDays!=30)throw new AcquisitionStop("DueFixtureTermsMismatch");
      dates.Add(parsedDue.DueDate);
     }
-    rows.Add(new(row.Key,reference??"",day,row.Amount,balance,customer));
+    string? projectNumber=null;
+    if(projectField.HasValue&&!ProjectAccountingAttribution.TryReadProjectField(detail,projectField.Value,out projectNumber))throw new AcquisitionStop("ProjectFieldValueUnverified");
+    rows.Add(new(row.Key,reference??"",day,row.Amount,balance,customer,projectNumber));
    }
    if(dueFixture&&rows.Select(x=>x.CustomerKey).Distinct().Count()!=1)throw new AcquisitionStop("DueFixtureCustomerMismatch");
    return(rows.ToArray(),evidence.ToArray(),dates.ToArray());
   }
   try{
-   await Marker().ConfigureAwait(false);var a=await Sweep().ConfigureAwait(false);var b=await Sweep().ConfigureAwait(false);await Marker().ConfigureAwait(false);
+   await Marker().ConfigureAwait(false);
+   var field=linkedBusiness==null?null:await ProjectField().ConfigureAwait(false);
+   var a=await Sweep(field).ConfigureAwait(false);var b=await Sweep(field).ConfigureAwait(false);
+   if(linkedBusiness!=null&&await ProjectField().ConfigureAwait(false)!=field)return Stop("ProjectFieldDefinitionChanged");
+   await Marker().ConfigureAwait(false);
    if(ct.IsCancellationRequested)return Stop("Cancelled");
    if(a.Evidence.Length!=b.Evidence.Length||!a.Evidence.Zip(b.Evidence).All(x=>JsonElement.DeepEquals(x.First,x.Second))||!a.Rows.SequenceEqual(b.Rows))return Stop("CollectionRegisterChanged");
    var utc=DateTimeOffset.UtcNow;
