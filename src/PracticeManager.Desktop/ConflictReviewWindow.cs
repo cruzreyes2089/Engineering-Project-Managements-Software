@@ -23,7 +23,7 @@ internal sealed class ConflictReviewPanel:UserControl
  readonly ComboBox policyDecision=new(){ItemsSource=new[]{"Unverified","Restricted","EligibleForScreening"},SelectedIndex=0};
  readonly CheckBox confirm=new(){Content="I reviewed the current project facts and supporting evidence."},policyConfirm=new(){Content="I reviewed the applicable firm and employer restrictions for this jurisdiction."};
  readonly Expander policyEditor=new(){Header="Jurisdiction policy (authorized manager)",IsExpanded=false};
- readonly Button continueButton=new(){Content="Done — save and complete",IsEnabled=false};
+ readonly Button continueButton=new(){Content="Done",ToolTip="Save the screening and return to the proposal or project",IsEnabled=false};
  long? expected,partyRevision;
  JurisdictionPolicyEvent? currentPolicy;
  string? reviewedPolicyLabel;
