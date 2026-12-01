@@ -52,8 +52,9 @@ public sealed partial class ManagerDesktopProbe : IAccountingConnectionProbe
     public Task<AccountingProbeResult> TestAsync(string endpoint,string secret,CancellationToken cancellationToken=default)
         =>RequestAsync(endpoint,secret,false,cancellationToken);
 
-    private async Task<AccountingProbeResult> RequestAsync(string endpoint,string secret,bool inspect,CancellationToken cancellationToken,int? customerSkip=null,AccountingDiscoveryResource? resource=null,bool readAccounts=false,string? markerName=null,bool readFinancial=false,AccountingDetailResource? detail=null,Guid? detailKey=null,Action<JsonElement>? capture=null)
+    private async Task<AccountingProbeResult> RequestAsync(string endpoint,string secret,bool inspect,CancellationToken cancellationToken,int? customerSkip=null,AccountingDiscoveryResource? resource=null,bool readAccounts=false,string? markerName=null,bool readFinancial=false,AccountingDetailResource? detail=null,Guid? detailKey=null,Action<JsonElement>? capture=null,int financialSkip=0)
     {
+        if(financialSkip<0||financialSkip>100||financialSkip!=0&&(!readFinancial||resource!=AccountingDiscoveryResource.SalesInvoices||capture==null))return new("InvalidPage");
         var match=Regex.Match(endpoint?.Trim()??"", @"\Ahttp://127\.0\.0\.1:([0-9]{1,5})/api2/?\z",RegexOptions.CultureInvariant);
         if(!match.Success || !int.TryParse(match.Groups[1].Value,out var port) || port<1 || port>65535)
             return new("InvalidEndpoint");
@@ -79,7 +80,7 @@ public sealed partial class ManagerDesktopProbe : IAccountingConnectionProbe
         {
             AccountingDiscoveryResource.IdentityFields=>markerName==null?"text-custom-fields?skip=0&pageSize=2":"text-custom-fields?term="+Uri.EscapeDataString(markerName)+"&skip=0&pageSize=2",
             AccountingDiscoveryResource.ChartOfAccounts=>"chart-of-accounts?fields=Key&fields=Code&fields=Name",
-            AccountingDiscoveryResource.SalesInvoices=>"sales-invoices?skip=0&pageSize="+(readFinancial?"20":"2"),
+            AccountingDiscoveryResource.SalesInvoices=>"sales-invoices?skip="+financialSkip.ToString(System.Globalization.CultureInfo.InvariantCulture)+"&pageSize="+(readFinancial?"20":"2"),
             AccountingDiscoveryResource.Receipts=>"receipts?skip=0&pageSize="+(readFinancial?"20":"2"),
             AccountingDiscoveryResource.Payments=>"payments?skip=0&pageSize="+(readFinancial?"20":"2"),
             AccountingDiscoveryResource.BankCashAccounts=>"bank-and-cash-accounts?skip=0&pageSize=20",
