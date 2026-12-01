@@ -54,6 +54,23 @@ internal static class AccountingDirectoryTests
    check(s.SearchClients("").Count==0,"sync never creates CRC clients");
    s.RemoveAccountingProfile();check(s.ReadCachedDirectory().Outcome=="NotConfigured","removed profile hides cache");
   },30,responseFor:Reply);
+  // Independent synthetic fixture: a valid customer page is not sufficient
+  // when the enrolled marker changes before the local mapping transaction.
+  var linkCustomer=Guid.NewGuid();var linkMarker=marker;var changedMarker=Guid.NewGuid();
+  var linkClient=s.SaveClient(new Client(0,"","Business / Company","Synthetic Link Client","","","","","","","","","","Active"));
+  // The previous directory fixture retained its enrolled marker after removal.
+  string LinkMarker(Guid selected)=>JsonSerializer.Serialize(new{business=new{name="Synthetic"},skip=0,pageSize=2,totalRecords=1,textCustomFields=new[]{new{key=selected,name=BusinessMarker.TestName}}});
+  string LinkPage()=>JsonSerializer.Serialize(new{business=new{name="Synthetic"},skip=0,pageSize=20,totalRecords=1,customers=new[]{new{key=linkCustomer,name="Synthetic Link Customer",status="Paid"}}});
+  bool changeOnRead=false;int linkMarkerReads=0;
+  await AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+   check((await s.SaveAccountingProfileAsync(url,key)).Success,"mapping marker fixture profile saved");
+   var page=await s.ReadSavedCustomersAsync(0);
+   check(page.Success&&page.ProfileRevision!=null,"mapping marker fixture page acquired");
+   changeOnRead=true;linkMarkerReads=0;
+   check((await s.SaveProvisionalLinkAsync(page.ProfileRevision!,"Synthetic",0,linkClient,linkCustomer)).Outcome=="MarkerMismatch","customer mapping rejects changed enrolled marker");
+   changeOnRead=false;
+   check((await s.ReadProvisionalLinksAsync(page.ProfileRevision!,"Synthetic",0)).Links?.Count==0,"changed marker leaves customer mappings empty");
+  },11,responseFor:req=>req.StartsWith("GET /api2/text-custom-fields?")?LinkMarker(changeOnRead&&++linkMarkerReads>1?changedMarker:linkMarker):LinkPage());
   using(var db=new SqliteConnection($"Data Source={path}")){db.Open();using var q=db.CreateCommand();q.CommandText="UPDATE role_permissions SET allowed=0 WHERE permission_code='Accounting.Directory.Sync'";q.ExecuteNonQuery();}
   check(!s.CanSyncDirectory(),"revoked directory permission denied");
   try{s.ReadCachedDirectory();throw new Exception("FAIL: revoked directory");}catch(UnauthorizedAccessException){check(true,"revoked directory read blocked");}
