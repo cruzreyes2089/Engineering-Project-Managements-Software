@@ -17,17 +17,19 @@ public sealed partial class LocalPractice
  =>!string.IsNullOrWhiteSpace(revision)&&ReadProfile(c,t,actor)?.Revision==revision;
  private async Task<ProvisionalLinkResult> WithVerifiedLinkPageAsync(string revision,string business,int skip,Func<SqliteConnection,SqliteTransaction,long,AccountingCustomerPage,ProvisionalLinkResult> action,CancellationToken ct)
  {
-  var generation=sessionGeneration;long actor;
+  var generation=sessionGeneration;long actor;Guid? marker;
   using(var c=Open())using(var t=c.BeginTransaction()){
    actor=RequireMapping(c,t);
    if(!ProfileMatches(c,t,actor,revision))return new("ProfileChanged");
+   marker=ReadMarker(c,t);
   }
   if(string.IsNullOrWhiteSpace(business))return new("BusinessChanged");
-  var result=await ReadSavedCustomersAsync(skip,ct);
+  var result=await ReadMappedCustomersAsync(skip,ct);
   using var write=Open();using var tx=write.BeginTransaction(deferred:false);
   if(sessionGeneration!=generation||RequireMapping(write,tx)!=actor)throw new UnauthorizedAccessException();
   if(ct.IsCancellationRequested)return new("Cancelled");
   if(!ProfileMatches(write,tx,actor,revision))return new("ProfileChanged");
+  if(ReadMarker(write,tx)!=marker)return new("MarkerChanged");
   if(!result.Success||result.CustomerPage==null)return new(result.Outcome);
   if(result.ProfileRevision!=revision)return new("ProfileChanged");
   var page=result.CustomerPage;
