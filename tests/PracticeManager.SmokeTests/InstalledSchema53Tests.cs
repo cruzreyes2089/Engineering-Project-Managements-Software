@@ -227,7 +227,9 @@ internal static class InstalledSchema53Tests
    check(fresh.Service.Login("owner",pw)&&fresh.Service.ReadFirmComplianceStatus()==(mode,54,"Explicit initial company policy"),"fresh installed setup preserves selected "+mode+" policy and schema 54");
    var engineer=fresh.Service.ReadStaffRoles().Single(x=>x.Name=="Engineer");check(fresh.Service.ReadStaffGrants(engineer.Id).Where(x=>x.Allowed).Select(x=>x.Permission).SequenceEqual(new[]{"Work.Own"}),"fresh installed Engineer preset matches accepted schema54");
    check(fresh.Service.IsReleaseBoundSchema54,"fresh installed schema54 is release-bound");
-   check(!fresh.Service.Can("Accounting.Connection.Manage")&&!fresh.Service.Can("Accounting.Posting.Rehearse"),"fresh installed schema54 retains external accounting hold");
+   check(fresh.Service.Can("Accounting.Connection.Manage")&&fresh.Service.CanTestAccountingConnection()&&fresh.Service.CanManageBusinessMarker(),"fresh installed schema54 permits read-only connection setup");
+   check(fresh.Service.ReadAccountingProfile()==null&&!fresh.Service.ReadBusinessMarker().Enrolled,"fresh installed accounting starts unconfigured");
+   check(new[]{"Accounting.Posting.Rehearse","Accounting.Posting.RehearseApprove","Accounting.WireDraft.Prepare","Accounting.WireDraft.Approve","Accounting.WireDraft.Rehearse","Accounting.Directory.Sync","Accounting.Customers.Map","Accounting.Future.Write","Administration.LegacyCrmImport","Administration.HistoricalProjectImport"}.All(p=>!fresh.Service.Can(p)),"installed allowlist excludes posting, unqualified mapping and historical imports");
    var fClient=fresh.Service.SaveClient(new Client(0,"","Business / Company","Synthetic Client","","","","","","","","","","","Active"));
 
    var fProposal=fresh.Service.CreateProposalIntakeCandidate(new(fClient,"Minimal proposal"));
@@ -239,7 +241,7 @@ internal static class InstalledSchema53Tests
    var reopened=ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(freshProfile,launch);
    check(reopened.Identity==fresh.Identity&&reopened.Service.Login("owner",pw)&&reopened.Service.ReadFirmComplianceMode()==mode&&reopened.Service.ReadAdministrativeFolder("Proposal",fProposal)==fFolder,"fresh origin reopens exact company and settings");
    check(reopened.Service.SupportsDirectExpenses&&reopened.Service.ReadFirmComplianceStatus().Schema==54,"installed restart retains exact accepted schema54");
-   check(reopened.Service.IsReleaseBoundSchema54&&!reopened.Service.CanTestAccountingConnection(),"restart preserves release-bound mode and accounting hold");
+   check(reopened.Service.IsReleaseBoundSchema54&&reopened.Service.CanTestAccountingConnection()&&!reopened.Service.CanRehearsePosting(),"restart preserves read-only connection capability and posting hold");
    reopened.Service.Logout();
    var freshLayout=ProductionStorageBoundary.Review(freshProfile,freshProjects,freshBackups);var originPath=Path.Combine(freshLayout.DataRoot,FreshSchema54Workspace.FileName);check(File.Exists(originPath)&&!File.Exists(Path.Combine(freshLayout.DataRoot,FreshSchema53Workspace.FileName)),"installed fresh origin is release-bound schema54 only");
    Refuse(()=>ProductionWorkspaceStartupCandidate.ReopenAuthorizedInstalled(freshProfile,launch with{Inventory=new string('9',64)}),"fresh origin rejects mismatched release");
