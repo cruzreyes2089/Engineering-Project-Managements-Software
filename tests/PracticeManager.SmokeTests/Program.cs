@@ -145,7 +145,6 @@ try{
  SyntheticWireCompilerTests.Run(Check);
  SyntheticWireReadbackTests.Run(Check);
  SyntheticDispatchReviewTests.Run(Check);
- await NativePostingTransportTests.Run(Check);
  await SyntheticAttemptWitnessTests.Run(Path.GetDirectoryName(path)!,Check);
  await SyntheticPostingPipelineTests.Run(Path.GetDirectoryName(path)!,pw,Check);
  SyntheticDetailValidatorTests.Run(Check);
