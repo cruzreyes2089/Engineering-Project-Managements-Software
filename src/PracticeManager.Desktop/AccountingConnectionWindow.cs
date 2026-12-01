@@ -34,12 +34,12 @@ internal sealed class AccountingConnectionWindow : Window
     public AccountingConnectionWindow(LocalPractice service)
     {
         this.service=service;
-        Title="Accounting connection — development only";Width=580;SizeToContent=SizeToContent.Height;
+        Title=service.UsesInstalledReadOnlyAccounting?"Accounting connection (read-only)":"Accounting connection — development only";Width=580;SizeToContent=SizeToContent.Height;
         ResizeMode=ResizeMode.NoResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;ShowInTaskbar=false;
         Background=Brushes.White;
         var layout=new StackPanel{Margin=new Thickness(24)};
         layout.Children.Add(new TextBlock{Text="Manager.io Desktop",FontSize=23,FontWeight=FontWeights.SemiBold});
-        layout.Children.Add(new TextBlock{Text="Read-only customer endpoint test. Open the synthetic Manager business first. No posting or synchronization.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,18)});
+        layout.Children.Add(new TextBlock{Text=service.UsesInstalledReadOnlyAccounting?"Connect to Manager.io for read-only accounting access. Create and issue official invoices, record receipts and payments in Manager.io. Use only synthetic data during qualification.":"Read-only customer endpoint test. Open the synthetic Manager business first. No posting or synchronization.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,18)});
         RequiredFields.Add(layout,"API2 endpoint (for new connection tests and save)",endpoint);
         layout.Children.Add(new TextBlock{Text="Example: http://127.0.0.1:PORT/api2",Foreground=Brushes.DimGray,Margin=new Thickness(0,0,0,12)});
         layout.Children.Add(profileStatus);
@@ -50,6 +50,7 @@ internal sealed class AccountingConnectionWindow : Window
         layout.Children.Add(buttons);
         layout.Children.Add(new TextBlock{Text="Paste reads the Windows clipboard and clears its current value when possible. Windows clipboard history is separate.",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.DimGray,Margin=new Thickness(0,8,0,0)});
         layout.Children.Add(test);layout.Children.Add(save);layout.Children.Add(savedTest);layout.Children.Add(inspect);layout.Children.Add(customers);layout.Children.Add(accounts);layout.Children.Add(discovery);layout.Children.Add(marker);layout.Children.Add(financial);layout.Children.Add(directory);layout.Children.Add(details);layout.Children.Add(reconcile);layout.Children.Add(collections);layout.Children.Add(safeguards);layout.Children.Add(remove);layout.Children.Add(result);layout.Children.Add(schema);
+        if(service.UsesInstalledReadOnlyAccounting){foreach(var control in new[]{inspect,customers,accounts,discovery,financial,directory,details,reconcile,collections,safeguards})control.Visibility=Visibility.Collapsed;}
         var close=new Button{Content="Close",HorizontalAlignment=HorizontalAlignment.Right,Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,12,0,0)};
         close.Click+=(_,_)=>Close();layout.Children.Add(close);
         Content=new ScrollViewer{Content=layout,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};MaxHeight=SystemParameters.WorkArea.Height-40;
@@ -127,7 +128,7 @@ internal sealed class AccountingConnectionWindow : Window
             result.Foreground=r.Success?Brushes.DarkGreen:Brushes.DarkRed;
             result.Text=r.Outcome switch
             {
-                "Connected"=>$"API CONNECTION SUCCESSFUL — HTTP {r.StatusCode}. Customer response: JSON {r.JsonShape}. No records imported."+(mode=="save"?" Connection saved.":""),
+                "Connected"=>$"API CONNECTION SUCCESSFUL — HTTP {r.StatusCode}. No Manager records changed."+(mode=="save"?" Connection saved.":""),
                 "CredentialUnavailable"=>"Windows credential protection unavailable. Re-enter and save the connection under your Windows account.",
                 "NotConfigured"=>"No saved connection.",
                 "ProfileChanged"=>"Connection changed during testing. Reopen the dialog and try again.",
