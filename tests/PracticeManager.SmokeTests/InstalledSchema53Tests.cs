@@ -229,9 +229,35 @@ internal static class InstalledSchema53Tests
    check(fresh.Service.IsReleaseBoundSchema54,"fresh installed schema54 is release-bound");
    check(fresh.Service.Can("Accounting.Connection.Manage")&&fresh.Service.CanTestAccountingConnection()&&fresh.Service.CanManageBusinessMarker(),"fresh installed schema54 permits read-only connection setup");
    check(fresh.Service.ReadAccountingProfile()==null&&!fresh.Service.ReadBusinessMarker().Enrolled,"fresh installed accounting starts unconfigured");
-   check(new[]{"Accounting.Posting.Rehearse","Accounting.Posting.RehearseApprove","Accounting.WireDraft.Prepare","Accounting.WireDraft.Approve","Accounting.WireDraft.Rehearse","Accounting.Directory.Sync","Accounting.Customers.Map","Accounting.Future.Write","Administration.LegacyCrmImport","Administration.HistoricalProjectImport"}.All(p=>!fresh.Service.Can(p)),"installed allowlist excludes posting, unqualified mapping and historical imports");
+   check(new[]{"Accounting.Posting.Rehearse","Accounting.Posting.RehearseApprove","Accounting.WireDraft.Prepare","Accounting.WireDraft.Approve","Accounting.WireDraft.Rehearse","Accounting.Directory.Sync","Accounting.Future.Write","Administration.LegacyCrmImport","Administration.HistoricalProjectImport"}.All(p=>!fresh.Service.Can(p))&&fresh.Service.CanManageCustomerLinks(),"installed allowlist permits local mapping but excludes posting and historical imports");
    var fClient=fresh.Service.SaveClient(new Client(0,"","Business / Company","Synthetic Client","","","","","","","","","","","Active"));
 
+   var testMarker=Guid.NewGuid();var testCustomer=Guid.NewGuid();var wrongMarker=Guid.NewGuid();var switchMarker=false;var markerReads=0;
+   var requests=new List<string>();const string testKey="synthetic-installed-accounting-key";
+   string Reply(string req){
+    if(req.StartsWith("GET /api2/text-custom-fields?")){
+     var selected=switchMarker&&++markerReads>1?wrongMarker:testMarker;
+     return System.Text.Json.JsonSerializer.Serialize(new{business=new{name="Synthetic Installed"},skip=0,pageSize=2,totalRecords=1,textCustomFields=new[]{new{key=selected,name=BusinessMarker.TestName}}});
+    }
+    return System.Text.Json.JsonSerializer.Serialize(new{business=new{name="Synthetic Installed"},skip=0,pageSize=20,totalRecords=1,customers=new[]{new{key=testCustomer,name="Synthetic customer",status="Paid"}}});
+   }
+   AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+    check((await fresh.Service.SaveAccountingProfileAsync(url,testKey)).Success,"installed synthetic profile saved");
+    check((await fresh.Service.ReadSavedCustomersAsync(0)).Outcome=="MarkerNotEnrolled","installed customer data blocked before enrollment");
+    check((await fresh.Service.EnrollOrVerifyMarkerAsync(true)).Success,"installed synthetic marker enrolled");
+    var page=await fresh.Service.ReadSavedCustomersAsync(0);
+    check(page.Success&&page.CustomerPage?.Customers.Single().Key==testCustomer&&page.ProfileRevision!=null,"installed customer read verified");
+    check((await fresh.Service.SaveProvisionalLinkAsync(page.ProfileRevision!,"Synthetic Installed",0,fClient,testCustomer)).Outcome=="Saved","installed local customer link saved");
+    check((await fresh.Service.ReadProvisionalLinksAsync(page.ProfileRevision!,"Synthetic Installed",0)).Links?.Single().ClientId==fClient,"installed local link read verified");
+    switchMarker=true;markerReads=0;
+    check((await fresh.Service.ReadSavedCustomersAsync(0)).Outcome=="MarkerMismatch","installed customer data withheld when remote marker changes");
+    switchMarker=false;
+    check((await fresh.Service.ReadProvisionalLinksAsync(page.ProfileRevision!,"Synthetic Installed",0)).Links?.Single().ClientId==fClient,"failed remote verification preserves local customer link");
+    check((await fresh.Service.ReadSavedAccountsAsync()).Outcome=="DiagnosticNotAvailable","installed account diagnostics remain unavailable");
+    check(requests.Count==17&&requests.All(x=>x.StartsWith("GET " ,StringComparison.Ordinal)),"installed customer workflow uses read-only GET requests");
+    fresh.Service.RemoveAccountingProfile();
+    check(fresh.Service.ReadAccountingProfile()==null,"installed credential removed locally");
+   },17,requests.Add,Reply).GetAwaiter().GetResult();
    var fProposal=fresh.Service.CreateProposalIntakeCandidate(new(fClient,"Minimal proposal"));
    var fFolder=fresh.Service.ProvisionAdministrativeFolder("Proposal",fProposal,true)!;
    check(AdministrativeFolderPolicy.ProjectSubfolders.All(x=>Directory.Exists(Path.Combine(fFolder,x))),"fresh proposal creates approved administrative folder structure");
