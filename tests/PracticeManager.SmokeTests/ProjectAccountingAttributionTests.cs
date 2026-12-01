@@ -19,6 +19,20 @@ internal static class ProjectAccountingAttributionTests
   check(ProjectAccountingAttribution.Select("26-0001",client,new("CollectionRegisterIncompleteOrInvalid")).Invoiced==null,"incomplete acquisition never displays zero as verified");
   check(ProjectAccountingAttribution.Select("26-0001",client,Obs(b,c)).Invoiced==0m,"other project and customer invoices excluded");
   check(ProjectAccountingAttribution.Select("26-0001",client,Obs(a with{Reference="26-00010 / INV-001"})).UnassignedCustomerInvoices==1,"partial project number not matched");
+  var fieldOnly=a with{Reference="INV-001",ProjectNumberField="26-0001"};
+  check(ProjectAccountingAttribution.Select("26-0001",client,Obs(fieldOnly)).Invoiced==1200m,"dedicated header field attributes invoice independently of reference");
+  check(ProjectAccountingAttribution.Select("26-0001",client,Obs(fieldOnly with{CustomerKey=other})).Invoiced==0m,"custom project field never bypasses linked customer");
+  check(ProjectAccountingAttribution.Select("26-0001",client,Obs(fieldOnly with{ProjectNumberField="26-0002"})).Invoiced==0m,"custom field for different project excluded");
+  check(ProjectAccountingAttribution.Select("26-0001",client,Obs(a with{ProjectNumberField="26-0002"})).Outcome=="ConflictingProjectTags","conflicting custom field and historical reference withhold financial totals");
+  check(ProjectAccountingAttribution.Select("26-0001",client,Obs(a with{ProjectNumberField="26-00010"})).UnassignedCustomerInvoices==1,"invalid dedicated field never silently falls back to legacy reference");
+  check(ProjectAccountingAttribution.Select("26-0001",client,Obs(a with{ProjectNumberField="26-0001"})).Invoices?.Count==1,"matching old and new tags count invoice once");
+  var fieldKey=Guid.NewGuid();var otherKey=Guid.NewGuid();
+  using(var doc=System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new{CustomFields2=new{Strings=new Dictionary<string,string>{{fieldKey.ToString("D"),"26-0001"},{otherKey.ToString("D"),"26-9999"}}}})))
+   check(ProjectAccountingAttribution.TryReadProjectField(doc.RootElement,fieldKey,out var value)&&value=="26-0001","read only exact definition UUID from invoice header");
+  using(var doc=System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new{Lines=new[]{new{CustomFields2=new{Strings=new Dictionary<string,string>{{fieldKey.ToString("D"),"26-0001"}}}}}})))
+   check(ProjectAccountingAttribution.TryReadProjectField(doc.RootElement,fieldKey,out var value)&&value==null,"line-level field does not identify invoice header project");
+  using(var doc=System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new{CustomFields2=new{Strings=new Dictionary<string,int>{{fieldKey.ToString("D"),260001}}}})))
+   check(!ProjectAccountingAttribution.TryReadProjectField(doc.RootElement,fieldKey,out _),"nontext project field rejected");
   var prior=Row("26-0001 / INV-005",client,300m,50m) with{Issued=date.AddDays(-31)};
   var costs=new ProjectFinancialReport("26-0001",date.AddDays(-30),date,600,480,120,0,350m,0,100m,0,600m,0);
   var complete=ProjectAccountingAttribution.Select("26-0001",client,Obs(a,b,c,prior));
