@@ -38,15 +38,15 @@ internal static class FinancialPageParser
   // Deliberately bounded precision and magnitude. Reject exponent notation, excessive scale and negative values rather than guessing semantics.
   return Regex.IsMatch(raw,@"\A(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,6})?\z",RegexOptions.CultureInvariant)&&decimal.TryParse(raw,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out value);
  }
- internal static AccountingProbeResult Parse(JsonElement root,AccountingDiscoveryResource resource,bool explicitUsd=false)
+ internal static AccountingProbeResult Parse(JsonElement root,AccountingDiscoveryResource resource,bool explicitUsd=false,int? expectedOffset=null)
  {
   AccountingProbeResult Invalid()=>new("InvalidFinancialPage",200);
   var arrayName=resource switch{AccountingDiscoveryResource.SalesInvoices=>"salesInvoices",AccountingDiscoveryResource.Receipts=>"receipts",AccountingDiscoveryResource.Payments=>"payments",_=>""};
   if(arrayName==""||!Unique(root)||!root.TryGetProperty("business",out var b)||!Unique(b)||Text(b,"name",512) is not string business||string.IsNullOrWhiteSpace(business)||
-     !Int(root,"skip",out var skip)||skip!=0||!Int(root,"pageSize",out var size)||size<1||size>20||!Int(root,"totalRecords",out var total)||total<0||
+     !Int(root,"skip",out var skip)||skip!=(expectedOffset??0)||!Int(root,"pageSize",out var size)||size<1||size>20||!Int(root,"totalRecords",out var total)||total<0||
      !root.TryGetProperty(arrayName,out var a)||a.ValueKind!=JsonValueKind.Array)return Invalid();
-  if(total>size)return new("FinancialPageIncomplete",200);
-  if(a.GetArrayLength()!=total)return Invalid();
+  if(expectedOffset==null&&total>size)return new("FinancialPageIncomplete",200);
+  if(skip>total||a.GetArrayLength()!=Math.Min(size,total-skip))return Invalid();
   var rows=new List<FinancialRow>();var ids=new HashSet<Guid>();
   foreach(var row in a.EnumerateArray()){
    if(!Unique(row)||!Guid.TryParse(Text(row,"key",64),out var id)||id==Guid.Empty||!ids.Add(id))return Invalid();
