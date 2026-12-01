@@ -10,7 +10,7 @@ namespace PracticeManager.Core;
 internal static class InstallerReleaseEvidence
 {
  internal sealed record Evidence(InstallerCoordinatorCandidate.ReviewedPlan Plan,string Commit,string PackageSha256,
-  string CoordinatorSha256,long NotBeforeUnix,long ExpiresUnix);
+  string CoordinatorSha256,long NotBeforeUnix,long ExpiresUnix,bool SameSchema54=false);
  // Version 2 binds every exact executable to its own verified leaf. The
  // project authorization signer is a separate independently pinned key.
  internal sealed record PublicEvidence(Evidence Release,string DesktopSha256,
@@ -83,10 +83,11 @@ internal static class InstallerReleaseEvidence
   if(publicFormat)expected=[..expected,..publisherFields];
   Require(names.Length==expected.Length&&names.ToHashSet(StringComparer.Ordinal).SetEquals(expected));
   var format=ReadString(root,"format");
-  var optionalSigning=publicFormat&&format=="CRC-Detached-Installer-Evidence-v3";
+  var sameSchema54=publicFormat&&format=="CRC-Detached-Schema54-Update-v1";
+  var optionalSigning=publicFormat&&(format=="CRC-Detached-Installer-Evidence-v3"||sameSchema54);
   Require((format==(publicFormat?"CRC-Detached-Installer-Evidence-v2":"CRC-Detached-Installer-Evidence-v1")||optionalSigning)&&ReadString(root,"product")=="CRC.PracticeManager.win-x64");
   var action=InstallerCoordinatorCandidate.Parse([ReadString(root,"operation")]);
-  Require(action==requestedOperation);
+  Require(action==requestedOperation&&(!sameSchema54||action==InstallerCoordinatorCandidate.Operation.Upgrade));
   var previous=root.GetProperty("previousInventory");
   Require(previous.ValueKind is JsonValueKind.Null or JsonValueKind.String);
   var plan=new InstallerCoordinatorCandidate.ReviewedPlan(action,ReadString(root,"inventory"),
@@ -97,7 +98,7 @@ internal static class InstallerReleaseEvidence
   var start=ReadLong(root,"notBeforeUnix");var end=ReadLong(root,"expiresUnix");var current=now.ToUnixTimeSeconds();
   // Limit validity to 30 days and avoid arithmetic overflow.
   Require(start>=0&&end<=253402300799L&&end>start&&end-start<=30L*86400&&current>=start&&current<end);
-  var release=new Evidence(plan,commit,package,coordinator,start,end);
+  var release=new Evidence(plan,commit,package,coordinator,start,end,sameSchema54);
   // V1 remains for existing isolated review only; it cannot qualify as V2.
   if(!publicFormat)return new(release,"","","","","");
   var fields=publisherFields.Select(name=>ReadString(root,name)).ToArray();
