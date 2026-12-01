@@ -230,11 +230,10 @@ public partial class MainWindow : Window
  {
   ClockInButton.IsEnabled=ClockOutButton.IsEnabled=false;AttendanceStatus.Text="Attendance unavailable.";
   if(!authenticated||!S.Can("Work.Own")||S.ReadOwnWorkProfileStatus().State!="Active"){AttendancePanel.Visibility=Visibility.Collapsed;return;}
-  var open=S.ReadMyOpenAttendance();var enabled=S.ReadAttendancePreference().Enabled;DashboardClocks.Visibility=AttendanceStatus.Visibility=Visibility.Visible;ClockInButton.IsEnabled=enabled&&open==null;ClockOutButton.IsEnabled=open!=null;EnableAttendanceButton.Visibility=!enabled&&S.Can("Administration.Manage")?Visibility.Visible:Visibility.Collapsed;
-  var state=open!=null?"Clocked in since "+open.ClockIn.ToLocalTime().ToString("g"):enabled?"Clocked out":S.Can("Administration.Manage")?"Clock in/out is disabled. Enable it here to start tracking attendance.":"Clock in/out is disabled by your company. Ask your administrator to enable it.";
+  var open=S.ReadMyOpenAttendance();var enabled=S.ReadAttendancePreference().Enabled;var show=enabled||open!=null;DashboardClocks.Visibility=AttendanceStatus.Visibility=show?Visibility.Visible:Visibility.Collapsed;ClockInButton.IsEnabled=enabled&&open==null;ClockOutButton.IsEnabled=open!=null;
+  var state=open==null?"Clocked out":"Clocked in since "+open.ClockIn.ToLocalTime().ToString("g");
   AttendanceStatus.Text=(result==null?"":result+" — ")+state;
  }
- void EnableAttendance_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.Can("Administration.Manage"))throw new UnauthorizedAccessException();var preference=S.ReadAttendancePreference();if(!preference.Enabled)S.SaveAttendancePreference(preference.Revision,true);RefreshAttendance("Attendance tracking enabled");});
  void ClockIn_Click(object sender,RoutedEventArgs e)=>Run(()=>{if(!S.ReadAttendancePreference().Enabled)throw new ArgumentException("Optional attendance tracking is disabled by the company.");RefreshAttendance(S.ClockIn());});
  void ClockOut_Click(object sender,RoutedEventArgs e)=>Run(()=>{var open=S.ReadMyOpenAttendance();RefreshAttendance(open==null?"No open session":S.ClockOut(open.Id));});
  void AttendanceRefresh_Click(object sender,RoutedEventArgs e)=>Run(()=>RefreshAttendance());
