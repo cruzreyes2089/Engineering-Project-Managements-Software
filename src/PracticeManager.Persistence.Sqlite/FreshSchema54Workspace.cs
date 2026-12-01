@@ -29,4 +29,28 @@ internal static class FreshSchema54Workspace
   var bytes=new byte[expected.Length];f.ReadExactly(bytes);
   if(!bytes.SequenceEqual(expected))throw new ArgumentException("Fresh workspace origin does not match the authorized installed release.");
  }
+ // Only the authorized same-schema update transaction calls this while
+ // both program and workspace leases are held and registration is pending.
+ // The original verified origin is retained in the protected backup.
+ internal static void RebindForSameSchemaUpdate(ProductionStorageBoundary layout,string identity,
+  InstalledReleaseAuthorization.Binding previous,InstalledReleaseAuthorization.Binding next,string retainedOrigin)
+ {
+  if(previous.Inventory==next.Inventory)throw new ArgumentException("Distinct update required.");
+  Verify(layout.DataRoot,identity,previous);
+  var old=JsonSerializer.SerializeToUtf8Bytes(Expected(identity,previous));
+  retainedOrigin=LocalStoragePath.FilePath(retainedOrigin,mustExist:true,rejectSidecars:true);
+  if(!WorkspaceConfidentiality.HasRestrictedFileAcl(retainedOrigin)||new FileInfo(retainedOrigin).Length!=old.Length||
+   !File.ReadAllBytes(retainedOrigin).SequenceEqual(old))throw new ArgumentException("Retained workspace origin requires review.");
+  var path=LocalStoragePath.FilePath(Path.Combine(layout.DataRoot,FileName),mustExist:true,rejectSidecars:true);
+  var stage=LocalStoragePath.FilePath(Path.Combine(layout.DataRoot,"schema54-origin-"+Guid.NewGuid().ToString("N")+".json"),mustExist:false,mustBeNew:true,rejectSidecars:true);
+  var bytes=JsonSerializer.SerializeToUtf8Bytes(Expected(identity,next));
+  using(var f=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes);f.Flush(true);}
+  WorkspaceConfidentiality.ProtectOwnedStagingFile(stage);
+  if(!WorkspaceConfidentiality.HasRestrictedFileAcl(stage)||!File.ReadAllBytes(stage).SequenceEqual(bytes))
+   throw new ArgumentException("Staged workspace origin requires review.");
+  Verify(layout.DataRoot,identity,previous);
+  File.Move(stage,path,true);
+  Verify(layout.DataRoot,identity,next);
+ }
+
 }
