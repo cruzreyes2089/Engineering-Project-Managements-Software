@@ -1,0 +1,216 @@
+{
+  "format": "CRC-Frozen-Dependency-Review-v1",
+  "sourceCommit": "469e3a3b9628d21a08e85ed9292dabf810bf789f",
+  "verificationCommit": "ff39494b927231c0400f83d46a1e3cfcda70e4e3",
+  "verificationRun": 46823147233,
+  "verificationJob": 143261575581,
+  "verificationUrl": "https://github.com/cruzreyes2089/Engineering-Project-Managements-Software/actions/runs/46823147233",
+  "independentArchiveVerification": "12/12 pass; 11 archive hashes matched local evidence; host archive independently identified and its apphost template matched",
+  "hostTemplateSha256": "3d231148f2d1453f35b746c000d875c0938118a94482a19abd2e9ccb88b881c1",
+  "candidateArtifactHashes": {
+    "inventory": "f34797fd71441ffcf48d88d97389ac4c90e3261e910e3448b1b97e9f66c995aa",
+    "setup": "916587b163cf3eb3a69ad64ec6b92a04905439caa1d6486bede2dc1ec88eca28",
+    "coordinator": "57266563d5e2879b66fcd6961b7b3470d6358cfba30ffc789e8f98091382931a",
+    "uninstaller": "57266563d5e2879b66fcd6961b7b3470d6358cfba30ffc789e8f98091382931a",
+    "desktop": "925398d2b2f169a7b801ee8561d53e80061c9c7f0ec7aab4ae6b0ad916b29869"
+  },
+  "components": [
+    {
+      "name": "microsoft.data.sqlite.core",
+      "version": "10.0.15",
+      "packageSha256": "56479098121b7d0feb2fed11bec4746b9ae4ae1410601ecb4a954c0b89f937c3",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "MIT",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": []
+    },
+    {
+      "name": "microsoft.data.sqlite",
+      "version": "10.0.15",
+      "packageSha256": "10ddeafedfdffa276f26867a400bdd9290a12a667551431ddb1aa9cc9669a79b",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "MIT",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": []
+    },
+    {
+      "name": "microsoft.net.illink.tasks",
+      "version": "10.0.15",
+      "packageSha256": "214a4264933e9143fc1c39ba31e37640d03b6b71b4ec834c21d2bc07987f2ed9",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "MIT",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": [
+        {
+          "path": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "name": "microsoft.netcore.app.host.win-x64",
+      "version": "10.0.15",
+      "packageSha256": "41d6989224d9e273880072041c0fa7a2d8c92f1cf11e989e8967d3d589a066ad",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "MIT",
+        "evidence": "official host license file found; MIT declaration to confirm from exact nuspec"
+      },
+      "embeddedNotices": [
+        {
+          "path": "LICENSE.TXT",
+          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
+        },
+        {
+          "path": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "name": "microsoft.netcore.app.runtime.win-x64",
+      "version": "10.0.15",
+      "packageSha256": "7423f58917342b9e4bf276fb164d5726d2c90fe2fe989c552b9e39056256a035",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "MIT",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": [
+        {
+          "path": "LICENSE.TXT",
+          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
+        },
+        {
+          "path": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    },
+    {
+      "name": "microsoft.windowsdesktop.app.runtime.win-x64",
+      "version": "10.0.15",
+      "packageSha256": "a036c174bac57a716e21dedccf96459804e4d8d8c31a08e3a8de649bf7684497",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "MIT",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": [
+        {
+          "path": "LICENSE",
+          "sha256": "a89886665765362eb77e0f8e26602c924520041d1711b2eedc136434fe4d01ab"
+        }
+      ]
+    },
+    {
+      "name": "sqlite",
+      "version": "3.53.4",
+      "packageSha256": "5641eb58e88429fd73d09fc294bdaa610a6e99099f4141de912a5e4aa6d773ca",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "file",
+        "value": "LICENSE.txt",
+        "publisherLicensePage": "https://www.nuget.org/packages/SQLite/3.53.4/License",
+        "publisherPageSummary": "SQLite public domain; exact archive license text still to be retained"
+      },
+      "embeddedNotices": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "99464c3a88df7b708ce59e462cdcb85f72dfc9b1335b4fcc68be56131b634b95"
+        }
+      ]
+    },
+    {
+      "name": "sqlitepclraw.bundle_e_sqlite3",
+      "version": "3.0.5",
+      "packageSha256": "e325ce61a86bca381fbd35487264481e1c6a39663546fec82035fa661198c2a1",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "Apache-2.0",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": []
+    },
+    {
+      "name": "sqlitepclraw.config.e_sqlite3",
+      "version": "3.0.5",
+      "packageSha256": "1c3908111a4a14e898839836bea9c4da390edc669b297c404de92422abee3ab1",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "Apache-2.0",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": []
+    },
+    {
+      "name": "sqlitepclraw.core",
+      "version": "3.0.5",
+      "packageSha256": "7476b4b8e067d88c4cb598a31893b511037b88e05c28d524f4b4433fe9f69048",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "Apache-2.0",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": []
+    },
+    {
+      "name": "sqlitepclraw.provider.e_sqlite3",
+      "version": "3.0.5",
+      "packageSha256": "10c6d3daac432bb382dda06c35e5f7ffcce3618792141bd91656527f06ef5b25",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "Apache-2.0",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": []
+    },
+    {
+      "name": "system.security.cryptography.protecteddata",
+      "version": "10.0.15",
+      "packageSha256": "2a1df4f4ea40a3b2baa55d1108923153605d8b8652835d54855af9193dc5bd74",
+      "officialArchiveVerified": true,
+      "declaredLicense": {
+        "type": "expression",
+        "value": "MIT",
+        "evidence": "owner package metadata"
+      },
+      "embeddedNotices": [
+        {
+          "path": "THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ]
+    }
+  ],
+  "nsis": {
+    "noticeName": "COPYING",
+    "noticeSha256": "388357c1215ff403c5ebde3a5ecd273e68f8b79a579996775245d1ee65442aba",
+    "status": "local evidence only; exact installer component/license mapping outstanding"
+  },
+  "remaining": [
+    "Retain exact notice bytes and verify the logged hashes; use full MIT and Apache-2.0 texts with applicable copyright attribution for expression-only packages; do not equate absent embedded NOTICE with missing license or proof that no notice obligations exist.",
+    "Review exact SQLite LICENSE.txt and NSIS COPYING and installer component selection.",
+    "Reconcile actual published dependency manifests and full 409-file inventory, including build-only versus runtime components and bundled native/runtime constituents; package archive hashes are not installed-file hashes.",
+    "Retain exact-artifact provenance, independent security review and physical qualification evidence under existing release gates; no release approval implied."
+  ],
+  "completeSbom": false,
+  "redistributionApproved": false,
+  "releaseAuthorized": false
+}
