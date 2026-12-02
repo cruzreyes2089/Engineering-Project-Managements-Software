@@ -1,0 +1,65 @@
+name: Frozen desktop binary reconciliation
+on:
+  push:
+    branches: [release-evidence/469e3a3b9628]
+    paths: ['.github/workflows/frozen-desktop-binary-reconciliation.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Compare retained inventory to previously verified NuGet archives
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import collections, hashlib, io, json, pathlib, urllib.request, zipfile
+          def download(url, cap):
+              with urllib.request.urlopen(url, timeout=90) as response:
+                  data = response.read(cap+1)
+              if len(data)>cap: raise ValueError("Download exceeds limit")
+              return data
+          def digest(data): return hashlib.sha256(data).hexdigest()
+          inventory=download("https://raw.githubusercontent.com/cruzreyes2089/Engineering-Project-Managements-Software/bc27fdfda411c5bf42d45b8591f6dc92ef42656a/docs/release-evidence/frozen-desktop-inventory-469e3a3b9628.json", 1000000)
+          assert digest(inventory)=="f34797fd71441ffcf48d88d97389ac4c90e3261e910e3448b1b97e9f66c995aa"
+          rows=json.loads(inventory)["files"]
+          assert len(rows)==409 and len({r["path"].lower() for r in rows})==409 and sum(r["bytes"] for r in rows)==152670485
+          first_party={"CRC.PracticeManager.deps.json","CRC.PracticeManager.dll","CRC.PracticeManager.exe","CRC.PracticeManager.pdb","CRC.PracticeManager.runtimeconfig.json","PracticeManager.Core.dll","PracticeManager.Core.pdb","PracticeManager.Persistence.Sqlite.dll","PracticeManager.Persistence.Sqlite.pdb"}
+          packages=[["microsoft.data.sqlite.core","10.0.15","56479098121b7d0feb2fed11bec4746b9ae4ae1410601ecb4a954c0b89f937c3"],["microsoft.data.sqlite","10.0.15","10ddeafedfdffa276f26867a400bdd9290a12a667551431ddb1aa9cc9669a79b"],["microsoft.net.illink.tasks","10.0.15","214a4264933e9143fc1c39ba31e37640d03b6b71b4ec834c21d2bc07987f2ed9"],["microsoft.netcore.app.host.win-x64","10.0.15","41d6989224d9e273880072041c0fa7a2d8c92f1cf11e989e8967d3d589a066ad"],["microsoft.netcore.app.runtime.win-x64","10.0.15","7423f58917342b9e4bf276fb164d5726d2c90fe2fe989c552b9e39056256a035"],["microsoft.windowsdesktop.app.runtime.win-x64","10.0.15","a036c174bac57a716e21dedccf96459804e4d8d8c31a08e3a8de649bf7684497"],["sqlite","3.53.4","5641eb58e88429fd73d09fc294bdaa610a6e99099f4141de912a5e4aa6d773ca"],["sqlitepclraw.bundle_e_sqlite3","3.0.5","e325ce61a86bca381fbd35487264481e1c6a39663546fec82035fa661198c2a1"],["sqlitepclraw.config.e_sqlite3","3.0.5","1c3908111a4a14e898839836bea9c4da390edc669b297c404de92422abee3ab1"],["sqlitepclraw.core","3.0.5","7476b4b8e067d88c4cb598a31893b511037b88e05c28d524f4b4433fe9f69048"],["sqlitepclraw.provider.e_sqlite3","3.0.5","10c6d3daac432bb382dda06c35e5f7ffcce3618792141bd91656527f06ef5b25"],["system.security.cryptography.protecteddata","10.0.15","2a1df4f4ea40a3b2baa55d1108923153605d8b8652835d54855af9193dc5bd74"]]
+          wanted=collections.defaultdict(list)
+          for r in rows:
+              if r["path"] not in first_party: wanted[(r["bytes"],r["sha256"])].append(r["path"])
+          matches=collections.defaultdict(list)
+          for name,version,expected in packages:
+              print("PACKAGE",name,version,flush=True)
+              archive=download(f"https://api.nuget.org/v3-flatcontainer/{name}/{version}/{name}.{version}.nupkg",250_000_000)
+              if digest(archive)!=expected: raise ValueError("Archive digest changed: "+name)
+              with zipfile.ZipFile(io.BytesIO(archive)) as z:
+                  sizes={n for n,h in wanted}
+                  for entry in z.infolist():
+                      if entry.is_dir(): continue
+                      path=entry.filename
+                      if pathlib.PurePosixPath(path).name.lower().endswith((".dll",".exe",".pdb")) and entry.file_size in sizes:
+                          key=(entry.file_size,digest(z.read(entry)))
+                          for candidate in wanted.get(key,[]):
+                              if path.lower().endswith("/"+candidate.lower()) or path.lower()==candidate.lower() or (candidate.startswith("mscordaccore_amd64_amd64_") and path.lower().endswith("/mscordaccore.dll")):
+                                  matches[candidate].append([name,version,path])
+                      base=pathlib.PurePosixPath(path).name.lower()
+                      if base.endswith(".nuspec") or any(t in base for t in ("license","notice","copying")):
+                          print("DOCUMENT",name,path,digest(z.read(entry)),flush=True)
+          counts=collections.Counter()
+          missing=[]
+          for r in rows:
+              path=r["path"]
+              if path in first_party: continue
+              choices=matches.get(path,[])
+              if not choices:
+                  missing.append(path);print("UNMATCHED",path,r["sha256"])
+              else:
+                  names=sorted({x[0] for x in choices})
+                  counts["|".join(names)]+=1
+                  print("MATCH",path,json.dumps(choices,separators=(",",":")))
+          print("RECONCILIATION",json.dumps({"expectedThirdPartyFiles":400,"matched":400-len(missing),"firstPartyExcluded":9,"byPackage":counts,"unmatched":missing,"completeSbom":False,"releaseAuthorized":False},sort_keys=True))
+          if missing: raise SystemExit("Unmatched third-party files require investigation")
+          PY
