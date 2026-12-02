@@ -1,0 +1,358 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "crc-practice-manager-469e3a3b9628",
+      "name": "CRC Practice Manager",
+      "version": "469e3a3b9628",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "925398d2b2f169a7b801ee8561d53e80061c9c7f0ec7aab4ae6b0ad916b29869"
+        }
+      ],
+      "properties": [
+        {
+          "name": "crc:hash-scope",
+          "value": "desktop entry-point executable only"
+        },
+        {
+          "name": "crc:source-commit",
+          "value": "469e3a3b9628d21a08e85ed9292dabf810bf789f"
+        },
+        {
+          "name": "crc:local-payload-inventory-sha256",
+          "value": "f34797fd71441ffcf48d88d97389ac4c90e3261e910e3448b1b97e9f66c995aa"
+        },
+        {
+          "name": "crc:status",
+          "value": "incomplete draft; no public release authorization"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "crc:evidence",
+        "value": "owner-reported v2 dependency collector; 11 archive signatures PASS, 9 restore content hashes match; 12 observed components"
+      },
+      {
+        "name": "crc:limitations",
+        "value": "not complete runtime/embedded installer composition; exact per-package hashes retained locally, not supplied in summary; NSIS stub and host provenance open"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/Microsoft.Data.Sqlite.Core@10.0.15",
+      "name": "Microsoft.Data.Sqlite.Core",
+      "version": "10.0.15",
+      "purl": "pkg:nuget/Microsoft.Data.Sqlite.Core@10.0.15",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "runtime dependency; restore hash matched"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/Microsoft.Data.Sqlite@10.0.15",
+      "name": "Microsoft.Data.Sqlite",
+      "version": "10.0.15",
+      "purl": "pkg:nuget/Microsoft.Data.Sqlite@10.0.15",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "runtime dependency; restore hash matched"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/Microsoft.NET.ILLink.Tasks@10.0.15",
+      "name": "Microsoft.NET.ILLink.Tasks",
+      "version": "10.0.15",
+      "purl": "pkg:nuget/Microsoft.NET.ILLink.Tasks@10.0.15",
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "build-tool dependency observed; do not infer redistributed binary"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/Microsoft.NETCore.App.Host.win-x64@10.0.15",
+      "name": "Microsoft.NETCore.App.Host.win-x64",
+      "version": "10.0.15",
+      "purl": "pkg:nuget/Microsoft.NETCore.App.Host.win-x64@10.0.15",
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "installed host pack observed; original archive absent"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "not verified; original archive absent"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/Microsoft.NETCore.App.Runtime.win-x64@10.0.15",
+      "name": "Microsoft.NETCore.App.Runtime.win-x64",
+      "version": "10.0.15",
+      "purl": "pkg:nuget/Microsoft.NETCore.App.Runtime.win-x64@10.0.15",
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "runtime pack; signed archive verified; no restore hash assertion"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/Microsoft.WindowsDesktop.App.Runtime.win-x64@10.0.15",
+      "name": "Microsoft.WindowsDesktop.App.Runtime.win-x64",
+      "version": "10.0.15",
+      "purl": "pkg:nuget/Microsoft.WindowsDesktop.App.Runtime.win-x64@10.0.15",
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "runtime pack; signed archive verified; no restore hash assertion"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/SQLite@3.53.4",
+      "name": "SQLite",
+      "version": "3.53.4",
+      "purl": "pkg:nuget/SQLite@3.53.4",
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "native runtime package; restore hash matched"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/SQLitePCLRaw.bundle_e_sqlite3@3.0.5",
+      "name": "SQLitePCLRaw.bundle_e_sqlite3",
+      "version": "3.0.5",
+      "purl": "pkg:nuget/SQLitePCLRaw.bundle_e_sqlite3@3.0.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "runtime dependency; restore hash matched"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/SQLitePCLRaw.config.e_sqlite3@3.0.5",
+      "name": "SQLitePCLRaw.config.e_sqlite3",
+      "version": "3.0.5",
+      "purl": "pkg:nuget/SQLitePCLRaw.config.e_sqlite3@3.0.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "runtime dependency; restore hash matched"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/SQLitePCLRaw.core@3.0.5",
+      "name": "SQLitePCLRaw.core",
+      "version": "3.0.5",
+      "purl": "pkg:nuget/SQLitePCLRaw.core@3.0.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "runtime dependency; restore hash matched"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/SQLitePCLRaw.provider.e_sqlite3@3.0.5",
+      "name": "SQLitePCLRaw.provider.e_sqlite3",
+      "version": "3.0.5",
+      "purl": "pkg:nuget/SQLitePCLRaw.provider.e_sqlite3@3.0.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "runtime dependency; restore hash matched"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:nuget/System.Security.Cryptography.ProtectedData@10.0.15",
+      "name": "System.Security.Cryptography.ProtectedData",
+      "version": "10.0.15",
+      "purl": "pkg:nuget/System.Security.Cryptography.ProtectedData@10.0.15",
+      "properties": [
+        {
+          "name": "crc:evidence",
+          "value": "restore hash matched; reconcile with runtime assets"
+        },
+        {
+          "name": "crc:owner-reported-package-signature",
+          "value": "PASS"
+        },
+        {
+          "name": "crc:artifact-file-mapping",
+          "value": "not reconciled"
+        }
+      ]
+    }
+  ],
+  "compositions": [
+    {
+      "aggregate": "incomplete",
+      "assemblies": [
+        "crc-practice-manager-469e3a3b9628"
+      ]
+    }
+  ]
+}
