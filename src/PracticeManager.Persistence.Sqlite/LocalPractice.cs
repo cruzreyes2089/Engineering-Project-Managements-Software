@@ -792,7 +792,7 @@ public sealed partial class LocalPractice
  {
   var actor=userId;var generation=sessionGeneration;
   if(!CanTestAccountingConnection())throw new UnauthorizedAccessException("Accounting connection diagnostic requires the accounting test permission.");
-  var result=await new ManagerDesktopProbe().TestAsync(endpoint,secret,cancellationToken);
+  var result=await CreateAccountingProbe().TestAsync(endpoint,secret,cancellationToken);
   if(userId!=actor||sessionGeneration!=generation||!CanTestAccountingConnection())throw new UnauthorizedAccessException("Accounting diagnostic session ended.");
   return result;
  }
