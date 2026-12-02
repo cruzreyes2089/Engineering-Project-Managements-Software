@@ -1,0 +1,92 @@
+{
+  "sourceCommit": "469e3a3b9628d21a08e85ed9292dabf810bf789f",
+  "sourceTree": "39d8d0a0fdf2532da6a34c2357bb3caa1111aa09",
+  "sdk": "10.0.404",
+  "hostedRun": 46808938196,
+  "hostedJob": 143213959962,
+  "localInventorySha256": "f34797fd71441ffcf48d88d97389ac4c90e3261e910e3448b1b97e9f66c995aa",
+  "hostedInventorySha256": "36fdb16fc04ba12f29c9d2c1482e90f7bf0d88c6a41532dda85831d52396097f",
+  "matchingEntries": 403,
+  "differentEntries": [
+    {
+      "path": "CRC.PracticeManager.dll",
+      "local": {
+        "path": "CRC.PracticeManager.dll",
+        "bytes": 735232,
+        "sha256": "5130359affb13e3a8989c22d349c668e29dd1a9755196cec3eee4bcfaee6b591"
+      },
+      "hosted": {
+        "path": "CRC.PracticeManager.dll",
+        "bytes": 735232,
+        "sha256": "6083a1ad3c6c00cd318d1d32ccb3b83381ef1a59063b7b04e1e5585b8767eab7"
+      }
+    },
+    {
+      "path": "CRC.PracticeManager.pdb",
+      "local": {
+        "path": "CRC.PracticeManager.pdb",
+        "bytes": 161512,
+        "sha256": "d86dd96b67c0d737e15c7535765449f5460299e2539b2f7e6d9b5eef4ad87d7b"
+      },
+      "hosted": {
+        "path": "CRC.PracticeManager.pdb",
+        "bytes": 161540,
+        "sha256": "0b22374e8c83366d8c318141fe1fa9eb2468950ca1ec243a1d42372bad50294e"
+      }
+    },
+    {
+      "path": "PracticeManager.Core.dll",
+      "local": {
+        "path": "PracticeManager.Core.dll",
+        "bytes": 774656,
+        "sha256": "6c83d4dc54f00e302a4abb3b04e42326f36bf66a3d0ae9a3efac42a4a7ce0058"
+      },
+      "hosted": {
+        "path": "PracticeManager.Core.dll",
+        "bytes": 774656,
+        "sha256": "b0ee84c299da34c800dd7d61cc6d926ac182bab247db3bdb702ec11d304f34e8"
+      }
+    },
+    {
+      "path": "PracticeManager.Core.pdb",
+      "local": {
+        "path": "PracticeManager.Core.pdb",
+        "bytes": 144980,
+        "sha256": "8f113edd1d2599b80db26c9cc91784bcee2d84cbb9903cd52dead980267c38a8"
+      },
+      "hosted": {
+        "path": "PracticeManager.Core.pdb",
+        "bytes": 145004,
+        "sha256": "cd32403f5fa6ac9faec6ab833cf04fccd225efcbbc5e540595fcaada5af9f674"
+      }
+    },
+    {
+      "path": "PracticeManager.Persistence.Sqlite.dll",
+      "local": {
+        "path": "PracticeManager.Persistence.Sqlite.dll",
+        "bytes": 1684480,
+        "sha256": "57d5381ee1a8b67e2981b582167d42b81e93b94a007ef98300d8d8dc7bbdc8f5"
+      },
+      "hosted": {
+        "path": "PracticeManager.Persistence.Sqlite.dll",
+        "bytes": 1684992,
+        "sha256": "2c0802db39369c59482ded76e75af05b6e07e13ed858286de32c7e6f193d6f04"
+      }
+    },
+    {
+      "path": "PracticeManager.Persistence.Sqlite.pdb",
+      "local": {
+        "path": "PracticeManager.Persistence.Sqlite.pdb",
+        "bytes": 522980,
+        "sha256": "777dccbfe320bb38faf8fd3402e8a4bbf95b3f1c8ba8459bad221a25576cc158"
+      },
+      "hosted": {
+        "path": "PracticeManager.Persistence.Sqlite.pdb",
+        "bytes": 523008,
+        "sha256": "e384b100631e1cecb83745bc9edc120f3b86b72f35e62f1450469f0192b013a1"
+      }
+    }
+  ],
+  "exactArtifactProvenance": false,
+  "releaseAuthorized": false
+}
