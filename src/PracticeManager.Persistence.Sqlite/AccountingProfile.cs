@@ -12,7 +12,12 @@ public sealed partial class LocalPractice
  // command-line switches, persisted data, or network responses. Normal startup
  // always uses Windows package and connected-peer verification.
  internal Func<ManagerDesktopEndpoint.Resolution>? SyntheticAccountingEndpointForFixture { private get; set; }
- private ManagerDesktopEndpoint.Resolution ResolveInstalledManager()=>SyntheticAccountingEndpointForFixture?.Invoke()??ManagerDesktopEndpoint.Discover();
+ private Task<ManagerDesktopEndpoint.Resolution> ResolveInstalledManagerAsync(StoredProfile profile,string key,Guid? marker,CancellationToken ct)
+ {
+  if(SyntheticAccountingEndpointForFixture!=null)return Task.FromResult(SyntheticAccountingEndpointForFixture());
+  return ManagerDesktopEndpoint.ResolveBusinessAsync(ManagerDesktopEndpoint.DiscoverCandidates(),profile.Endpoint,marker,
+   (endpoint,token)=>CreateAccountingProbe().FindMarkerAsync(endpoint,key,BusinessMarker.TestName,token),ct);
+ }
  private ManagerDesktopProbe CreateAccountingProbe()=>new(UsesInstalledReadOnlyAccounting&&SyntheticAccountingEndpointForFixture==null);
  private sealed record StoredProfile(string Endpoint,byte[] ProtectedValue,string LastSuccessUtc,string Revision);
  private static StoredProfile? ReadProfile(SqliteConnection c,SqliteTransaction t,long actor)
@@ -87,14 +92,14 @@ public sealed partial class LocalPractice
   try{
    var probe=CreateAccountingProbe();
    var endpoint=profile.Endpoint;
+   var key=Encoding.UTF8.GetString(clear);
    if(UsesInstalledReadOnlyAccounting){
-    var resolved=ResolveInstalledManager();
+    var resolved=await ResolveInstalledManagerAsync(profile,key,marker,ct);
     if(resolved.Endpoint==null)return new(resolved.Outcome);
     endpoint=resolved.Endpoint;
    }
    // The original endpoint remains the DPAPI entropy context and the profile
    // revision remains unchanged. Discovery is a transport choice, not a new credential.
-   var key=Encoding.UTF8.GetString(clear);
    if(marker.HasValue){var verified=await VerifyMarkerAtAsync(endpoint,key,marker.Value,ct,probe);if(!verified.Success)return verified;}
    result=readAccounts?await probe.ReadAccountsAsync(endpoint,key,ct):resource is AccountingDiscoveryResource target?await probe.InspectResourceAsync(endpoint,key,target,ct):customerSkip is int offset?await probe.ReadCustomerPageAsync(endpoint,key,offset,ct):inspect?await probe.InspectCustomersAsync(endpoint,key,ct):await probe.TestAsync(endpoint,key,ct);
    if((requireStableMarker||verifyMarkerAfterRead||installedDataRead||UsesInstalledReadOnlyAccounting)&&marker.HasValue&&result.Success){var after=await VerifyMarkerAtAsync(endpoint,key,marker.Value,ct,probe);if(!after.Success)return after;}
