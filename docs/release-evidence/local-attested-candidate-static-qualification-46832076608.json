@@ -1,0 +1,75 @@
+{
+  "format": "CRC-Prospective-Candidate-Local-Qualification-v1",
+  "sourceCommit": "469e3a3b9628d21a08e85ed9292dabf810bf789f",
+  "hostedWorkflowCommit": "563ac7eceb949afe81f4545d3f2f7ec8ac01b212",
+  "hostedRun": 46832076608,
+  "hostedJob": 143291383122,
+  "hostedAttestationId": 75063566,
+  "localTranscriptSha256": "97fdc552ae984992f286c181b10a78a731919488222de80addaa3ed73ce47273",
+  "localReportedBuild": {
+    "sourceCommit": "469e3a3b9628d21a08e85ed9292dabf810bf789f",
+    "sdk": "10.0.404",
+    "runtime": "10.0.15",
+    "nsis": "v3.13",
+    "nsisArchive": "ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8",
+    "nsisCompiler": "4ec390d0f96f9728507fbc2f4e91311dd90bfc6c8ddfe2159357b3651ae151c0",
+    "inventory": "1849016ff73e0259883add8e02657cfddacb181046d745bbed4f5b2f6e722569",
+    "desktop": "925398d2b2f169a7b801ee8561d53e80061c9c7f0ec7aab4ae6b0ad916b29869",
+    "coordinator": "57266563d5e2879b66fcd6961b7b3470d6358cfba30ffc789e8f98091382931a",
+    "setup": "1e9780c727512570a6bd00a8b417d4423ffe99a2be4767d2a5b5902f905fa8e4",
+    "compression": "zlib",
+    "releaseAuthorized": false
+  },
+  "hostedReportMatchesLocalReport": true,
+  "localReportedScan": {
+    "format": "CRC-Final-Package-Static-Observation-v1",
+    "sourceCommit": "469e3a3b9628d21a08e85ed9292dabf810bf789f",
+    "artifacts": {
+      "packageSha256": "1e9780c727512570a6bd00a8b417d4423ffe99a2be4767d2a5b5902f905fa8e4",
+      "coordinatorSha256": "57266563d5e2879b66fcd6961b7b3470d6358cfba30ffc789e8f98091382931a",
+      "uninstallerSha256": "57266563d5e2879b66fcd6961b7b3470d6358cfba30ffc789e8f98091382931a",
+      "desktopSha256": "925398d2b2f169a7b801ee8561d53e80061c9c7f0ec7aab4ae6b0ad916b29869",
+      "inventorySha256": "1849016ff73e0259883add8e02657cfddacb181046d745bbed4f5b2f6e722569"
+    },
+    "antivirusEnabled": true,
+    "serviceEnabled": true,
+    "realTimeProtectionEnabled": true,
+    "engineVersion": "1.1.26100.4",
+    "definitionVersion": "1.463.566.0",
+    "definitionsAgeHours": 8,
+    "scanCompleted": true,
+    "bytesUnchanged": true,
+    "detections": 0,
+    "remediations": 0,
+    "signatures": {
+      "packageSha256": {
+        "status": "NotSigned",
+        "publisherSha256": null
+      },
+      "coordinatorSha256": {
+        "status": "NotSigned",
+        "publisherSha256": null
+      },
+      "uninstallerSha256": {
+        "status": "NotSigned",
+        "publisherSha256": null
+      },
+      "desktopSha256": {
+        "status": "NotSigned",
+        "publisherSha256": null
+      }
+    },
+    "securityControlsUnchangedIndependentlyVerified": false,
+    "expectedRecordAuthenticityVerified": false,
+    "releaseAuthorized": false
+  },
+  "localReportedPayloadFiles": 409,
+  "localReportedPayloadBytes": 152669525,
+  "localReportedTamperProtection": true,
+  "reviewedBy": "assistant review of owner-supplied transcript and GitHub job logs",
+  "cryptographicAttestationVerifiedAgainstLocalFile": false,
+  "physicalAcceptance": false,
+  "independentSecurityApproval": false,
+  "redistributionApproved": false,
+  "releaseAuthorized": false
+}
