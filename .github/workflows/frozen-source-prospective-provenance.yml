@@ -1,0 +1,83 @@
+name: Frozen-source prospective release provenance
+on:
+  push:
+    branches: [release-evidence/469e3a3b9628]
+    paths: ['.github/workflows/frozen-source-prospective-provenance.yml']
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  build-and-attest:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '469e3a3b9628d21a08e85ed9292dabf810bf789f'
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.404'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Build frozen source with pinned upstream NSIS; no product execution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-StrictMode -Version Latest
+          $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
+          $ProgressPreference='SilentlyContinue'
+          function Hash([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
+          $archive=Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          $toolroot=Join-Path $env:RUNNER_TEMP 'crc-nsis-3.13'
+          Invoke-WebRequest -Uri 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' -OutFile $archive
+          if ((Hash $archive) -cne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { throw 'NSIS upstream ZIP digest mismatch; no execution' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $toolroot
+          $compilers=@(Get-ChildItem -LiteralPath $toolroot -Filter makensis.exe -File -Recurse | Where-Object { Test-Path -LiteralPath (Join-Path $_.Directory.FullName 'Stubs') -PathType Container })
+          if ($compilers.Count -ne 1) { throw 'Expected one root NSIS compiler' }
+          $compiler=$compilers[0].FullName
+          $nsis=$compilers[0].Directory.FullName
+          if ((Hash $compiler) -cne '4ec390d0f96f9728507fbc2f4e91311dd90bfc6c8ddfe2159357b3651ae151c0') { throw 'Official compiler differs from previously recorded 3.13 compiler; review before continuing' }
+          $version=(& $compiler /VERSION | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^v?3\.13$') { throw 'Unexpected NSIS version' }
+          Write-Host "NSIS VERSION $version"
+          Write-Host "NSIS COMPILER $(Hash $compiler)"
+          Get-ChildItem -LiteralPath (Join-Path $nsis 'Stubs') -File | ForEach-Object { Write-Host "NSIS STUB $($_.Name) $(Hash $_.FullName)" }
+          $notices=@(Get-ChildItem -LiteralPath $nsis -File | Where-Object { $_.Name -like 'COPYING*' })
+          if ($notices.Count -ne 1) { throw 'Expected one NSIS COPYING notice' }
+          Write-Host "NSIS NOTICE $(Hash $notices[0].FullName)"
+          if ((Hash $notices[0].FullName) -cne '388357c1215ff403c5ebde3a5ecd273e68f8b79a579996775245d1ee65442aba') { throw 'NSIS notice differs from reviewed evidence' }
+          Set-Location (Join-Path $env:GITHUB_WORKSPACE 'candidate')
+          $root=(Get-Location).Path
+          if ((& git rev-parse HEAD | Out-String).Trim() -cne '469e3a3b9628d21a08e85ed9292dabf810bf789f') { throw 'Unexpected source revision' }
+          if ((& dotnet --version | Out-String).Trim() -cne '10.0.404') { throw 'Unexpected SDK' }
+          $env:SOURCE_DATE_EPOCH=(& git show -s --format=%ct HEAD | Out-String).Trim()
+          $stage=(New-Item -ItemType Directory -Path 'artifacts/installer-held').FullName
+          $payload=Join-Path $root 'artifacts/win-x64'
+          $coordinator=Join-Path $stage 'coordinator'
+          $common=@('-c','Release','-r','win-x64','--self-contained','true','-p:ContinuousIntegrationBuild=true','-p:Deterministic=true',"-p:PathMap=$root=/_/",'-p:RuntimeFrameworkVersion=10.0.15')
+          & dotnet publish src/PracticeManager.Desktop/PracticeManager.Desktop.csproj @common -o $payload
+          if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
+          & dotnet publish src/PracticeManager.InstallerCoordinator/PracticeManager.InstallerCoordinator.csproj @common -p:IsPublishable=true -p:UseAppHost=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o $coordinator
+          if ($LASTEXITCODE -ne 0) { throw 'Coordinator publish failed' }
+          & ./tools/security/Inventory-DevelopmentBuild.ps1 -RetainForHeldInstaller
+          if ((Hash (Join-Path $stage 'inventory.json')) -cne '1849016ff73e0259883add8e02657cfddacb181046d745bbed4f5b2f6e722569') { throw 'Desktop inventory differs from normalized build' }
+          if ((Hash (Join-Path $coordinator 'CRC.InstallerCoordinator.exe')) -cne '57266563d5e2879b66fcd6961b7b3470d6358cfba30ffc789e8f98091382931a') { throw 'Coordinator differs from verified build' }
+          $source=Join-Path $root 'tools/release/nsis/CRC-Practice-Manager.nsi'
+          & $compiler /NOCONFIG /V2 '/XSetCompressor zlib' '/XSetDateSave off' "/DCRC_PAYLOAD_ROOT=$payload" "/DCRC_STAGE_ROOT=$stage" $source
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction-only compilation failed' }
+          $result=[ordered]@{sourceCommit='469e3a3b9628d21a08e85ed9292dabf810bf789f';sdk='10.0.404';runtime='10.0.15';nsis=$version;nsisArchive=(Hash $archive);nsisCompiler=(Hash $compiler);inventory=(Hash (Join-Path $stage 'inventory.json'));desktop=(Hash (Join-Path $payload 'CRC.PracticeManager.exe'));coordinator=(Hash (Join-Path $coordinator 'CRC.InstallerCoordinator.exe'));setup=(Hash (Join-Path $stage 'CRC-Practice-Manager-Setup.exe'));compression='zlib';releaseAuthorized=$false}
+          Write-Host ('PROSPECTIVE BUILD '+(ConvertTo-Json $result -Compress))
+      - name: Attest exact built file digests; do not upload binaries
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: |
+            candidate/artifacts/win-x64/CRC.PracticeManager.exe
+            candidate/artifacts/installer-held/inventory.json
+            candidate/artifacts/installer-held/coordinator/CRC.InstallerCoordinator.exe
+            candidate/artifacts/installer-held/CRC-Practice-Manager-Setup.exe
+          create-storage-record: false
+          push-to-registry: false
