@@ -45,9 +45,27 @@
       "project folder access"
     ]
   },
-  "isolatedRecovery": "pending",
+  "isolatedRecovery": {
+    "passed": 1,
+    "total": 1,
+    "source": "owner-supplied screenshot of application result",
+    "clients": 1,
+    "projects": 1,
+    "activeDatabaseUnchangedReportedByApp": true,
+    "companySettingsBundleVerifiedReportedByApp": true,
+    "separateRestoredDatabaseCreatedReportedByApp": true,
+    "sourceBackupCreatedBeforeUninstall": true,
+    "activeDatabaseReplacementTested": false,
+    "externalProjectAndAdministrativeFileRecoveryTested": false
+  },
   "privateSyntheticTestingOnly": true,
   "publicReleaseAuthorized": false,
   "independentSecurityApproval": false,
-  "redistributionApproved": false
+  "redistributionApproved": false,
+  "physicalChecklist": {
+    "passed": 22,
+    "total": 22,
+    "scope": "exact candidate; synthetic local lifecycle; owner-reported",
+    "complete": true
+  }
 }
