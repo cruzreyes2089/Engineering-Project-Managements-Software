@@ -1,0 +1,31 @@
+name: Frozen coordinator binary reconciliation
+on:
+  push:
+    branches: [release-evidence/469e3a3b9628]
+    paths: ['.github/workflows/frozen-coordinator-binary-reconciliation.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Compare three coordinator-only binary variants to verified official archives
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, io, json, urllib.request, zipfile
+          packages=[["microsoft.netcore.app.runtime.win-x64","10.0.15","7423f58917342b9e4bf276fb164d5726d2c90fe2fe989c552b9e39056256a035","WindowsBase.dll",16168,"79d27fe8e5f0b9eef211809d683141a7fbe1af2d920ca7e37456e9870856821e"],["sqlitepclraw.provider.e_sqlite3","3.0.5","10c6d3daac432bb382dda06c35e5f7ffcce3618792141bd91656527f06ef5b25","SQLitePCLRaw.provider.e_sqlite3.dll",36864,"1d4cb69b3aaf6a9cf40dfe179cc16dd678f12bc024b212d4297654e0a29e220d"],["system.security.cryptography.protecteddata","10.0.15","2a1df4f4ea40a3b2baa55d1108923153605d8b8652835d54855af9193dc5bd74","System.Security.Cryptography.ProtectedData.dll",39760,"15ccf395fa333502dedb81e4906345b18f1f620b23800a89038e6c75dce5568d"]]
+          def digest(b): return hashlib.sha256(b).hexdigest()
+          for name, version, archive_hash, filename, size, file_hash in packages:
+              url=f"https://api.nuget.org/v3-flatcontainer/{name}/{version}/{name}.{version}.nupkg"
+              with urllib.request.urlopen(url,timeout=90) as response:
+                  archive=response.read(250000001)
+              if len(archive)>250000000 or digest(archive)!=archive_hash:
+                  raise ValueError("Package hash mismatch: "+name)
+              with zipfile.ZipFile(io.BytesIO(archive)) as z:
+                  matched=[i.filename for i in z.infolist() if i.filename.lower().endswith("/"+filename.lower()) and i.file_size==size and digest(z.read(i))==file_hash]
+              if not matched: raise ValueError("No exact archive entry: "+filename)
+              print("MATCH",filename,json.dumps(matched),file_hash,flush=True)
+          print("PASS 3 additional coordinator archive entries; first-party and outer executable provenance not established")
+          PY
