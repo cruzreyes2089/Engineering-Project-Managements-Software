@@ -1,0 +1,98 @@
+name: Exact candidate redistribution notice collection
+on:
+  push:
+    branches: [release-evidence/469e3a3b9628]
+    paths: ['.github/workflows/exact-candidate-notice-collection.yml']
+permissions:
+  contents: read
+jobs:
+  notices:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: cde9dd0d86895b7ecf897878ced00b534a98c90e
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Collect exact upstream license evidence without building or executing product
+        shell: pwsh
+        run: |
+          @'
+          import hashlib, io, json, pathlib, shutil, urllib.request, zipfile
+          import xml.etree.ElementTree as ET
+          root = pathlib.Path("notice-evidence")
+          root.mkdir()
+          bom = json.loads(pathlib.Path("docs/release-evidence/component-evidence-bom-469e3a3b9628.json").read_text(encoding="utf-8"))
+          assert bom["sourceCommit"] == "469e3a3b9628d21a08e85ed9292dabf810bf789f"
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+          def download(url, limit=160_000_000):
+              with urllib.request.urlopen(url, timeout=120) as response:
+                  data = response.read(limit + 1)
+              if len(data) > limit:
+                  raise ValueError("Download exceeds limit")
+              return data
+          def exact(data, expected):
+              if digest(data) != expected:
+                  raise ValueError("Archive or notice digest mismatch")
+              return data
+          def notice_name(name):
+              base = name.rsplit("/", 1)[-1].lower()
+              return base in ("license", "licence", "copying", "notice", "thirdpartynotices", "third-party-notices") or (base.startswith(("license", "licence", "copying", "notice", "thirdparty", "third-party")) and base.endswith((".txt", ".md", ".html", ".htm")))
+          def copy_notice(folder, z, info, index):
+              if info.file_size > 4_000_000:
+                  raise ValueError("Unexpected notice size")
+              data = z.read(info)
+              data.decode("utf-8-sig")
+              target = folder / (str(index) + "-" + info.filename.rsplit("/", 1)[-1])
+              target.write_bytes(data)
+              return {"archiveEntry": info.filename, "file": str(target.relative_to(root)), "sha256": digest(data)}
+          records = []
+          for package in bom["packages"]:
+              name, version = package["name"], package["version"]
+              url = f"https://api.nuget.org/v3-flatcontainer/{name}/{version}/{name}.{version}.nupkg"
+              data = exact(download(url), package["packageSha256"])
+              folder = root / (name + "-" + version)
+              folder.mkdir()
+              with zipfile.ZipFile(io.BytesIO(data)) as z:
+                  for notice in package["embeddedNotices"]:
+                      exact(z.read(notice["path"]), notice["sha256"])
+                  nuspecs = [i for i in z.infolist() if i.filename.lower().endswith(".nuspec") and "/" not in i.filename]
+                  assert len(nuspecs) == 1
+                  raw = z.read(nuspecs[0])
+                  (folder / "package.nuspec").write_bytes(raw)
+                  metadata = ET.fromstring(raw)
+                  fields = {}
+                  for element in metadata.iter():
+                      tag = element.tag.rsplit("}",1)[-1]
+                      if tag in ("id","version","license","licenseUrl","copyright","repository","authors"):
+                          fields[tag] = {"text": element.text, "attributes": element.attrib}
+                  notices = [copy_notice(folder,z,i,n) for n,i in enumerate(z.infolist()) if not i.is_dir() and notice_name(i.filename)]
+                  records.append({"name":name,"version":version,"archiveSha256":digest(data),"metadata":fields,"notices":notices,"requiresAdditionalLicenseReview":True})
+              print("VERIFIED ARCHIVE",name,version,"NOTICE FILES",len(notices))
+          transport = exact(download("https://community.chocolatey.org/api/v2/package/nsis.portable/3.13.0",20_000_000),"c3597a5bbb40521bad9e762b3175b8bcde4768fb8a51376471a3d8293a2e86f2")
+          with zipfile.ZipFile(io.BytesIO(transport)) as z:
+              inner = exact(z.read("tools/nsis-3.13.zip"),"ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8")
+          folder = root / "nsis-3.13"
+          folder.mkdir()
+          with zipfile.ZipFile(io.BytesIO(inner)) as z:
+              candidates = [i for i in z.infolist() if i.filename.rsplit("/",1)[-1].upper().startswith("COPYING") and not i.is_dir()]
+              matching = [i for i in candidates if digest(z.read(i)) == "388357c1215ff403c5ebde3a5ecd273e68f8b79a579996775245d1ee65442aba"]
+              assert len(matching) == 1
+              (folder / "COPYING.txt").write_bytes(z.read(matching[0]))
+          shutil.copyfile("LICENSE", root / "CRC-FIRST-PARTY-LICENSE.txt")
+          manifest = {"format":"CRC-Notice-Collection-v1","sourceCommit":bom["sourceCommit"],"candidateInventory":"1849016ff73e0259883add8e02657cfddacb181046d745bbed4f5b2f6e722569","candidateSetup":"1e9780c727512570a6bd00a8b417d4423ffe99a2be4767d2a5b5902f905fa8e4","packages":records,"nsisCopyingSha256":"388357c1215ff403c5ebde3a5ecd273e68f8b79a579996775245d1ee65442aba","completeLegalNotices":False,"redistributionApproved":False,"releaseAuthorized":False,"remaining":["Resolve licenses with no embedded text using exact upstream source revision","Retain applicable Microsoft .NET Library and Windows SDK terms and verify redistribution eligibility","Review NSIS compiled stub and any additional notices","Counsel review and recipient assent"]}
+          (root / "manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
+          print("NOTICE COLLECTION COMPLETE; NOT LICENSE APPROVAL")
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Notice collection failed; do not publish' }
+      - name: Retain text-only evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: crc-redistribution-notice-evidence
+          path: notice-evidence/
+          if-no-files-found: error
+          retention-days: 30
