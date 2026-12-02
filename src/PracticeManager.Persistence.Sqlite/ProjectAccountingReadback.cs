@@ -47,7 +47,11 @@ public sealed partial class LocalPractice
   try{clear=ProtectedData.Unprotect(profile.ProtectedValue,Context(actor,profile.Endpoint),DataProtectionScope.CurrentUser);}
   catch(CryptographicException){return new("CredentialUnavailable");}
   CollectionPreview observation;
-  try{observation=await new ManagerDesktopProbe().ReadLinkedBusinessInvoicesAsync(profile.Endpoint,Encoding.UTF8.GetString(clear),marker.Value,business,ct);}
+  try{
+   var resolved=ManagerDesktopEndpoint.Discover();
+   if(resolved.Endpoint==null)return new(resolved.Outcome);
+   observation=await new ManagerDesktopProbe(true).ReadLinkedBusinessInvoicesAsync(resolved.Endpoint,Encoding.UTF8.GetString(clear),marker.Value,business,ct);
+  }
   finally{CryptographicOperations.ZeroMemory(clear);}
   using var read=Open();using var tx=read.BeginTransaction();
   if(sessionGeneration!=generation||RequireProjectAccounting(read,tx)!=actor)throw new UnauthorizedAccessException();
