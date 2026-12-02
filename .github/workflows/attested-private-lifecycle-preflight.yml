@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: '64e4f03a1e01cb3e6088979bb8713417b589d0fa'
+          ref: 'edc2c7136aa697e8d25609fd661649947bd1c392'
           persist-credentials: false
       - name: Parse exact owner and recipient scripts without executing them
         shell: pwsh
