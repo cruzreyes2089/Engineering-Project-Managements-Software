@@ -61,7 +61,18 @@ internal sealed class ProjectReportsPage:UserControl
    finance.Text="Checking Manager invoices...\n\n"+localCosts;
    try{
     var overview=await service.ReadProjectFinancialOverviewAsync(filter.Project,filter.Start,filter.End,cts.Token);
-    if(!cts.IsCancellationRequested&&reportGeneration==generation){finance.Text=FormatOverview(overview);status.Text="Project financial overview generated.";}
+    if(!cts.IsCancellationRequested&&reportGeneration==generation){
+     finance.Text=FormatOverview(overview);
+     status.Text=overview.Accounting.Outcome switch{
+      "ObservedForReview"=>"Project financial overview generated.",
+      "ManagerNotRunningOrUnverified"=>"Open the supported Manager.io Desktop application and view the report again. Local costs are shown.",
+      "ManagerEndpointAmbiguous"=>"Multiple possible Manager.io endpoints. Close other instances and view the report again.",
+      "ManagerDiscoveryUnavailable"=>"Manager.io endpoint could not be verified. Local costs are shown.",
+      "ConnectionFailed"=>"Manager.io connection interrupted or unavailable. Local costs are shown.",
+      "Unauthorized"=>"Manager.io refused the saved credentials. Review the accounting connection.",
+      _=>"Accounting totals unavailable. See accounting status below."
+     };
+    }
    }catch(OperationCanceledException){}
    catch(UnauthorizedAccessException){if(reportGeneration==generation){finance.Text="";status.Text="Access denied.";}}
    catch(Exception){if(reportGeneration==generation){finance.Text="Manager report unavailable.\n\n"+localCosts;status.Text="Manager report unavailable; showing local project costs only.";}}
