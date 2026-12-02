@@ -86,7 +86,7 @@ internal sealed class AccountingConnectionWindow : Window
     private void RefreshProfile(bool fillEndpoint)
     {
         var p=service.ReadAccountingProfile();
-        profileStatus.Text=p==null?"No saved connection.":$"Saved endpoint: {p.Endpoint}\nLast successful test (local): {LocalTimestampConverter.Display(p.LastSuccessUtc)}";
+        profileStatus.Text=p==null?"No saved connection.":(service.UsesInstalledReadOnlyAccounting?$"Original endpoint (credential binding): {p.Endpoint}\nManager port is detected automatically on saved reads.":$"Saved endpoint: {p.Endpoint}")+$"\nLast successful test (local): {LocalTimestampConverter.Display(p.LastSuccessUtc)}";
         if(fillEndpoint&&p!=null)endpoint.Text=p.Endpoint;
         save.IsEnabled=service.CanManageAccountingConnection();
         remove.IsEnabled=p!=null&&service.CanManageAccountingConnection();
@@ -132,6 +132,9 @@ internal sealed class AccountingConnectionWindow : Window
                 "Connected"=>$"API CONNECTION SUCCESSFUL — HTTP {r.StatusCode}. No Manager records changed."+(mode=="save"?" Connection saved.":""),
                 "CredentialUnavailable"=>"Windows credential protection unavailable. Re-enter and save the connection under your Windows account.",
                 "NotConfigured"=>"No saved connection.",
+                "ManagerNotRunningOrUnverified"=>"Open the supported Manager.io Desktop package in this Windows session, then retry. No secret was sent to an unverified listener.",
+                "ManagerEndpointAmbiguous"=>"More than one possible Manager endpoint. Close other Manager instances and retry.",
+                "ManagerDiscoveryUnavailable"=>"Windows could not verify the Manager endpoint. No automatic connection attempted.",
                 "ProfileChanged"=>"Connection changed during testing. Reopen the dialog and try again.",
                 "MarkerMissing"=>"Enrolled marker missing. Connection not accepted.",
                 "MarkerMismatch"=>"Enrolled marker UUID differs. Connection not accepted.",
