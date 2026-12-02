@@ -1,0 +1,53 @@
+{
+  "format": "CRC-Private-Physical-Lifecycle-Observation-v1",
+  "sourceCommit": "469e3a3b9628d21a08e85ed9292dabf810bf789f",
+  "hostedRun": 46832076608,
+  "packageSha256": "1e9780c727512570a6bd00a8b417d4423ffe99a2be4767d2a5b5902f905fa8e4",
+  "evidenceType": "owner-reported synthetic physical acceptance; not independently witnessed",
+  "installation": {
+    "passed": 8,
+    "total": 8,
+    "checks": [
+      "installer",
+      "installed apps",
+      "start menu",
+      "company",
+      "client and project",
+      "time entry",
+      "backup",
+      "restart persistence"
+    ]
+  },
+  "removal": {
+    "passed": 6,
+    "total": 6,
+    "checks": [
+      "uninstall",
+      "registration removed",
+      "shortcut removed",
+      "closed database SHA-256 comparison reported equal",
+      "project directory exists",
+      "three database copies and associated workflow files remain"
+    ],
+    "projectFileContentHashesVerified": false,
+    "backupFileContentHashesVerified": false
+  },
+  "reinstall": {
+    "passed": 7,
+    "total": 7,
+    "checks": [
+      "reinstall",
+      "registration",
+      "existing company",
+      "client and project",
+      "2.5 hours",
+      "backup records",
+      "project folder access"
+    ]
+  },
+  "isolatedRecovery": "pending",
+  "privateSyntheticTestingOnly": true,
+  "publicReleaseAuthorized": false,
+  "independentSecurityApproval": false,
+  "redistributionApproved": false
+}
