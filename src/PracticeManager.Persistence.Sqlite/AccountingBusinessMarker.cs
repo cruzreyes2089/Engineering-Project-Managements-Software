@@ -41,11 +41,11 @@ public sealed partial class LocalPractice
   try{
    var endpoint=profile.Endpoint;
    if(UsesInstalledReadOnlyAccounting){
-    var resolved=ManagerDesktopEndpoint.Discover();
+    var resolved=ResolveInstalledManager();
     if(resolved.Endpoint==null)return new(resolved.Outcome);
     endpoint=resolved.Endpoint;
    }
-   r=await new ManagerDesktopProbe(UsesInstalledReadOnlyAccounting).FindMarkerAsync(endpoint,Encoding.UTF8.GetString(clear),BusinessMarker.TestName,ct);
+   r=await CreateAccountingProbe().FindMarkerAsync(endpoint,Encoding.UTF8.GetString(clear),BusinessMarker.TestName,ct);
   }
   finally{CryptographicOperations.ZeroMemory(clear);}
   using var write=Open();using var tx=write.BeginTransaction(deferred:false);
