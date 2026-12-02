@@ -34,18 +34,26 @@ jobs:
           $archive=Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
           $toolroot=Join-Path $env:RUNNER_TEMP 'crc-nsis-3.13'
           $expectedArchive='ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
-          $verified=$false
-          foreach ($mirror in @('cfhcable','master','netix')) {
-            $url="https://$mirror.dl.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+          # Transport the publisher's exact ZIP via the embedded portable package.
+          # Never install Chocolatey packages or execute their scripts.
+          $container=Join-Path $env:RUNNER_TEMP 'nsis.portable.3.13.0.nupkg'
+          Invoke-WebRequest -Uri 'https://community.chocolatey.org/api/v2/package/nsis.portable/3.13.0' -OutFile $container -TimeoutSec 90
+          if ((Get-Item -LiteralPath $container).Length -gt 20000000) { throw 'Unexpected transport archive size' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip=[IO.Compression.ZipFile]::OpenRead($container)
+          try {
+            $entries=@($zip.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq 'tools/nsis-3.13.zip' })
+            if ($entries.Count -ne 1 -or $entries[0].Length -gt 10000000) { throw 'Expected one bounded embedded publisher ZIP' }
+            $in=$entries[0].Open()
             try {
-              if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
-              Invoke-WebRequest -Uri $url -OutFile $archive -TimeoutSec 60
-              $observed=Hash $archive
-              Write-Host "NSIS ARCHIVE MIRROR $mirror SHA256 $observed BYTES $((Get-Item -LiteralPath $archive).Length)"
-              if ($observed -ceq $expectedArchive) { $verified=$true; break }
-            } catch { Write-Host "NSIS MIRROR $mirror download failed: $($_.Exception.Message)" }
-          }
-          if (!$verified) { throw 'No official mirror supplied the pinned NSIS ZIP; stop without execution' }
+              $out=[IO.File]::Open($archive,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+              try { $in.CopyTo($out) } finally { $out.Dispose() }
+            } finally { $in.Dispose() }
+          } finally { $zip.Dispose() }
+          $observed=Hash $archive
+          Write-Host "NSIS TRANSPORT CONTAINER SHA256 $(Hash $container)"
+          Write-Host "NSIS PUBLISHER ZIP SHA256 $observed"
+          if ($observed -cne $expectedArchive) { throw 'Publisher ZIP digest mismatch; no extraction or execution' }
           Expand-Archive -LiteralPath $archive -DestinationPath $toolroot
           $compilers=@(Get-ChildItem -LiteralPath $toolroot -Filter makensis.exe -File -Recurse | Where-Object { Test-Path -LiteralPath (Join-Path $_.Directory.FullName 'Stubs') -PathType Container })
           if ($compilers.Count -ne 1) { throw 'Expected one root NSIS compiler' }
