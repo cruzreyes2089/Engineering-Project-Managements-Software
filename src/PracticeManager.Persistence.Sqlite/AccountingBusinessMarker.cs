@@ -41,7 +41,7 @@ public sealed partial class LocalPractice
   try{
    var endpoint=profile.Endpoint;
    if(UsesInstalledReadOnlyAccounting){
-    var resolved=ResolveInstalledManager();
+    var resolved=await ResolveInstalledManagerAsync(profile,Encoding.UTF8.GetString(clear),expected,ct);
     if(resolved.Endpoint==null)return new(resolved.Outcome);
     endpoint=resolved.Endpoint;
    }
