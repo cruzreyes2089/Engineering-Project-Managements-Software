@@ -48,9 +48,9 @@ public sealed partial class LocalPractice
   catch(CryptographicException){return new("CredentialUnavailable");}
   CollectionPreview observation;
   try{
-   var resolved=ManagerDesktopEndpoint.Discover();
+   var resolved=ResolveInstalledManager();
    if(resolved.Endpoint==null)return new(resolved.Outcome);
-   observation=await new ManagerDesktopProbe(true).ReadLinkedBusinessInvoicesAsync(resolved.Endpoint,Encoding.UTF8.GetString(clear),marker.Value,business,ct);
+   observation=await CreateAccountingProbe().ReadLinkedBusinessInvoicesAsync(resolved.Endpoint,Encoding.UTF8.GetString(clear),marker.Value,business,ct);
   }
   finally{CryptographicOperations.ZeroMemory(clear);}
   using var read=Open();using var tx=read.BeginTransaction();
