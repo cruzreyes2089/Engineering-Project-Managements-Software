@@ -8,6 +8,12 @@ namespace PracticeManager.Persistence;
 public sealed record AccountingProfile(string Endpoint,string LastSuccessUtc);
 public sealed partial class LocalPractice
 {
+ // In-process synthetic fixture dependency only. Never exposed to desktop settings,
+ // command-line switches, persisted data, or network responses. Normal startup
+ // always uses Windows package and connected-peer verification.
+ internal Func<ManagerDesktopEndpoint.Resolution>? SyntheticAccountingEndpointForFixture { private get; set; }
+ private ManagerDesktopEndpoint.Resolution ResolveInstalledManager()=>SyntheticAccountingEndpointForFixture?.Invoke()??ManagerDesktopEndpoint.Discover();
+ private ManagerDesktopProbe CreateAccountingProbe()=>new(UsesInstalledReadOnlyAccounting&&SyntheticAccountingEndpointForFixture==null);
  private sealed record StoredProfile(string Endpoint,byte[] ProtectedValue,string LastSuccessUtc,string Revision);
  private static StoredProfile? ReadProfile(SqliteConnection c,SqliteTransaction t,long actor)
  {
@@ -38,7 +44,7 @@ public sealed partial class LocalPractice
   }
   if(!OperatingSystem.IsWindows())return new("CredentialUnavailable");
   endpoint=endpoint.Trim();
-  var probe=new ManagerDesktopProbe(UsesInstalledReadOnlyAccounting);
+  var probe=CreateAccountingProbe();
   var result=marker.HasValue?await probe.QualifySyntheticConnectionAsync(endpoint,key,marker.Value,ct):await probe.TestAsync(endpoint,key,ct);
   if(!result.Success)return result;
   if(ct.IsCancellationRequested)return new("Cancelled");
@@ -79,10 +85,10 @@ public sealed partial class LocalPractice
   catch(CryptographicException){return new("CredentialUnavailable");}
   AccountingProbeResult result;
   try{
-   var probe=new ManagerDesktopProbe(UsesInstalledReadOnlyAccounting);
+   var probe=CreateAccountingProbe();
    var endpoint=profile.Endpoint;
    if(UsesInstalledReadOnlyAccounting){
-    var resolved=ManagerDesktopEndpoint.Discover();
+    var resolved=ResolveInstalledManager();
     if(resolved.Endpoint==null)return new(resolved.Outcome);
     endpoint=resolved.Endpoint;
    }
