@@ -38,7 +38,7 @@ public sealed partial class LocalPractice
   }
   if(!OperatingSystem.IsWindows())return new("CredentialUnavailable");
   endpoint=endpoint.Trim();
-  var probe=new ManagerDesktopProbe();
+  var probe=new ManagerDesktopProbe(UsesInstalledReadOnlyAccounting);
   var result=marker.HasValue?await probe.QualifySyntheticConnectionAsync(endpoint,key,marker.Value,ct):await probe.TestAsync(endpoint,key,ct);
   if(!result.Success)return result;
   if(ct.IsCancellationRequested)return new("Cancelled");
@@ -78,7 +78,21 @@ public sealed partial class LocalPractice
   try{clear=ProtectedData.Unprotect(profile.ProtectedValue,Context(actor,profile.Endpoint),DataProtectionScope.CurrentUser);}
   catch(CryptographicException){return new("CredentialUnavailable");}
   AccountingProbeResult result;
-  try{var probe=new ManagerDesktopProbe();var key=Encoding.UTF8.GetString(clear);if(marker.HasValue){var verified=await VerifyMarkerAtAsync(profile.Endpoint,key,marker.Value,ct);if(!verified.Success)return verified;}result=readAccounts?await probe.ReadAccountsAsync(profile.Endpoint,key,ct):resource is AccountingDiscoveryResource target?await probe.InspectResourceAsync(profile.Endpoint,key,target,ct):customerSkip is int offset?await probe.ReadCustomerPageAsync(profile.Endpoint,key,offset,ct):inspect?await probe.InspectCustomersAsync(profile.Endpoint,key,ct):await probe.TestAsync(profile.Endpoint,key,ct);if((requireStableMarker||verifyMarkerAfterRead||installedDataRead)&&marker.HasValue&&result.Success){var after=await VerifyMarkerAtAsync(profile.Endpoint,key,marker!.Value,ct);if(!after.Success)return after;}}
+  try{
+   var probe=new ManagerDesktopProbe(UsesInstalledReadOnlyAccounting);
+   var endpoint=profile.Endpoint;
+   if(UsesInstalledReadOnlyAccounting){
+    var resolved=ManagerDesktopEndpoint.Discover();
+    if(resolved.Endpoint==null)return new(resolved.Outcome);
+    endpoint=resolved.Endpoint;
+   }
+   // The original endpoint remains the DPAPI entropy context and the profile
+   // revision remains unchanged. Discovery is a transport choice, not a new credential.
+   var key=Encoding.UTF8.GetString(clear);
+   if(marker.HasValue){var verified=await VerifyMarkerAtAsync(endpoint,key,marker.Value,ct,probe);if(!verified.Success)return verified;}
+   result=readAccounts?await probe.ReadAccountsAsync(endpoint,key,ct):resource is AccountingDiscoveryResource target?await probe.InspectResourceAsync(endpoint,key,target,ct):customerSkip is int offset?await probe.ReadCustomerPageAsync(endpoint,key,offset,ct):inspect?await probe.InspectCustomersAsync(endpoint,key,ct):await probe.TestAsync(endpoint,key,ct);
+   if((requireStableMarker||verifyMarkerAfterRead||installedDataRead||UsesInstalledReadOnlyAccounting)&&marker.HasValue&&result.Success){var after=await VerifyMarkerAtAsync(endpoint,key,marker.Value,ct,probe);if(!after.Success)return after;}
+  }
   finally{CryptographicOperations.ZeroMemory(clear);}
   using var write=Open();using var tx=write.BeginTransaction(deferred:false);
   CheckProfileSession(write,tx,generation,actor,false);
