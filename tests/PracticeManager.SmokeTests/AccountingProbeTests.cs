@@ -8,6 +8,24 @@ internal static class AccountingProbeTests
     private const string Key = "synthetic-probe-key";
     public static async Task Run(Action<bool,string> check)
     {
+        const uint loopback=0x0100007f;
+        ManagerDesktopEndpoint.TcpRow Listener(int port,uint pid)=>new(2,loopback,port,0,0,pid);
+        bool Trusted(uint pid)=>pid==42;
+        check(ManagerDesktopEndpoint.Select(new[]{Listener(49313,7),Listener(49643,42)},Trusted).Endpoint=="http://127.0.0.1:49643/api2","stale port owned by unrelated process ignored; trusted Manager port selected");
+        check(ManagerDesktopEndpoint.Select(new[]{Listener(49313,7)},Trusted).Outcome=="ManagerNotRunningOrUnverified","unrelated listeners never become Manager candidates");
+        check(ManagerDesktopEndpoint.Select(new[]{Listener(49313,42),Listener(49643,42)},Trusted).Outcome=="ManagerEndpointAmbiguous","multiple trusted listening ports fail closed");
+        check(ManagerDesktopEndpoint.Select(new[]{Listener(49643,42),Listener(49643,7)},Trusted).Endpoint==null,"ambiguous listener ownership refused");
+        var peer=new ManagerDesktopEndpoint.TcpRow(5,loopback,49643,loopback,50001,42);
+        check(ManagerDesktopEndpoint.OwnsConnectedPeer(new[]{peer},49643,50001,Trusted),"actual established server connection matched by both ports");
+        check(!ManagerDesktopEndpoint.OwnsConnectedPeer(new[]{peer with{Pid=7}},49643,50001,Trusted),"reused endpoint owned by unrelated process refused before authentication");
+        check(!ManagerDesktopEndpoint.OwnsConnectedPeer(new[]{peer with{RemotePort=50002}},49643,50001,Trusted),"different TCP connection cannot authorize secret transmission");
+        if(OperatingSystem.IsWindows()){
+         using var unrelated=new TcpListener(IPAddress.Loopback,0);unrelated.Start();
+         var unrelatedPort=((IPEndPoint)unrelated.LocalEndpoint).Port;
+         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+         var refused=await new ManagerDesktopProbe(true).TestAsync($"http://127.0.0.1:{unrelatedPort}/api2",Key,timeout.Token);
+         check(!refused.Success&&!unrelated.Pending(),"installed guarded HTTP probe does not connect to unrelated real Windows listener");
+        }
         IAccountingConnectionProbe probe = new ManagerDesktopProbe();
         var rejected = await probe.TestAsync("http://example.invalid:12345/api2", Key);
         check(rejected.Outcome == "InvalidEndpoint", "external accounting host rejected");
