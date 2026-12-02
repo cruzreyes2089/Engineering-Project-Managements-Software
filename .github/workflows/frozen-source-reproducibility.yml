@@ -1,0 +1,79 @@
+name: Frozen-source reproducibility feasibility
+on:
+  push:
+    branches: [release-evidence/469e3a3b9628]
+    paths: ['.github/workflows/frozen-source-reproducibility.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '469e3a3b9628d21a08e85ed9292dabf810bf789f'
+          path: candidate-a
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '469e3a3b9628d21a08e85ed9292dabf810bf789f'
+          path: second-candidate-different-path
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.404'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Compare two clean builds without running or uploading any product binary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-StrictMode -Version Latest
+          $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
+          $compiler=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'NSIS\makensis.exe'
+          if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Preinstalled NSIS compiler required' }
+          function Hash([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
+          Write-Host "NSIS COMPILER SHA256 $(Hash $compiler)"
+          & $compiler /VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS version unavailable' }
+          function Build([string]$folder) {
+            Push-Location (Join-Path $env:GITHUB_WORKSPACE $folder)
+            try {
+              $root=(Get-Location).Path
+              if ((& git rev-parse HEAD | Out-String).Trim() -ne '469e3a3b9628d21a08e85ed9292dabf810bf789f') { throw 'Unexpected source revision' }
+              if ((& dotnet --version | Out-String).Trim() -ne '10.0.404') { throw 'Unexpected SDK' }
+              $env:SOURCE_DATE_EPOCH=(& git show -s --format=%ct HEAD | Out-String).Trim()
+              $stage=(New-Item -ItemType Directory -Path 'artifacts/installer-held').FullName
+              $payload=Join-Path $root 'artifacts/win-x64'
+              $coordinator=Join-Path $stage 'coordinator'
+              $common=@('-c','Release','-r','win-x64','--self-contained','true','-p:ContinuousIntegrationBuild=true','-p:Deterministic=true',"-p:PathMap=$root=/_/",'-p:RuntimeFrameworkVersion=10.0.15')
+              & dotnet publish src/PracticeManager.Desktop/PracticeManager.Desktop.csproj @common -o $payload
+              if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed' }
+              & dotnet publish src/PracticeManager.InstallerCoordinator/PracticeManager.InstallerCoordinator.csproj @common -p:IsPublishable=true -p:UseAppHost=true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o $coordinator
+              if ($LASTEXITCODE -ne 0) { throw 'Coordinator publish failed' }
+              & ./tools/security/Inventory-DevelopmentBuild.ps1 -RetainForHeldInstaller
+              $source=Join-Path $root 'tools/release/nsis/CRC-Practice-Manager.nsi'
+              # Set compression explicitly; do not use machine/user NSIS config.
+              # Normalize embedded source file timestamps by disabling date preservation.
+              & $compiler /NOCONFIG /V2 '/XSetCompressor zlib' '/XSetDateSave off' "/DCRC_PAYLOAD_ROOT=$payload" "/DCRC_STAGE_ROOT=$stage" $source
+              if ($LASTEXITCODE -ne 0) { throw 'Extraction-only compilation failed' }
+              $result=[ordered]@{inventory=(Hash (Join-Path $stage 'inventory.json'));desktop=(Hash (Join-Path $payload 'CRC.PracticeManager.exe'));coordinator=(Hash (Join-Path $coordinator 'CRC.InstallerCoordinator.exe'));setup=(Hash (Join-Path $stage 'CRC-Practice-Manager-Setup.exe'))}
+              $json=ConvertTo-Json $result -Compress
+              Write-Host "BUILD $folder $json"
+              # Return only the result object via a file, not dotnet/NSIS output.
+              Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP "$folder-hashes.json") -Value $json -Encoding utf8
+            } finally { Pop-Location }
+          }
+          Build 'candidate-a'
+          Build 'second-candidate-different-path'
+          $a=Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'candidate-a-hashes.json') | ConvertFrom-Json -AsHashtable
+          $b=Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'second-candidate-different-path-hashes.json') | ConvertFrom-Json -AsHashtable
+          $bad=@()
+          foreach ($key in $a.Keys) {
+            if ($a[$key] -ne $b[$key]) { $bad+=$key; Write-Host "DIFFERENT $key" }
+            else { Write-Host "MATCH $key $($a[$key])" }
+          }
+          if ($bad.Count) { throw "Reproducibility not established: $($bad -join ', ')" }
+          Write-Host 'PASS two clean different-path runner-local builds; not a local build match, attestation, security approval or release'
