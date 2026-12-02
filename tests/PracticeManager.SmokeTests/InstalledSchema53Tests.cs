@@ -246,6 +246,8 @@ internal static class InstalledSchema53Tests
     return System.Text.Json.JsonSerializer.Serialize(new{business=new{name="Synthetic Installed"},skip=0,pageSize=20,totalRecords=1,customers=new[]{new{key=testCustomer,name="Synthetic customer",status="Paid"}}});
    }
    AccountingProbeTests.WithServer(200,"{}",async(url,_)=>{
+    string? liveEndpoint=url;
+    fresh.Service.SyntheticAccountingEndpointForFixture=()=>liveEndpoint==null?new("ManagerNotRunningOrUnverified"):new("Connected",liveEndpoint);
     check((await fresh.Service.SaveAccountingProfileAsync(url,testKey)).Success,"installed synthetic profile saved");
     check((await fresh.Service.ReadSavedCustomersAsync(0)).Outcome=="MarkerNotEnrolled","installed customer data blocked before enrollment");
     check((await fresh.Service.EnrollOrVerifyMarkerAsync(true)).Success,"installed synthetic marker enrolled");
@@ -259,6 +261,21 @@ internal static class InstalledSchema53Tests
     check((await fresh.Service.ReadProvisionalLinksAsync(page.ProfileRevision!,"Synthetic Installed",0)).Links?.Single().ClientId==fClient,"failed remote verification preserves local customer link");
     check((await fresh.Service.ReadSavedAccountsAsync()).Outcome=="DiagnosticNotAvailable","installed account diagnostics remain unavailable");
     check(requests.Count==17&&requests.All(x=>x.StartsWith("GET " ,StringComparison.Ordinal)),"installed customer workflow uses read-only GET requests");
+    liveEndpoint=null;
+    check((await fresh.Service.ReadSavedCustomersAsync(0)).Outcome=="ManagerNotRunningOrUnverified","stopped Manager withholds remote records without erasing credentials");
+    check(fresh.Service.ReadAccountingProfile()?.Endpoint==url,"stopped Manager retains original protected profile");
+    var restartedRequests=new List<string>();
+    await AccountingProbeTests.WithServer(200,"{}",async(newUrl,_)=>{
+     check(newUrl!=url,"synthetic Manager restart has a distinct port");
+     liveEndpoint=newUrl;
+     var afterRestart=await fresh.Service.ReadSavedCustomersAsync(0);
+     check(afterRestart.Success&&afterRestart.ProfileRevision==page.ProfileRevision&&afterRestart.CustomerPage?.Customers.Single().Key==testCustomer,"port rollover automatically uses existing credential and unchanged profile revision");
+     var linked=await fresh.Service.ReadProvisionalLinksAsync(page.ProfileRevision!,"Synthetic Installed",0);
+     check(linked.Outcome=="Loaded"&&linked.Links?.Single().CustomerKey==testCustomer&&linked.Links.Single().ClientId==fClient,"existing customer link survives port rollover without reenrollment");
+     check(fresh.Service.ReadAccountingProfile()?.Endpoint==url,"automatic reconnect preserves original DPAPI endpoint binding");
+    },6,restartedRequests.Add,Reply);
+    check(restartedRequests.Count==6&&restartedRequests.All(x=>x.StartsWith("GET ",StringComparison.Ordinal)&&x.Contains("X-API-KEY: "+testKey,StringComparison.OrdinalIgnoreCase)),"reconnected synthetic listener receives read-only requests with existing credential");
+    fresh.Service.SyntheticAccountingEndpointForFixture=null;
     fresh.Service.RemoveAccountingProfile();
     check(fresh.Service.ReadAccountingProfile()==null,"installed credential removed locally");
    },17,requests.Add,Reply).GetAwaiter().GetResult();
