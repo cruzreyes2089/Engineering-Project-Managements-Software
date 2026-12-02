@@ -1,0 +1,34 @@
+{
+  "format": "CRC-Private-Recipient-Qualification-v1",
+  "sourceCommit": "469e3a3b9628d21a08e85ed9292dabf810bf789f",
+  "hostedRun": 46832076608,
+  "attestationId": 75063566,
+  "ownerReportedAuthorizationPrepared": true,
+  "ownerReportedAttestationVerification": true,
+  "recipientReportedAuthorizationVerified": true,
+  "recipientReportedScan": {
+    "scanCompleted": true,
+    "bytesUnchanged": true,
+    "detections": 0,
+    "remediations": 0,
+    "antivirusEnabled": true,
+    "realTimeProtectionEnabled": true,
+    "tamperProtectionEnabled": true,
+    "definitionsAgeHours": 9,
+    "definitionVersion": "1.463.566.0"
+  },
+  "payloadFiles": 409,
+  "payloadBytes": 152669525,
+  "artifacts": {
+    "packageSha256": "1e9780c727512570a6bd00a8b417d4423ffe99a2be4767d2a5b5902f905fa8e4",
+    "coordinatorSha256": "57266563d5e2879b66fcd6961b7b3470d6358cfba30ffc789e8f98091382931a",
+    "uninstallerSha256": "57266563d5e2879b66fcd6961b7b3470d6358cfba30ffc789e8f98091382931a",
+    "desktopSha256": "925398d2b2f169a7b801ee8561d53e80061c9c7f0ec7aab4ae6b0ad916b29869",
+    "inventorySha256": "1849016ff73e0259883add8e02657cfddacb181046d745bbed4f5b2f6e722569"
+  },
+  "privateSyntheticTestingOnly": true,
+  "physicalInstallationExecuted": false,
+  "publicReleaseAuthorized": false,
+  "independentSecurityApproval": false,
+  "redistributionApproved": false
+}
