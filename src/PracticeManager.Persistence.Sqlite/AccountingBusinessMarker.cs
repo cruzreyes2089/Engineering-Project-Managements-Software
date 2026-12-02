@@ -20,9 +20,9 @@ public sealed partial class LocalPractice
  {
   using var c=Open();using var t=c.BeginTransaction();RequireMarker(c,t);return new(ReadMarker(c,t).HasValue);
  }
- private static async Task<AccountingProbeResult> VerifyMarkerAtAsync(string endpoint,string key,Guid expected,CancellationToken ct)
+ private static async Task<AccountingProbeResult> VerifyMarkerAtAsync(string endpoint,string key,Guid expected,CancellationToken ct,ManagerDesktopProbe? probe=null)
  {
-  var r=await new ManagerDesktopProbe().FindMarkerAsync(endpoint,key,BusinessMarker.TestName,ct);
+  var r=await (probe??new ManagerDesktopProbe()).FindMarkerAsync(endpoint,key,BusinessMarker.TestName,ct);
   return r.Success&&r.MarkerKey!=expected?new("MarkerMismatch",200):r;
  }
  public async Task<AccountingProbeResult> EnrollOrVerifyMarkerAsync(bool enroll,CancellationToken ct=default)
@@ -38,7 +38,15 @@ public sealed partial class LocalPractice
   try{clear=ProtectedData.Unprotect(profile.ProtectedValue,Context(actor,profile.Endpoint),DataProtectionScope.CurrentUser);}
   catch(CryptographicException){return new("CredentialUnavailable");}
   AccountingProbeResult r;
-  try{r=await new ManagerDesktopProbe().FindMarkerAsync(profile.Endpoint,Encoding.UTF8.GetString(clear),BusinessMarker.TestName,ct);}
+  try{
+   var endpoint=profile.Endpoint;
+   if(UsesInstalledReadOnlyAccounting){
+    var resolved=ManagerDesktopEndpoint.Discover();
+    if(resolved.Endpoint==null)return new(resolved.Outcome);
+    endpoint=resolved.Endpoint;
+   }
+   r=await new ManagerDesktopProbe(UsesInstalledReadOnlyAccounting).FindMarkerAsync(endpoint,Encoding.UTF8.GetString(clear),BusinessMarker.TestName,ct);
+  }
   finally{CryptographicOperations.ZeroMemory(clear);}
   using var write=Open();using var tx=write.BeginTransaction(deferred:false);
   if(sessionGeneration!=generation||RequireMarker(write,tx)!=actor)throw new UnauthorizedAccessException();
