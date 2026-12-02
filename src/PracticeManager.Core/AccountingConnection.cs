@@ -18,6 +18,9 @@ public interface IAccountingConnectionProbe
 /// <summary>Development-only, read-only API2 connectivity probe; never persists credentials or customer data.</summary>
 public sealed partial class ManagerDesktopProbe : IAccountingConnectionProbe
 {
+    private readonly bool verifiedManager;
+    public ManagerDesktopProbe(){}
+    internal ManagerDesktopProbe(bool verifiedManager){this.verifiedManager=verifiedManager;}
     public Task<AccountingProbeResult> InspectCustomersAsync(string endpoint,string secret,CancellationToken cancellationToken=default)
         =>RequestAsync(endpoint,secret,true,cancellationToken);
     public Task<AccountingProbeResult> ReadCustomerPageAsync(string endpoint,string secret,int skip,CancellationToken cancellationToken=default)
@@ -65,7 +68,12 @@ public sealed partial class ManagerDesktopProbe : IAccountingConnectionProbe
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var ct=deadline.Token;
         // Exact literal loopback host; no proxies, credentials from URL, cookies or redirects.
-        using var handler=new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false,AutomaticDecompression=DecompressionMethods.None};
+        using var handler=new SocketsHttpHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=false,AutomaticDecompression=DecompressionMethods.None};
+        if(verifiedManager)handler.ConnectCallback=(context,token)=>
+        {
+            if(context.DnsEndPoint.Host!="127.0.0.1"||context.DnsEndPoint.Port!=port)throw new IOException("Unexpected Manager endpoint.");
+            return ManagerDesktopEndpoint.ConnectVerifiedAsync(port,token);
+        };
         using var client=new HttpClient(handler){Timeout=Timeout.InfiniteTimeSpan};
         // Fixed resource allowlist. No arbitrary URLs, form requests, or write methods.
         var path=detail is AccountingDetailResource target ? (target switch
