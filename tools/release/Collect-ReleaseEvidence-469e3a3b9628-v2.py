@@ -109,6 +109,7 @@ def collect():
     sdk_listing = subprocess.check_output(["dotnet", "--list-sdks"], cwd=checkout, text=True, env=dotnet_env)
     sdk_roots = [Path(m.group(1)).parent for line in sdk_listing.splitlines() if (m := re.fullmatch(r"\S+ \[(.+)\]", line.strip()))]
     for key, entry in sorted(packages.items()):
+        print("Checking:", key, flush=True)
         name, version = key.split("/")
         paths = [root / name / version / (name + "." + version + ".nupkg") for root in sorted(cache_roots) if (root / name / version / (name + "." + version + ".nupkg")).is_file()]
         if not paths:
@@ -170,7 +171,9 @@ def collect():
             hashes = re.findall(r"(?im)^\s*Content hash:\s*([A-Za-z0-9+/]{86}==)\s*$", output)
             entry["nugetContentSha512"] = hashes[0] if len(set(hashes)) == 1 else None
             entry["nativeVerificationLogSha256"] = digest(log)
-            entry["nativeWarnings"] = sorted(set(re.findall(r"\bNU\d{4}\b", output)))
+            entry["nativeWarnings"] = sorted(set(re.findall(r"(?im)^\s*(?:warn|warning)\s*:\s*(NU\d{4})", output)))
+            if entry["nativeWarnings"]:
+                issues.append("Native verification warnings: " + key + " (" + ", ".join(entry["nativeWarnings"]) + ")")
             entry["signatureVerificationPassed"] = signed and check.returncode == 0
             if signed and not entry["signatureVerificationPassed"]:
                 issues.append("Native package signature verification did not pass: " + key)
