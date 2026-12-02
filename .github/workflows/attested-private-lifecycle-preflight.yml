@@ -1,0 +1,33 @@
+name: Attested private lifecycle preparation checks
+on:
+  push:
+    branches: [release-evidence/469e3a3b9628]
+    paths: ['.github/workflows/attested-private-lifecycle-preflight.yml']
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: '64e4f03a1e01cb3e6088979bb8713417b589d0fa'
+          persist-credentials: false
+      - name: Parse exact owner and recipient scripts without executing them
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $files=@('Stage-AttestedOwnerReview-46832076608.ps1','Prepare-AttestedIsolatedOwner-46832076608.ps1','Receive-AttestedIsolatedQualification-46832076608.ps1')
+          foreach($name in $files){
+            $path=Join-Path 'tools/release' $name
+            $tokens=$null; $errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$tokens,[ref]$errors)
+            if($errors.Count){$errors | Format-List; throw "Parse failed: $name"}
+            $raw=Get-Content $path -Raw
+            foreach($digest in @('1e9780c727512570a6bd00a8b417d4423ffe99a2be4767d2a5b5902f905fa8e4','1849016ff73e0259883add8e02657cfddacb181046d745bbed4f5b2f6e722569','57266563d5e2879b66fcd6961b7b3470d6358cfba30ffc789e8f98091382931a','925398d2b2f169a7b801ee8561d53e80061c9c7f0ec7aab4ae6b0ad916b29869')){
+              if(!$raw.Contains($digest)){throw "Missing exact digest: $name"}
+            }
+            Write-Host "PASS $name syntax and pinned digests"
+          }
+          Write-Host 'No actual transfer, key access, signatures, scans or executable launch.'
