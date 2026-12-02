@@ -33,8 +33,19 @@ jobs:
           function Hash([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
           $archive=Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
           $toolroot=Join-Path $env:RUNNER_TEMP 'crc-nsis-3.13'
-          Invoke-WebRequest -Uri 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip' -OutFile $archive
-          if ((Hash $archive) -cne 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8') { throw 'NSIS upstream ZIP digest mismatch; no execution' }
+          $expectedArchive='ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+          $verified=$false
+          foreach ($mirror in @('cfhcable','master','netix')) {
+            $url="https://$mirror.dl.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip"
+            try {
+              if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+              Invoke-WebRequest -Uri $url -OutFile $archive -TimeoutSec 60
+              $observed=Hash $archive
+              Write-Host "NSIS ARCHIVE MIRROR $mirror SHA256 $observed BYTES $((Get-Item -LiteralPath $archive).Length)"
+              if ($observed -ceq $expectedArchive) { $verified=$true; break }
+            } catch { Write-Host "NSIS MIRROR $mirror download failed: $($_.Exception.Message)" }
+          }
+          if (!$verified) { throw 'No official mirror supplied the pinned NSIS ZIP; stop without execution' }
           Expand-Archive -LiteralPath $archive -DestinationPath $toolroot
           $compilers=@(Get-ChildItem -LiteralPath $toolroot -Filter makensis.exe -File -Recurse | Where-Object { Test-Path -LiteralPath (Join-Path $_.Directory.FullName 'Stubs') -PathType Container })
           if ($compilers.Count -ne 1) { throw 'Expected one root NSIS compiler' }
