@@ -1,4 +1,4 @@
-# Prospective candidate lifecycle acceptance — NOT RUN
+# Prospective candidate lifecycle acceptance — owner-reported checklist complete; independent qualification held
 
 Product source 469e3a3b9628d21a08e85ed9292dabf810bf789f. Hosted build run 46832076608, attestation 75063566. Local owner transcript reports exact reproduction and completed zero-detection Defender scan with unchanged bytes; sanitized evidence is in local-attested-candidate-static-qualification-46832076608.json. Retain raw transcript privately. No independent security approval or public authorization.
 
@@ -23,3 +23,11 @@ Product source 469e3a3b9628d21a08e85ed9292dabf810bf789f. Hosted build run 468320
 No claim of an upgrade from older source or public-ready accounting integration merely from this checklist. Same-schema update / interrupted-upgrade coverage must be reconciled separately against existing recorded evidence. Preserve prior functional results and explicitly approved deferrals; unresolved scope or independent security requirements remain visible.
 
 Record actual results, errors and the exact candidate identity; do not upload credentials, business databases, raw machine details, or signed install authorization to the public repository. No application code changes, public distribution, production use, or main merge authorized by this checklist.
+
+## Recorded outcome — 2026-12-02
+
+The owner reported 22/22 successful limited physical checklist checks on this exact candidate: installation (8), removal (6), reinstallation (7), isolated recovery (1). See `private-recipient-qualification-46832076608.json` and `private-physical-lifecycle-observation-46832076608.json`. The recovery screen reported one client, one project, active database unchanged, and a verified settings bundle in a separate restored file. Preflight workflow run 46837110373 completed successfully.
+
+This is owner-reported synthetic acceptance, not independently witnessed qualification. The closed database hash comparison was reported equal; individual project/admin file and backup pre/post hash baselines were not captured, and only the project folder existence and backup file presence were shown. No independent recovery witness, active-database replacement or external file restoration was established. Exact version display and all privilege/role assertions were not separately recorded. Do not misrepresent the 22-check result as satisfying every original evidence requirement. Preserve the test installation and close any remaining evidence requirements through independent review, without repeating passed functional tests unnecessarily.
+
+Public release, production use, independent security approval, original warning disposition, license/redistribution approval and final owner release authorization remain held. No binary upload or main merge.
