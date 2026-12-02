@@ -70,19 +70,48 @@ internal static class ManagerDesktopEndpoint
   }
   throw new IOException("TCP ownership table changed.");
  }
- internal static Resolution Select(IEnumerable<TcpRow> rows,Func<uint,bool> trusted)
+ internal sealed record Candidates(string Outcome,IReadOnlyList<string> Endpoints);
+ internal static Candidates Enumerate(IEnumerable<TcpRow> rows,Func<uint,bool> trusted)
  {
   var listeners=rows.Where(r=>r.State==2&&(r.LocalAddress==Loopback||r.LocalAddress==0)&&r.LocalPort>0&&r.LocalPort<=65535).ToArray();
-  var candidates=listeners.Where(r=>trusted(r.Pid)).Select(r=>r.LocalPort).Distinct().ToArray();
-  if(candidates.Length==0)return new("ManagerNotRunningOrUnverified");
-  if(candidates.Length!=1||listeners.Where(r=>r.LocalPort==candidates[0]).Any(r=>!trusted(r.Pid)))return new("ManagerEndpointAmbiguous");
-  return new("Connected",$"http://127.0.0.1:{candidates[0]}/api2");
+  var trust= listeners.Select(r=>r.Pid).Distinct().ToDictionary(p=>p,trusted);
+  var candidates=listeners.GroupBy(r=>r.LocalPort).Where(g=>g.All(r=>trust[r.Pid])).Select(g=>g.Key).Order().ToArray();
+  if(candidates.Length==0)return new("ManagerNotRunningOrUnverified",Array.Empty<string>());
+  if(candidates.Length>8)return new("ManagerEndpointAmbiguous",Array.Empty<string>());
+  return new("Connected",candidates.Select(p=>$"http://127.0.0.1:{p}/api2").ToArray());
  }
- internal static Resolution Discover()
+ internal static Resolution Select(IEnumerable<TcpRow> rows,Func<uint,bool> trusted)
  {
-  if(!OperatingSystem.IsWindows())return new("ManagerDiscoveryUnavailable");
-  try{return Select(ReadTable(),Trusted);}
-  catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){return new("ManagerDiscoveryUnavailable");}
+  var c=Enumerate(rows,trusted);
+  return c.Endpoints.Count==1?new("Connected",c.Endpoints[0]):new(c.Endpoints.Count==0?c.Outcome:"ManagerEndpointAmbiguous");
+ }
+ internal static Candidates DiscoverCandidates()
+ {
+  if(!OperatingSystem.IsWindows())return new("ManagerDiscoveryUnavailable",Array.Empty<string>());
+  try{return Enumerate(ReadTable(),Trusted);}
+  catch(Exception e) when(e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){return new("ManagerDiscoveryUnavailable",Array.Empty<string>());}
+ }
+ // A bounded identity probe is allowed only on verified Manager endpoints.
+ // The saved marker, not a port/PID heuristic, selects the unique business.
+ internal static async Task<Resolution> ResolveBusinessAsync(Candidates candidates,string originalEndpoint,Guid? marker,Func<string,CancellationToken,Task<AccountingProbeResult>> probe,CancellationToken ct)
+ {
+  if(candidates.Endpoints.Count==0)return new(candidates.Outcome);
+  if(!marker.HasValue){
+   return candidates.Endpoints.Contains(originalEndpoint,StringComparer.Ordinal)?new("Connected",originalEndpoint):new("ManagerIdentityEnrollmentRequired");
+  }
+  if(candidates.Endpoints.Count==1)return new("Connected",candidates.Endpoints[0]);
+  using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+  deadline.CancelAfter(TimeSpan.FromSeconds(20));
+  var results=await Task.WhenAll(candidates.Endpoints.Select(async endpoint=>(Endpoint:endpoint,Result:await probe(endpoint,deadline.Token).ConfigureAwait(false)))).ConfigureAwait(false);
+  if(ct.IsCancellationRequested)return new("Cancelled");
+  var matches=results.Where(x=>x.Result.Success&&x.Result.MarkerKey==marker).ToArray();
+  if(matches.Length>1)return new("ManagerEndpointAmbiguous");
+  // A non-match is conclusive only for explicit auth rejection, no marker,
+  // or a different marker. Unexpected/timeout responses cannot prove uniqueness.
+  bool Excluded(AccountingProbeResult r)=>r.Outcome is "Unauthorized" or "MarkerMissing" || r.Success&&r.MarkerKey.HasValue&&r.MarkerKey!=marker;
+  if(matches.Length==1&&results.Where(x=>x.Endpoint!=matches[0].Endpoint).All(x=>Excluded(x.Result)))return new("Connected",matches[0].Endpoint);
+  if(results.Any(x=>!Excluded(x.Result)&&!(x.Result.Success&&x.Result.MarkerKey==marker)))return new("ManagerEndpointIdentityUnverified");
+  return new("ManagerBusinessNotFound");
  }
  internal static bool OwnsConnectedPeer(IEnumerable<TcpRow> rows,int serverPort,int clientPort,Func<uint,bool> trusted)
  {
@@ -94,8 +123,8 @@ internal static class ManagerDesktopEndpoint
  internal static async ValueTask<Stream> ConnectVerifiedAsync(int port,CancellationToken ct)
  {
   if(!OperatingSystem.IsWindows())throw new IOException("Manager discovery unavailable.");
-  var selection=Discover();
-  if(selection.Endpoint!=$"http://127.0.0.1:{port}/api2")throw new IOException("Manager endpoint changed or is unverified.");
+  var selection=DiscoverCandidates();
+  if(!selection.Endpoints.Contains($"http://127.0.0.1:{port}/api2",StringComparer.Ordinal))throw new IOException("Manager endpoint changed or is unverified.");
   var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
   try{
    await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback,port),ct).ConfigureAwait(false);
