@@ -58,6 +58,8 @@ def collect():
     head = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
     if head != COMMIT:
         raise ValueError("Checkout mismatch.")
+    if subprocess.check_output(["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=no"], text=True).strip():
+        raise ValueError("Tracked source changed; do not use a modified validator.")
     for rel, expected in EXPECTED.items():
         if digest(plain_file(candidate / rel)) != expected:
             raise ValueError("Exact artifact digest mismatch: " + rel)
