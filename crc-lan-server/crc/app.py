@@ -915,6 +915,110 @@ def create_app(data_dir, today=None):
             b, s = tx.done({"ExpenseID": cur.lastrowid}, 201)
         return jsonify(b), s
 
+
+    # ---------- mileage (an expense with miles x rate; rate is a setting) ----------
+    def mileage_rate():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='MileageRate'").fetchone()
+        return float(r[0]) if r and r[0] else 0.0
+
+    @app.get("/api/settings/mileage-rate")
+    @need("Expenses.View")
+    def mrate_get(): return jsonify(rate=mileage_rate())
+
+    @app.post("/api/settings/mileage-rate")
+    @need("Users.Admin")
+    def mrate_set():
+        try: v = float(body().get("rate")); assert 0 < v < 5
+        except (TypeError, ValueError, AssertionError): raise ApiError(400, "rate must be dollars per mile, e.g. 0.70.")
+        with Tx():
+            conn().execute("INSERT INTO Settings VALUES('MileageRate',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=?", (str(v), str(v))); audit("Setting", "Settings", "MileageRate", str(v))
+        return jsonify(ok=True)
+
+    @app.post("/api/mileage")
+    @need("Expenses.Edit")
+    def mileage_create():
+        d = body(); req(d, "ExpenseDate", "Miles")
+        try: miles = float(d["Miles"]); assert 0 < miles <= 2000
+        except (ValueError, AssertionError): raise ApiError(400, "Miles must be a number between 0 and 2000.")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            if d.get("ProjectID"): visible_project(d["ProjectID"], d["ExpenseDate"])
+            rate = mileage_rate(); amt = round(miles * rate, 2)
+            cur = conn().execute("""INSERT INTO Expenses(ProjectID,EmployeeID,ExpenseDate,Category,Amount,Reimbursable,Billable,Description,FinancialReviewed,CreatedByUserID,Miles)
+               VALUES(?,?,?,?,?,1,?,?,0,?,?)""", (d.get("ProjectID"), g.user["emp"], d["ExpenseDate"], "Mileage", amt, 1 if d.get("Billable") else 0,
+               d.get("Description") or f"{miles:g} mi @ ${rate:.3f}/mi", g.user["id"], miles))
+            audit("Create", "Expenses", cur.lastrowid, f"mileage {miles} @ {rate}")
+            b, s = tx.done({"ExpenseID": cur.lastrowid, "Amount": amt}, 201)
+        return jsonify(b), s
+
+    # ---------- project parties (client, owner, designer, contractor ...) ----------
+    @app.get("/api/projects/<int:pj>/parties")
+    @need("ProjectParties.View")
+    def parties(pj):
+        visible_project(pj)
+        rows = conn().execute("""SELECT pp.ProjectPartyID,pp.ClientID,c.CompanyName,pp.ContactID,
+            TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,'')) ContactName,k.Email,k.Phone,
+            r.RoleName,pp.ProjectPartyRoleID,pp.IsPrimary,pp.Notes FROM ProjectParties pp
+            JOIN Clients c ON c.ClientID=pp.ClientID LEFT JOIN Contacts k ON k.ContactID=pp.ContactID
+            JOIN ProjectPartyRoles r ON r.ProjectPartyRoleID=pp.ProjectPartyRoleID
+            WHERE pp.ProjectID=? AND pp.EndDate IS NULL ORDER BY r.SortOrder,c.CompanyName""", (pj,)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.get("/api/party-roles")
+    @need("ProjectParties.View")
+    def party_roles():
+        return jsonify([dict(r) for r in conn().execute("SELECT ProjectPartyRoleID,RoleName FROM ProjectPartyRoles WHERE IsActive=1 ORDER BY SortOrder")])
+
+    @app.post("/api/projects/<int:pj>/parties")
+    @need("ProjectParties.Edit")
+    def party_add(pj):
+        d = body(); req(d, "ClientID", "ProjectPartyRoleID")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            visible_project(pj)
+            if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone(): raise ApiError(400, "Unknown client.")
+            if not conn().execute("SELECT 1 FROM ProjectPartyRoles WHERE ProjectPartyRoleID=? AND IsActive=1", (d["ProjectPartyRoleID"],)).fetchone(): raise ApiError(400, "Unknown role.")
+            if d.get("ContactID") and not conn().execute("SELECT 1 FROM Contacts WHERE ContactID=? AND ClientID=?", (d["ContactID"], d["ClientID"])).fetchone():
+                raise ApiError(400, "Contact does not belong to that company.")
+            if conn().execute("SELECT 1 FROM ProjectParties WHERE ProjectID=? AND ClientID=? AND ProjectPartyRoleID=? AND EndDate IS NULL", (pj, d["ClientID"], d["ProjectPartyRoleID"])).fetchone():
+                raise ApiError(409, "That company already has this role on the project.")
+            if d.get("IsPrimary"):
+                conn().execute("UPDATE ProjectParties SET IsPrimary=0 WHERE ProjectID=? AND ProjectPartyRoleID=? AND EndDate IS NULL", (pj, d["ProjectPartyRoleID"]))
+            cur = conn().execute("""INSERT INTO ProjectParties(ProjectID,ClientID,ContactID,ProjectPartyRoleID,IsPrimary,StartDate,Notes,SourceType,CreatedAt,CreatedByUserID)
+               VALUES(?,?,?,?,?,?,?,'Manual',?,?)""", (pj, d["ClientID"], d.get("ContactID"), d["ProjectPartyRoleID"], 1 if d.get("IsPrimary") else 0,
+               business_today().isoformat(), d.get("Notes"), utcnow(), g.user["id"]))
+            audit("Create", "ProjectParties", cur.lastrowid)
+            b, s = tx.done({"ProjectPartyID": cur.lastrowid}, 201)
+        return jsonify(b), s
+
+    @app.delete("/api/parties/<int:ppid>")
+    @need("ProjectParties.Edit")
+    def party_end(ppid):
+        with Tx():
+            row = conn().execute("SELECT ProjectID FROM ProjectParties WHERE ProjectPartyID=? AND EndDate IS NULL", (ppid,)).fetchone()
+            if not row: raise ApiError(404, "Not found.")
+            visible_project(row[0])
+            conn().execute("UPDATE ProjectParties SET EndDate=?,UpdatedAt=?,UpdatedByUserID=? WHERE ProjectPartyID=?", (business_today().isoformat(), utcnow(), g.user["id"], ppid))
+            audit("End", "ProjectParties", ppid)
+        return jsonify(ok=True)
+
+    # ---------- workload: hours per employee per week (read-only) ----------
+    @app.get("/api/workload")
+    @need("Reports.EmployeeTime")
+    def workload():
+        today = business_today(); mon = today - timedelta(days=today.weekday())
+        weeks = [(mon - timedelta(days=7 * i)).isoformat() for i in range(3, -1, -1)]
+        out = []
+        for e in conn().execute("SELECT EmployeeID,FirstName,LastName FROM Employees WHERE Status='Active' ORDER BY LastName"):
+            row = {"Employee": f"{e['LastName']}, {e['FirstName']}", "OpenProjects": conn().execute(
+                "SELECT COUNT(*) FROM ProjectAssignments WHERE EmployeeID=? AND AssignmentEnd IS NULL", (e["EmployeeID"],)).fetchone()[0]}
+            for w in weeks:
+                end = (date.fromisoformat(w) + timedelta(days=6)).isoformat()
+                row["w" + w] = conn().execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND WorkDate>=? AND WorkDate<=? AND ApprovalStatus IN ('Approved','Pending')",
+                                              (e["EmployeeID"], w, end)).fetchone()[0]
+            out.append(row)
+        return jsonify(weeks=weeks, rows=out)
+
     # ---------- reports / dashboard ----------
     @app.get("/api/reports/employee-time")
     @need("Reports.EmployeeTime")

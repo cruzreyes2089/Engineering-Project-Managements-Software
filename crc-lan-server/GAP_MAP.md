@@ -37,3 +37,8 @@ Two real PCs, Windows share ACL enforcement, large concurrency beyond ~30 parall
 
 ## Owner decisions
 No phases, tasks, staffing roles or setup wizard (keep it simple). Accounting stays in Manager.io.
+
+
+## Added later
+Mileage, project parties, workload view, Access CSV import (`import-legacy`), host update/rollback (`windows/update-host.ps1`, not yet run on a real Windows host).
+Still open: Manager.io read-only link, mileage-rate and T&M-rate settings screens (API only), Access form/report fidelity.

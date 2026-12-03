@@ -48,3 +48,21 @@ Schedule the backup with Windows Task Scheduler. Copy backups off the host.
 - **Files:** executable/script uploads blocked, no overwrite, SHA-256 recorded and re-checked on download, path containment enforced; Administration documents are checked server-side per role.
 - **Do not** expose the server to the internet or port-forward it. For remote work use a VPN.
 - **Not covered:** Windows share/NTFS permissions (configure with `windows\setup-host.ps1` and verify), malware on workstations, an independent security review. This has not been penetration-tested.
+
+
+## Importing your existing Access data (clients, contacts, projects)
+In Access, export each table: External Data > Export > Text File > Delimited, tick "Include field names on first row".
+On the host (dry run first; nothing is written without `--apply`):
+
+    crc-server.exe import-legacy --clients Clients.csv --contacts Contacts.csv --projects Projects.csv
+    crc-server.exe import-legacy --clients Clients.csv --contacts Contacts.csv --projects Projects.csv --apply
+
+Project numbers must look like `YY-NNNN`. Imported numbers are never reused (the yearly counter moves past them). Re-running is safe.
+
+## Updating the host
+Download the new `CRC-Practice-Manager-Windows.zip`, then run `update-host.ps1 -Zip <zip>` as Administrator from the program folder.
+It stops the server, makes an encrypted backup, keeps the old program as `<folder>.previous`, installs the new one and checks it starts.
+If the check fails it restores the old program automatically. The data folder is never replaced.
+
+## Mileage, project parties, workload
+Expenses > Record mileage (miles x the company rate; an administrator sets the rate under the settings API). Projects > Parties records client, owner, designer, contractor with a contact. Reports > Workload shows hours per employee for the last four weeks.

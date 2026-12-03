@@ -76,6 +76,8 @@ def main(argv=None):
     s.add_argument("--certs"); s.add_argument("--insecure-dev", action="store_true", help="HTTP without TLS. Development only.")
     b = sp.add_parser("backup"); b.add_argument("--data", required=True); b.add_argument("--dest", required=True); b.add_argument("--plain", action="store_true", help="Do not encrypt (not recommended)")
     v = sp.add_parser("verify-backup"); v.add_argument("path"); v.add_argument("--workdir", help="Where to unpack an encrypted backup (isolated folder)")
+    i = sp.add_parser("import-legacy", help="Import clients/contacts/projects exported from Access as CSV (dry run unless --apply)")
+    i.add_argument("--data", required=True); i.add_argument("--clients"); i.add_argument("--contacts"); i.add_argument("--projects"); i.add_argument("--apply", action="store_true")
     k = sp.add_parser("make-cert"); k.add_argument("--out", required=True); k.add_argument("--host", action="append", required=True, help="Server name or IP (repeat)"); k.add_argument("--company", default="CRC")
     q = sp.add_parser("security-check"); q.add_argument("--data", required=True); q.add_argument("--certs")
     n = ap.parse_args(argv)
@@ -94,6 +96,9 @@ def main(argv=None):
         print(("https" if n.certs else "http") + f"://{n.host}:{n.port}"); 
         try: srv.start()
         except KeyboardInterrupt: srv.stop()
+    elif n.cmd == "import-legacy":
+        from .legacy import import_legacy
+        print(json.dumps(import_legacy(n.data, n.clients, n.contacts, n.projects, n.apply), indent=2))
     elif n.cmd == "make-cert": print("Certificates in", sec.make_certs(n.out, n.host, n.company), "- install ca.crt on each workstation (Trusted Root CAs). Keep ca.key private.")
     elif n.cmd == "security-check":
         for label, ok in sec.security_check(n.data, n.certs): print(("PASS  " if ok else "FAIL  ") + label)

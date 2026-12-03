@@ -16,7 +16,7 @@ EXTRA_COLUMNS = {
     "Projects": ["FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
                  "WorkAuthorizedAt TEXT", "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'"],
     "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER"],
-    "Expenses": ["CreatedByUserID INTEGER"],
+    "Expenses": ["CreatedByUserID INTEGER", "Miles REAL"],
     "Users": ["LastLoginAt TEXT"],
     "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1"],
     "ProjectDocuments": ["EngagementNo TEXT", "StorageArea TEXT", "Sha256 TEXT", "Subfolder TEXT", "AddedByUserID INTEGER", "ChangeOrderID INTEGER"],
@@ -102,3 +102,4 @@ def seed_lookups(c):
         for r in csv.DictReader(fh):
             c.execute("INSERT OR IGNORE INTO Settings VALUES(?,?)", (r["SettingName"], r["SettingValue"]))
     c.execute("INSERT OR IGNORE INTO Settings VALUES('ProjectVisibility','All')")
+    c.execute("INSERT OR IGNORE INTO Settings VALUES('MileageRate','0.70')")

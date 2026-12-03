@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from crc.app import create_app
 from crc import cli
+from crc import db
 
 PW = "Correct-Horse-9"
 class Clock:
@@ -28,6 +29,7 @@ class Client:
         r = getattr(self.c, m)(url, json=js, headers=self.h({"Idempotency-Key": key} if key else None)); return r
     def get(self, u): return self.req("get", u)
     def post(self, u, js=None, key=None): return self.req("post", u, js or {}, key)
+    def delete(self, u): return self.req("delete", u)
     def upload(self, number, cat, name, data=b"x", title=None):
         import io
         return self.c.post(f"/api/engagements/{number}/documents", headers=self.h(), content_type="multipart/form-data",
@@ -487,3 +489,36 @@ def test_fee_types(env):
     assert rows[r.get_json()["ProposalNo"]]["HourlyRate"] == 180 and rows[r2.get_json()["ProposalNo"]]["FeeType"] == "T&M"
     issue_accept(adm, pid); adm.post(f"/api/proposals/{pid}/accept")
     pr = adm.get("/api/projects").get_json()[0]; assert pr["FeeType"] == "T&M"
+
+def test_mileage_parties_workload(env):
+    adm, cid = setup(env)
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    pj = adm.get("/api/projects").get_json()[0]["ProjectID"]
+    assert adm.post("/api/settings/mileage-rate", {"rate": 0.7}).status_code == 200
+    assert adm.post("/api/settings/mileage-rate", {"rate": 0}).status_code == 400
+    r = adm.post("/api/mileage", {"ExpenseDate": "2026-03-02", "ProjectID": pj, "Miles": 40}); assert r.status_code == 201 and r.get_json()["Amount"] == 28.0
+    assert adm.post("/api/mileage", {"ExpenseDate": "2026-03-02", "Miles": -3}).status_code == 400
+    ex = [e for e in adm.get("/api/expenses").get_json() if e["Category"] == "Mileage"]; assert ex and ex[0]["Miles"] == 40
+    roles = adm.get("/api/party-roles").get_json(); assert len(roles) >= 5
+    ct = adm.post(f"/api/clients/{cid}/contacts", {"FirstName": "Al", "LastName": "Lee"}).get_json()
+    pa = adm.post(f"/api/projects/{pj}/parties", {"ClientID": cid, "ProjectPartyRoleID": roles[0]["ProjectPartyRoleID"], "ContactID": ct["ContactID"]}); assert pa.status_code == 201
+    assert adm.post(f"/api/projects/{pj}/parties", {"ClientID": cid, "ProjectPartyRoleID": roles[0]["ProjectPartyRoleID"]}).status_code == 409
+    assert adm.post(f"/api/projects/{pj}/parties", {"ClientID": 9999, "ProjectPartyRoleID": roles[0]["ProjectPartyRoleID"]}).status_code == 400
+    assert adm.get(f"/api/projects/{pj}/parties").get_json()[0]["ContactName"] == "Al Lee"
+    assert adm.delete(f"/api/parties/{pa.get_json()['ProjectPartyID']}").status_code == 200 and adm.get(f"/api/projects/{pj}/parties").get_json() == []
+    w = adm.get("/api/workload").get_json(); assert len(w["weeks"]) == 4 and w["rows"]
+
+def test_legacy_import(tmp_path):
+    from crc import legacy
+    d = tmp_path / "d"; cli.init_company(str(d), "Co", str(tmp_path / "R"), "owner", "Temp-Pass-1234")
+    (tmp_path / "c.csv").write_text("ClientID,ClientNo,CompanyName,Email\n7,C-1,Acme,a@x.com\n8,,Beta,\n9,,,\n")
+    (tmp_path / "k.csv").write_text("ContactID,ClientID,FirstName,LastName\n1,7,Al,Lee\n")
+    (tmp_path / "p.csv").write_text("ProjectNo,ClientID,ProjectName,ProjectAddress,Status,StartDate,ContractAmount,BillingMethod\n"
+        "24-0150,7,Wall,1 Main,Active,03/04/2024,\"$5,000.00\",Fixed\n25-0007,8,Sign,2 Elm,Active,2025-02-01,,T&M\nBAD,7,x,y,Active,,,\n24-0151,99,x,y,Active,,,\n")
+    a = (str(d), str(tmp_path / "c.csv"), str(tmp_path / "k.csv"), str(tmp_path / "p.csv"))
+    dry = legacy.import_legacy(*a); assert dry["projects_new"] == 2 and dry["clients_new"] == 2 and not dry["applied"] and len(dry["problems"]) == 3
+    c = db.connect(str(d / "crc.db")); assert c.execute("SELECT COUNT(*) FROM Projects").fetchone()[0] == 0; c.close()   # dry run wrote nothing
+    ok = legacy.import_legacy(*a, apply=True); assert ok["projects_new"] == 2 and ok["contacts_new"] == 1
+    again = legacy.import_legacy(*a, apply=True); assert again["projects_new"] == 0 and again["projects_skipped"] == 2 and again["clients_new"] == 0
+    c = db.connect(str(d / "crc.db")); seq = dict(c.execute("SELECT Year,LastNumber FROM NumberSequences").fetchall()); c.close()
+    assert seq[2024] == 150 and seq[2025] == 7
