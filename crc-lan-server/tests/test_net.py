@@ -522,3 +522,14 @@ def test_legacy_import(tmp_path):
     again = legacy.import_legacy(*a, apply=True); assert again["projects_new"] == 0 and again["projects_skipped"] == 2 and again["clients_new"] == 0
     c = db.connect(str(d / "crc.db")); seq = dict(c.execute("SELECT Year,LastNumber FROM NumberSequences").fetchall()); c.close()
     assert seq[2024] == 150 and seq[2025] == 7
+
+def test_wizard_password_retry(tmp_path, monkeypatch, capsys):
+    from crc import launcher
+    monkeypatch.setenv("CRC_HOME", str(tmp_path / "home"))
+    pws = iter(["short", "long-enough-pass-1", "different-pass-123", "long-enough-pass-1", "long-enough-pass-1"])
+    monkeypatch.setattr("getpass.getpass", lambda p="": next(pws))
+    ans = iter(["Co", "owner", str(tmp_path / "R"), ""])
+    monkeypatch.setattr("builtins.input", lambda p="": next(ans))
+    monkeypatch.setattr(launcher, "is_admin", lambda: False)
+    cfg = launcher.wizard(); out = capsys.readouterr().out
+    assert "Too short" in out and "did not match" in out and "accepted" in out and cfg["port"]

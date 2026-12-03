@@ -53,8 +53,13 @@ def wizard():
     print("== CRC Practice Manager: first-time setup (do this on the SERVER computer only) ==")
     company = input("Company name: ").strip()
     owner = input("Owner user name (e.g. owner): ").strip() or "owner"
-    pw = getpass.getpass("Temporary password for the owner (12+ characters; you will change it at first sign-in): ")
-    if len(pw) < 12 or pw != getpass.getpass("Repeat password: "): sys.exit("Passwords must match and be at least 12 characters.")
+    print("\nChoose a temporary password for the owner (12 or more characters; you change it at first sign-in).")
+    print("NOTE: Windows shows nothing while you type a password - not even dots. That is normal. Type it and press Enter.")
+    while True:
+        pw = getpass.getpass("Password: ")
+        if len(pw) < 12: print(f"  Too short: {len(pw)} characters received, need at least 12. Try again."); continue
+        if pw != getpass.getpass("Type the same password again: "): print("  The two entries did not match. Try again."); continue
+        print(f"  Password accepted ({len(pw)} characters)."); break
     default_root = "D:\\CRC Engineering" if platform.system() == "Windows" and Path("D:\\").exists() else str(Path.home() / "CRC Engineering")
     root = input(f"Folder for Projects/Administration files [{default_root}]: ").strip() or default_root
     hosts = detect_hosts(); print("Employees will reach this server as:", ", ".join(hosts))
