@@ -1,0 +1,30 @@
+name: Build Windows program
+on:
+  workflow_dispatch:
+  push:
+    branches: [development/lan-server]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: crc-lan-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and test
+        shell: pwsh
+        run: ./build_windows.ps1
+      - name: Smoke test the built program
+        shell: pwsh
+        run: |
+          $env:CRC_HOME = "$env:RUNNER_TEMP\crc-smoke"
+          & dist\crc-server\crc-server.exe security-check --data "$env:RUNNER_TEMP\x" 2>&1 | Out-String | Write-Host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CRC-Practice-Manager-Windows
+          path: crc-lan-server/dist/CRC-Practice-Manager-Windows.zip

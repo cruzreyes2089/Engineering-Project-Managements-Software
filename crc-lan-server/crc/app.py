@@ -1,0 +1,1428 @@
+import hashlib, json, os, re, secrets, shutil, sqlite3, uuid, zoneinfo
+from datetime import datetime, timedelta, timezone, date
+from functools import wraps
+from pathlib import Path
+from flask import Flask, g, jsonify, request, send_from_directory
+from werkzeug.security import generate_password_hash, check_password_hash
+from . import db as dbm
+from . import folders as fl
+
+class ApiError(Exception):
+    def __init__(self, status, msg): self.status, self.msg = status, msg
+
+def utcnow(): return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+def fmt_phone(p):
+    d = re.sub(r"\D", "", p or "")
+    if len(d) == 11 and d[0] == "1": d = d[1:]
+    return f"({d[:3]}){d[3:6]}-{d[6:]}" if len(d) == 10 else (p or "")
+
+IDLE_MINUTES = 30
+MAX_FAILS, LOCK_MINUTES = 5, 15
+MIN_PASSWORD = 12
+
+def create_app(data_dir, today=None):
+    """data_dir: server-local directory holding crc.db. Never a network share."""
+    data_dir = Path(data_dir); data_dir.mkdir(parents=True, exist_ok=True)
+    app = Flask(__name__, static_folder=str(Path(__file__).parent / "static"))
+    app.config["DB_PATH"] = str(data_dir / "crc.db")
+    app.config["TODAY"] = today  # callable returning company business date (tests may override)
+
+    def conn():
+        if "db" not in g: g.db = dbm.connect(app.config["DB_PATH"])
+        return g.db
+
+    @app.teardown_appcontext
+    def close(_):
+        c = g.pop("db", None)
+        if c: c.close()
+
+    def company():
+        r = conn().execute("SELECT * FROM Company").fetchone()
+        if not r: raise ApiError(503, "Company not initialized. The owner must run 'crc init' on the host.")
+        return r
+
+    def business_today():
+        if app.config["TODAY"]: return app.config["TODAY"]()
+        return datetime.now(zoneinfo.ZoneInfo(company()["TimeZone"])).date()
+
+    # ---------- auth ----------
+    def perms_for(role_name):
+        rows = conn().execute("""SELECT p.PermissionCode FROM Roles r JOIN RolePermissions rp ON rp.RoleID=r.RoleID
+          JOIN Permissions p ON p.PermissionID=rp.PermissionID WHERE r.RoleName=? AND rp.Allowed<>0""", (role_name,)).fetchall()
+        return {r[0] for r in rows}
+
+    def current(require_changed=True):
+        h = request.headers.get("Authorization", "")
+        if not h.startswith("Bearer "): raise ApiError(401, "Sign in required.")
+        th = hashlib.sha256(h[7:].encode()).hexdigest()
+        r = conn().execute("""SELECT s.ExpiresAt,s.LastSeenAt, u.UserID,u.UserName,u.Role,u.IsActive,u.EmployeeID,u.ForcePasswordChange
+          FROM Sessions s JOIN Users u ON u.UserID=s.UserID WHERE s.TokenHash=?""", (th,)).fetchone()
+        now = utcnow(); idle_limit = (datetime.now(timezone.utc) - timedelta(minutes=IDLE_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+        if not r or r["ExpiresAt"] < now or not r["IsActive"] or (r["LastSeenAt"] and r["LastSeenAt"] < idle_limit):
+            if r: conn().execute("DELETE FROM Sessions WHERE TokenHash=?", (th,))
+            raise ApiError(401, "Session expired or access revoked.")
+        if not r["LastSeenAt"] or r["LastSeenAt"] < (datetime.now(timezone.utc) - timedelta(seconds=60)).strftime("%Y-%m-%d %H:%M:%S"):
+            conn().execute("UPDATE Sessions SET LastSeenAt=? WHERE TokenHash=?", (now, th))
+        if require_changed and r["ForcePasswordChange"]: raise ApiError(403, "Password change required.")
+        return {"id": r["UserID"], "name": r["UserName"], "role": r["Role"], "emp": r["EmployeeID"], "perms": perms_for(r["Role"])}
+
+    def need(*codes, any_=False):
+        def deco(f):
+            @wraps(f)
+            def w(*a, **k):
+                u = current(); g.user = u
+                ok = any(c in u["perms"] for c in codes) if any_ else all(c in u["perms"] for c in codes)
+                if not ok: raise ApiError(403, "Not permitted.")
+                return f(*a, **k)
+            return w
+        return deco
+
+    def audit(action, table, rid, details=""):
+        conn().execute("INSERT INTO AuditLog(UserID,EventDate,ActionType,TableName,RecordID,Details) VALUES(?,?,?,?,?,?)",
+                       (g.user["id"] if "user" in g else None, utcnow(), action, table, str(rid), details))
+
+    class Tx:
+        """BEGIN IMMEDIATE transaction with idempotency-key replay."""
+        def __enter__(self):
+            conn().execute("BEGIN IMMEDIATE"); self.key = request.headers.get("Idempotency-Key"); self.replay = None
+            if self.key:
+                r = conn().execute("SELECT Status,Response FROM IdempotencyKeys WHERE Key=? AND UserID=? AND Route=?",
+                                   (self.key, g.user["id"], request.path)).fetchone()
+                if r: self.replay = (json.loads(r["Response"]), r["Status"])
+            return self
+        def done(self, body, status=200):
+            if self.key and not self.replay:
+                conn().execute("INSERT INTO IdempotencyKeys VALUES(?,?,?,?,?,?)",
+                               (self.key, g.user["id"], request.path, status, json.dumps(body), utcnow()))
+            return body, status
+        def __exit__(self, et, ev, tb):
+            conn().execute("ROLLBACK" if et else "COMMIT")
+            return False
+
+    def allocate_number(year):
+        c = conn(); yy = f"{year % 100:02d}"
+        c.execute("INSERT OR IGNORE INTO NumberSequences VALUES(?,0)", (year,))
+        s = Path(dbm_settings("ProductionRootPath")) if dbm_settings("ProductionRootPath") else None
+        a = Path(dbm_settings("RestrictedRootPath")) if dbm_settings("RestrictedRootPath") else None
+        while True:
+            c.execute("UPDATE NumberSequences SET LastNumber=LastNumber+1 WHERE Year=?", (year,))
+            n = c.execute("SELECT LastNumber FROM NumberSequences WHERE Year=?", (year,)).fetchone()[0]
+            if n > 9999: raise ApiError(409, "Annual number space exhausted.")
+            no = f"{yy}-{n:04d}"
+            # never hand out a number whose folder already exists on disk without a DB record
+            if any(r and fl.find_by_prefix(r / str(year), no) for r in (s, a)): continue
+            return no
+
+    def dbm_settings(field):
+        r = conn().execute(f"SELECT {field} FROM DocumentStorageSettings ORDER BY StorageSettingsID LIMIT 1").fetchone()
+        return r[0] if r else None
+
+    # ---------- errors ----------
+    @app.after_request
+    def secure_headers(r):
+        r.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        r.headers.setdefault("X-Content-Type-Options", "nosniff"); r.headers["Referrer-Policy"] = "no-referrer"
+        r.headers["X-Frame-Options"] = "DENY"; r.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if request.is_secure: r.headers["Strict-Transport-Security"] = "max-age=31536000"
+        if request.path.startswith("/api/"): r.headers["Cache-Control"] = "no-store"
+        return r
+
+    @app.errorhandler(ApiError)
+    def api_err(e): return jsonify(error=e.msg), e.status
+    @app.errorhandler(fl.FolderConflict)
+    def fc(e): return jsonify(error=str(e)), 409
+    @app.errorhandler(sqlite3.IntegrityError)
+    def ie(e): return jsonify(error=f"Conflicts with existing data: {e}"), 409
+    @app.errorhandler(sqlite3.OperationalError)
+    def oe(e): return jsonify(error="Server busy or unavailable; nothing was saved. Retry."), 503
+
+    def body():
+        d = request.get_json(silent=True)
+        if not isinstance(d, dict): raise ApiError(400, "JSON body required.")
+        return d
+
+    def req(d, *fields):
+        miss = [f for f in fields if d.get(f) in (None, "")]
+        if miss: raise ApiError(400, "Required: " + ", ".join(miss))
+
+    def rowd(r): return dict(r) if r else None
+
+    # ---------- info / login ----------
+    @app.get("/api/info")
+    def info():
+        r = conn().execute("SELECT CompanyUid,Name,SchemaVersion FROM Company").fetchone()
+        return jsonify(initialized=bool(r), company=rowd(r), protocol=1)
+
+    @app.post("/api/login")
+    def login():
+        d = body(); req(d, "username", "password"); company()
+        key = str(d["username"]).strip().lower()[:100]; c = conn()
+        la = c.execute("SELECT Fails,LockedUntil FROM LoginAttempts WHERE UserKey=?", (key,)).fetchone()
+        if la and la["LockedUntil"] and la["LockedUntil"] > utcnow():
+            raise ApiError(429, "Too many failed attempts. Try again in 15 minutes or ask an administrator.")
+        u = c.execute("SELECT * FROM Users WHERE UserName=? COLLATE NOCASE", (d["username"],)).fetchone()
+        ok = bool(u) and bool(u["IsActive"]) and check_password_hash(u["PasswordHash"], d["password"])
+        if not u: check_password_hash("scrypt:32768:8:1$x$" + "0" * 128, d["password"])   # equalize timing
+        if not ok:
+            fails = (la["Fails"] if la else 0) + 1
+            lock = (datetime.now(timezone.utc) + timedelta(minutes=LOCK_MINUTES)).strftime("%Y-%m-%d %H:%M:%S") if fails >= MAX_FAILS else None
+            c.execute("INSERT INTO LoginAttempts VALUES(?,?,?) ON CONFLICT(UserKey) DO UPDATE SET Fails=?,LockedUntil=?", (key, fails % MAX_FAILS if lock else fails, lock, fails % MAX_FAILS if lock else fails, lock))
+            c.execute("INSERT INTO AuditLog(UserID,EventDate,ActionType,TableName,RecordID,Details) VALUES(?,?,?,?,?,?)",
+                      (u["UserID"] if u else None, utcnow(), "LoginLocked" if lock else "LoginFailed", "Users", key, request.remote_addr))
+            raise ApiError(401, "Invalid user name or password.")
+        c.execute("DELETE FROM LoginAttempts WHERE UserKey=?", (key,))
+        tok = secrets.token_urlsafe(32)
+        conn().execute("INSERT INTO Sessions VALUES(?,?,?,?,?)", (hashlib.sha256(tok.encode()).hexdigest(), u["UserID"], utcnow(),
+                       (datetime.now(timezone.utc) + timedelta(hours=10)).strftime("%Y-%m-%d %H:%M:%S"), utcnow()))
+        conn().execute("UPDATE Users SET LastLoginAt=? WHERE UserID=?", (utcnow(), u["UserID"]))
+        return jsonify(token=tok, user=u["UserName"], role=u["Role"], mustChangePassword=bool(u["ForcePasswordChange"]),
+                       permissions=sorted(perms_for(u["Role"])))
+
+    @app.post("/api/logout")
+    def logout():
+        h = request.headers.get("Authorization", "")[7:]
+        conn().execute("DELETE FROM Sessions WHERE TokenHash=?", (hashlib.sha256(h.encode()).hexdigest(),))
+        return jsonify(ok=True)
+
+    @app.post("/api/password")
+    def change_password():
+        u = current(require_changed=False); d = body(); req(d, "old", "new")
+        row = conn().execute("SELECT PasswordHash FROM Users WHERE UserID=?", (u["id"],)).fetchone()
+        if not check_password_hash(row[0], d["old"]): raise ApiError(403, "Current password is wrong.")
+        if len(d["new"]) < MIN_PASSWORD or d["new"] == d["old"]: raise ApiError(400, f"New password must differ and be at least {MIN_PASSWORD} characters.")
+        conn().execute("UPDATE Users SET PasswordHash=?,ForcePasswordChange=0,PasswordChangedDate=? WHERE UserID=?",
+                       (generate_password_hash(d["new"]), utcnow(), u["id"]))
+        conn().execute("INSERT INTO UserPasswordAudit(UserID,ActionDate,ActionByUserID,ActionType,Notes) VALUES(?,?,?,?,?)",
+                       (u["id"], utcnow(), u["id"], "Change", "self"))
+        return jsonify(ok=True)
+
+    @app.get("/api/me")
+    def me():
+        u = current(); return jsonify(user=u["name"], role=u["role"], employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
+                                      businessDate=business_today().isoformat(), company=company()["Name"])
+
+    # ---------- visibility helpers ----------
+    def sees_all_projects(u): return bool({"Projects.Edit", "Projects.Admin", "TimeApproval.Edit"} & u["perms"])
+
+    def visibility_mode():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ProjectVisibility'").fetchone()
+        return r[0] if r else "All"
+
+    def visible_project(pid, on=None):
+        u = g.user
+        p = conn().execute("SELECT * FROM Projects WHERE ProjectID=?", (pid,)).fetchone()
+        if not p: raise ApiError(404, "Not found.")
+        if sees_all_projects(u) or "TimeEntries.UseUnassignedProject" in u["perms"]: return p
+        if visibility_mode() == "All" and not p["Restricted"]: return p
+        on = on or business_today().isoformat()
+        a = conn().execute("""SELECT 1 FROM ProjectAssignments WHERE ProjectID=? AND EmployeeID=?
+              AND (AssignmentStart IS NULL OR AssignmentStart<=?) AND (AssignmentEnd IS NULL OR AssignmentEnd>=?)""",
+                           (pid, u["emp"], on, on)).fetchone()
+        if not a: raise ApiError(404, "Not found.")  # do not leak existence
+        return p
+
+    # ---------- clients / contacts ----------
+    @app.get("/api/clients")
+    @need("Clients.View")
+    def clients():
+        q = f"%{request.args.get('q','')}%"
+        rows = conn().execute("""SELECT * FROM Clients WHERE CompanyName LIKE ? OR LastName LIKE ? OR FirstName LIKE ?
+                 ORDER BY COALESCE(NULLIF(CompanyName,''),LastName)""", (q, q, q)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/clients")
+    @need("Clients.Edit")
+    def client_create():
+        d = body()
+        if not (d.get("CompanyName") or d.get("LastName")): raise ApiError(400, "Required: CompanyName or LastName")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            n = conn().execute("SELECT COALESCE(MAX(ClientID),0)+1 FROM Clients").fetchone()[0]
+            cur = conn().execute("""INSERT INTO Clients(ClientNo,ClientType,CompanyName,FirstName,LastName,Email,Phone,Address1,Address2,
+               City,State,Zip,Status,Notes,CreatedAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               (f"C-{n:05d}", d.get("ClientType", "Company"), d.get("CompanyName"), d.get("FirstName"), d.get("LastName"),
+                d.get("Email"), fmt_phone(d.get("Phone")), d.get("Address1"), d.get("Address2"), d.get("City"), d.get("State"),
+                d.get("Zip"), "Active", d.get("Notes"), utcnow()))
+            audit("Create", "Clients", cur.lastrowid)
+            b, s = tx.done({"ClientID": cur.lastrowid, "ClientNo": f"C-{n:05d}"}, 201)
+        return jsonify(b), s
+
+    @app.put("/api/clients/<int:cid>")
+    @need("Clients.Edit")
+    def client_update(cid):
+        d = body(); allowed = ["ClientType", "CompanyName", "FirstName", "LastName", "Email", "Phone", "Address1", "Address2",
+                               "City", "State", "Zip", "Status", "Notes"]
+        sets = {k: (fmt_phone(d[k]) if k == "Phone" else d[k]) for k in allowed if k in d}
+        if not sets: raise ApiError(400, "Nothing to update.")
+        with Tx():
+            cur = conn().execute(f"UPDATE Clients SET {','.join(k+'=?' for k in sets)} WHERE ClientID=?", (*sets.values(), cid))
+            if not cur.rowcount: raise ApiError(404, "Not found.")
+            audit("Update", "Clients", cid)
+        return jsonify(ok=True)
+
+    @app.get("/api/clients/<int:cid>/contacts")
+    @need("Contacts.View")
+    def contacts(cid):
+        return jsonify([dict(r) for r in conn().execute("SELECT * FROM Contacts WHERE ClientID=? ORDER BY IsPrimary DESC,LastName", (cid,))])
+
+    @app.post("/api/clients/<int:cid>/contacts")
+    @need("Contacts.Edit")
+    def contact_create(cid):
+        d = body(); req(d, "LastName")
+        with Tx():
+            if d.get("IsPrimary"): conn().execute("UPDATE Contacts SET IsPrimary=0 WHERE ClientID=?", (cid,))
+            cur = conn().execute("INSERT INTO Contacts(ClientID,FirstName,LastName,Title,Email,Phone,IsPrimary) VALUES(?,?,?,?,?,?,?)",
+                (cid, d.get("FirstName"), d["LastName"], d.get("Title"), d.get("Email"), fmt_phone(d.get("Phone")), 1 if d.get("IsPrimary") else 0))
+            audit("Create", "Contacts", cur.lastrowid)
+        return jsonify(ContactID=cur.lastrowid), 201
+
+    # ---------- proposals ----------
+    def provision(number, address, want_project):
+        """Create/reuse folders outside the DB transaction; state is recorded so failures can be retried."""
+        prod, adm = dbm_settings("ProductionRootPath"), dbm_settings("RestrictedRootPath")
+        year = 2000 + int(number[:2])
+        try:
+            ap, _ = fl.ensure(Path(adm), year, number, address, fl.ADMIN_SUBS)
+            pp = None
+            if want_project: pp, _ = fl.ensure(Path(prod), year, number, address, fl.PROJECT_SUBS)
+            st, det = "Ready", None
+        except (fl.FolderConflict, OSError) as e:
+            ap = pp = None; st, det = "Failed", str(e)
+        conn().execute("""INSERT INTO EngagementFolders VALUES(?,?,?,?,?,?) ON CONFLICT(Number) DO UPDATE SET
+            AdminPath=COALESCE(excluded.AdminPath,AdminPath), ProjectPath=COALESCE(excluded.ProjectPath,ProjectPath),
+            Status=excluded.Status, Detail=excluded.Detail, UpdatedAt=excluded.UpdatedAt""",
+            (number, str(ap) if ap else None, str(pp) if pp else None, st, det, utcnow()))
+        return st, det
+
+    @app.get("/api/proposals")
+    @need("Proposals.View")
+    def proposals():
+        rows = conn().execute("""SELECT p.*,COALESCE(NULLIF(c.CompanyName,''),c.LastName) ClientName FROM Proposals p
+            LEFT JOIN Clients c ON c.ClientID=p.ClientID ORDER BY p.ProposalNo DESC""").fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/proposals")
+    @need("Proposals.Edit")
+    def proposal_create():
+        d = body(); req(d, "ClientID", "ProjectSummary", "ProjectLocationText")
+        ft = d.get("FeeType", "Fixed")
+        if ft not in ("Fixed", "T&M"): raise ApiError(400, "FeeType must be Fixed or T&M.")
+        try: fee = float(d.get("Fee") or 0); rate = float(d["HourlyRate"]) if d.get("HourlyRate") not in (None, "") else None
+        except ValueError: raise ApiError(400, "Fee and hourly rate must be numbers.")
+        if fee < 0 or (rate is not None and rate <= 0): raise ApiError(400, "Fee cannot be negative; rate must be positive.")
+        if ft == "Fixed" and fee <= 0: raise ApiError(400, "Enter the fixed fee.")
+        if ft == "T&M" and rate is None:
+            r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='DefaultTMRate'").fetchone()
+            rate = float(r[0]) if r and r[0] else None
+            if rate is None: raise ApiError(400, "Enter the T&M hourly rate (or set a default rate in settings).")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone(): raise ApiError(400, "Unknown client.")
+            today = business_today(); no = allocate_number(today.year)
+            cur = conn().execute("""INSERT INTO Proposals(ProposalNo,ClientID,ProposalDate,Fee,Status,Notes,ProjectSummary,ProjectLocationText,
+               PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               (no, d["ClientID"], today.isoformat(), fee, "Draft", d.get("Notes"), d["ProjectSummary"], d["ProjectLocationText"],
+                d.get("PropertyOwnerName"), d.get("DesignCompanyName"), g.user["id"], utcnow(), ft, rate if ft == "T&M" else None))
+            conn().execute("INSERT INTO ProposalStatusAudit(ProposalID,ChangedAt,IsAutomatic,NewStatus,ChangedBy,Reason) VALUES(?,?,?,?,?,?)",
+                           (cur.lastrowid, utcnow(), 0, "Draft", g.user["name"], "Created"))
+            conn().execute("INSERT INTO EngagementFolders VALUES(?,?,?,?,?,?)", (no, None, None, "Pending", None, utcnow()))
+            audit("Create", "Proposals", cur.lastrowid, no)
+            b, s = tx.done({"ProposalID": cur.lastrowid, "ProposalNo": no}, 201)
+        if not tx.replay:
+            st, det = provision(no, d["ProjectLocationText"], False)
+            conn().execute("UPDATE Proposals SET FolderStatus=? WHERE ProposalNo=?", (st, no)); b["FolderStatus"] = st
+        return jsonify(b), s
+
+    def get_prop(pid):
+        p = conn().execute("SELECT * FROM Proposals WHERE ProposalID=?", (pid,)).fetchone()
+        if not p: raise ApiError(404, "Not found.")
+        return p
+
+    def transition(pid, frm, to, extra=None, reason=None):
+        extra = extra or {}
+        sets = ",".join(f"{k}=?" for k in extra)
+        cur = conn().execute(f"UPDATE Proposals SET Status=?,RowVersion=RowVersion+1{','+sets if sets else ''} WHERE ProposalID=? AND Status IN ({','.join('?'*len(frm))})",
+                             (to, *extra.values(), pid, *frm))
+        if not cur.rowcount: raise ApiError(409, "Proposal changed status; reload and retry.")
+        conn().execute("INSERT INTO ProposalStatusAudit(ProposalID,ChangedAt,IsAutomatic,OldStatus,NewStatus,ChangedBy,Reason) VALUES(?,?,?,?,?,?,?)",
+                       (pid, utcnow(), 0, frm[0] if len(frm) == 1 else None, to, g.user["name"], reason))
+
+    @app.post("/api/proposals/<int:pid>/conflict")
+    @need("Proposals.Edit")
+    def conflict(pid):
+        d = body()
+        if "cleared" not in d: raise ApiError(400, "Required: cleared (true/false).")
+        with Tx():
+            get_prop(pid)
+            conn().execute("UPDATE Proposals SET ConflictCleared=?,ConflictNote=?,ConflictBy=?,ConflictAt=? WHERE ProposalID=?",
+                           (1 if d["cleared"] else 0, d.get("note"), g.user["name"], utcnow(), pid))
+            audit("Conflict", "Proposals", pid, "cleared" if d["cleared"] else "HOLD")
+        return jsonify(ok=True)
+
+    @app.post("/api/proposals/<int:pid>/issue")
+    @need("Proposals.Edit")
+    def issue(pid):
+        with Tx():
+            p = get_prop(pid)
+            if p["ConflictCleared"] != 1: raise ApiError(409, "Complete the conflict screen (clear) before issuing.")
+            transition(pid, ["Draft"], "Issued", {"IssueDate": utcnow()[:10], "SentBy": g.user["name"]})
+        return jsonify(ok=True)
+
+    @app.post("/api/proposals/<int:pid>/reject")
+    @need("Proposals.Edit")
+    def reject(pid):
+        d = body()
+        with Tx():
+            get_prop(pid)
+            transition(pid, ["Draft", "Issued"], "Rejected", {"RejectedDate": utcnow()[:10], "RejectedBy": g.user["name"], "RejectedReason": d.get("reason")}, d.get("reason"))
+        return jsonify(ok=True)
+
+    @app.post("/api/proposals/<int:pid>/accept")
+    @need("Proposals.Edit", "Projects.Edit")
+    def accept(pid):
+        d = request.get_json(silent=True) or {}
+        with Tx() as tx:
+            p = get_prop(pid)
+            if p["ProjectID"]:  # already accepted: idempotent, same project
+                return jsonify(ProjectID=p["ProjectID"], ProjectNo=p["ProposalNo"], already=True)
+            if p["ConflictCleared"] != 1: raise ApiError(409, "Conflict screen not cleared.")
+            if p["Status"] not in ("Issued", "Draft"): raise ApiError(409, f"Cannot accept a {p['Status']} proposal.")
+            cur = conn().execute("""INSERT INTO Projects(ProjectNo,ClientID,ProjectName,ProjectAddress,Status,ContractAmount,ScopeNotes,CreatedAt,ProposalID,FeeType,HourlyRate,BillingMethod)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (p["ProposalNo"], p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
+               "Pending Authorization", p["Fee"], p["Scope"], utcnow(), pid, p["FeeType"], p["HourlyRate"], p["FeeType"]))
+            pj = cur.lastrowid
+            conn().execute("UPDATE Proposals SET ProjectID=? WHERE ProposalID=?", (pj, pid))
+            transition(pid, ["Issued", "Draft"], "Accepted", {"AcceptedDate": utcnow()[:10], "AcceptedBy": g.user["name"], "AcceptanceNote": d.get("note")})
+            audit("Accept", "Proposals", pid, p["ProposalNo"])
+        st, det = provision(p["ProposalNo"], p["ProjectLocationText"], True)
+        conn().execute("UPDATE Projects SET FolderStatus=? WHERE ProjectID=?", (st, pj))
+        row = conn().execute("SELECT ProjectPath,AdminPath FROM EngagementFolders WHERE Number=?", (p["ProposalNo"],)).fetchone()
+        if st == "Ready":
+            conn().execute("""INSERT OR IGNORE INTO ProjectFolderRegistry(ProjectID,ProductionFolderPath,RestrictedFolderPath,FolderStructureVersion,
+              ProvisionStatus,CreatedAt,CreatedBy) VALUES(?,?,?,?,?,?,?)""", (pj, row["ProjectPath"], row["AdminPath"], "1", "Ready", utcnow(), g.user["name"]))
+        return jsonify(ProjectID=pj, ProjectNo=p["ProposalNo"], FolderStatus=st, FolderDetail=det), 201
+
+    @app.post("/api/projects/<int:pj>/authorize")
+    @need("Projects.Admin")
+    def authorize(pj):
+        with Tx():
+            p = conn().execute("""SELECT p.ProjectNo FROM Projects p WHERE p.ProjectID=?""", (pj,)).fetchone()
+            if not p: raise ApiError(404, "Not found.")
+            if not conn().execute("SELECT 1 FROM ProjectDocuments WHERE EngagementNo=? AND Category='Signed Contract' AND Status='Active'", (p["ProjectNo"],)).fetchone():
+                raise ApiError(409, "Upload the signed contract before authorizing work.")
+            cur = conn().execute("""UPDATE Projects SET WorkAuthorized=1,WorkAuthorizedBy=?,WorkAuthorizedAt=?,Status='Active',
+                 StartDate=COALESCE(StartDate,?) WHERE ProjectID=? AND WorkAuthorized=0""", (g.user["name"], utcnow(), utcnow()[:10], pj))
+            if cur.rowcount: audit("Authorize", "Projects", pj)
+        return jsonify(ok=True)
+
+    @app.post("/api/folders/reconcile")
+    @need("ProjectFolders.Provision")
+    def reconcile():
+        out = []
+        with Tx():
+            rows = conn().execute("SELECT Number FROM EngagementFolders WHERE Status<>'Ready'").fetchall()
+        for r in rows:
+            n = r["Number"]
+            pj = conn().execute("SELECT ProjectID,ProjectAddress FROM Projects WHERE ProjectNo=?", (n,)).fetchone()
+            pr = conn().execute("SELECT ProjectLocationText FROM Proposals WHERE ProposalNo=?", (n,)).fetchone()
+            st, det = provision(n, (pj["ProjectAddress"] if pj else pr["ProjectLocationText"]), bool(pj))
+            out.append({"number": n, "status": st, "detail": det})
+        return jsonify(out)
+
+    @app.get("/api/projects")
+    @need("Projects.View")
+    def projects():
+        u = g.user
+        base = """SELECT p.ProjectID,p.ProjectNo,p.ProjectName,p.ProjectAddress,p.Status,p.ClientID,p.FolderStatus,p.WorkAuthorized,
+                  p.ContractAmount,p.FeeType,p.Restricted FROM Projects p"""
+        if sees_all_projects(u): rows = conn().execute(base + " ORDER BY p.ProjectNo DESC").fetchall()
+        elif visibility_mode() == "All":
+            rows = conn().execute(base + """ WHERE p.Restricted=0 OR EXISTS(SELECT 1 FROM ProjectAssignments a WHERE a.ProjectID=p.ProjectID AND a.EmployeeID=?
+               AND (a.AssignmentStart IS NULL OR a.AssignmentStart<=?) AND (a.AssignmentEnd IS NULL OR a.AssignmentEnd>=?)) ORDER BY p.ProjectNo DESC""",
+               (u["emp"], business_today().isoformat(), business_today().isoformat())).fetchall()
+        else:
+            rows = conn().execute(base + """ JOIN ProjectAssignments a ON a.ProjectID=p.ProjectID AND a.EmployeeID=?
+               AND (a.AssignmentStart IS NULL OR a.AssignmentStart<=?) AND (a.AssignmentEnd IS NULL OR a.AssignmentEnd>=?)
+               ORDER BY p.ProjectNo DESC""", (u["emp"], business_today().isoformat(), business_today().isoformat())).fetchall()
+        res = [dict(r) for r in rows]
+        if "Projects.Admin" not in u["perms"] and "ProjectPlanning.Financial" not in u["perms"]:
+            for r in res: r.pop("ContractAmount", None)
+        return jsonify(res)
+
+    @app.get("/api/projects/<int:pj>/folders")
+    @need("Projects.View")
+    def project_folders(pj):
+        p = visible_project(pj)
+        f = conn().execute("SELECT * FROM EngagementFolders WHERE Number=?", (p["ProjectNo"],)).fetchone()
+        d = rowd(f) or {}
+        d["ProjectUnc"] = to_unc(d.get("ProjectPath"), "Project"); d["AdminUnc"] = to_unc(d.get("AdminPath"), "Administration")
+        if "Documents.RestrictedView" not in g.user["perms"]: d.pop("AdminPath", None); d.pop("AdminUnc", None)
+        d.pop("ProjectPath", None) if d.get("ProjectUnc") else None
+        if "Documents.RestrictedView" not in g.user["perms"] or d.get("AdminUnc"): d.pop("AdminPath", None)
+        return jsonify(d)
+
+    @app.post("/api/projects/<int:pj>/assignments")
+    @need("ProjectAssignments.Edit")
+    def assign(pj):
+        d = body(); req(d, "EmployeeID")
+        with Tx():
+            if not conn().execute("SELECT 1 FROM Projects WHERE ProjectID=?", (pj,)).fetchone(): raise ApiError(404, "Not found.")
+            cur = conn().execute("INSERT INTO ProjectAssignments(ProjectID,EmployeeID,AssignmentStart,AssignmentEnd,Billable,Role,Notes) VALUES(?,?,?,?,?,?,?)",
+                (pj, d["EmployeeID"], d.get("AssignmentStart"), d.get("AssignmentEnd"), d.get("Billable", 1), d.get("Role"), d.get("Notes")))
+            audit("Assign", "ProjectAssignments", cur.lastrowid)
+        return jsonify(ProjectAssignmentID=cur.lastrowid), 201
+
+    # ---------- employees / users ----------
+    @app.get("/api/employees")
+    @need("Employees.View", "Users.View", any_=True)
+    def employees():
+        cols = "EmployeeID,EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,Status,LicenseType,LicenseNo,LicenseExpiration,TimeMethod,Exempt"
+        if "Employees.Admin" in g.user["perms"]: cols += ",HireDate,BillableRate,CostRate"
+        return jsonify([dict(r) for r in conn().execute(f"SELECT {cols} FROM Employees ORDER BY LastName")])
+
+    @app.post("/api/employees")
+    @need("Employees.Edit", "Users.Edit")
+    def employee_create():
+        d = body(); req(d, "FirstName", "LastName", "UserName", "Role")
+        if not conn().execute("SELECT 1 FROM Roles WHERE RoleName=?", (d["Role"],)).fetchone(): raise ApiError(400, "Unknown role.")
+        if d["Role"] == "Administrator" and "Users.Admin" not in g.user["perms"]: raise ApiError(403, "Not permitted.")
+        temp = secrets.token_urlsafe(12)
+        exempt = 0 if d.get("exempt") is False else 1
+        with Tx():
+            n = conn().execute("SELECT COALESCE(MAX(EmployeeID),0)+1 FROM Employees").fetchone()[0]
+            cur = conn().execute("""INSERT INTO Employees(EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,HireDate,Status,BillableRate,CostRate,Exempt,TimeMethod)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (f"E-{n:04d}", d["FirstName"], d["LastName"], d.get("JobTitle"), d.get("Email"),
+                fmt_phone(d.get("Phone")), d.get("HireDate"), "Active", d.get("BillableRate"), d.get("CostRate"), exempt, "Report" if exempt else "Clock"))
+            uc = conn().execute("INSERT INTO Users(EmployeeID,UserName,PasswordHash,Role,IsActive,ForcePasswordChange,PasswordChangedDate) VALUES(?,?,?,?,1,1,?)",
+                (cur.lastrowid, d["UserName"], generate_password_hash(temp), d["Role"], utcnow()))
+            conn().execute("INSERT INTO UserPasswordAudit(UserID,ActionDate,ActionByUserID,ActionType,Notes) VALUES(?,?,?,?,?)",
+                           (uc.lastrowid, utcnow(), g.user["id"], "Create", "temporary password issued"))
+            audit("Create", "Employees", cur.lastrowid)
+        return jsonify(EmployeeID=cur.lastrowid, UserID=uc.lastrowid, temporaryPassword=temp), 201
+
+    @app.post("/api/users/<int:uid>/deactivate")
+    @need("Users.Edit")
+    def deactivate(uid):
+        with Tx():
+            if uid == g.user["id"]: raise ApiError(409, "You cannot deactivate yourself.")
+            cur = conn().execute("UPDATE Users SET IsActive=0 WHERE UserID=?", (uid,))
+            if not cur.rowcount: raise ApiError(404, "Not found.")
+            conn().execute("DELETE FROM Sessions WHERE UserID=?", (uid,)); audit("Deactivate", "Users", uid)
+        return jsonify(ok=True)
+
+    @app.post("/api/users/<int:uid>/reset-password")
+    @need("Users.ResetPassword")
+    def reset_pw(uid):
+        temp = secrets.token_urlsafe(12)
+        with Tx():
+            cur = conn().execute("UPDATE Users SET PasswordHash=?,ForcePasswordChange=1 WHERE UserID=?", (generate_password_hash(temp), uid))
+            if not cur.rowcount: raise ApiError(404, "Not found.")
+            conn().execute("DELETE FROM Sessions WHERE UserID=?", (uid,))
+            conn().execute("INSERT INTO UserPasswordAudit(UserID,ActionDate,ActionByUserID,ActionType,Notes) VALUES(?,?,?,?,?)", (uid, utcnow(), g.user["id"], "Reset", ""))
+        return jsonify(temporaryPassword=temp)
+
+    @app.post("/api/users/<int:uid>/role")
+    @need("Users.Admin")
+    def set_role(uid):
+        d = body(); req(d, "Role")
+        with Tx():
+            if not conn().execute("SELECT 1 FROM Roles WHERE RoleName=?", (d["Role"],)).fetchone(): raise ApiError(400, "Unknown role.")
+            cur = conn().execute("UPDATE Users SET Role=? WHERE UserID=?", (d["Role"], uid))
+            if not cur.rowcount: raise ApiError(404, "Not found.")
+            audit("Role", "Users", uid, d["Role"])
+        return jsonify(ok=True)
+
+
+    # ---------- clock in/out: optional per employee (non-exempt staff are always on Clock) ----------
+    def emp_row(eid):
+        r = conn().execute("SELECT * FROM Employees WHERE EmployeeID=?", (eid,)).fetchone()
+        if not r: raise ApiError(404, "Not found.")
+        return r
+
+    @app.post("/api/employees/<int:eid>/time-method")
+    @need("Employees.Admin")
+    def set_time_method(eid):
+        d = body(); exempt = 0 if d.get("exempt") is False or d.get("exempt") == 0 else 1
+        method = d.get("method", "Clock" if not exempt else "Report")
+        if method not in ("Report", "Clock"): raise ApiError(400, "method must be Report or Clock.")
+        if not exempt and method != "Clock": raise ApiError(409, "Non-exempt (overtime-eligible) employees must use Clock in/out.")
+        with Tx():
+            emp_row(eid)
+            conn().execute("UPDATE Employees SET Exempt=?,TimeMethod=? WHERE EmployeeID=?", (exempt, method, eid))
+            audit("TimeMethod", "Employees", eid, f"exempt={exempt} method={method}")
+        return jsonify(ok=True)
+
+    def local_date(ts):
+        tz = zoneinfo.ZoneInfo(company()["TimeZone"])
+        return datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(tz).date().isoformat()
+
+    def clocked_hours(eid, day):
+        tot = 0.0
+        for r in conn().execute("SELECT ClockIn,ClockOut FROM AttendanceSessions WHERE EmployeeID=?", (eid,)):
+            if local_date(r["ClockIn"]) != day: continue
+            end = r["ClockOut"] or utcnow()
+            tot += (datetime.strptime(end, "%Y-%m-%d %H:%M:%S") - datetime.strptime(r["ClockIn"], "%Y-%m-%d %H:%M:%S")).total_seconds() / 3600
+        return tot
+
+    @app.post("/api/attendance/clock-in")
+    @need("Attendance.Clock")
+    def clock_in():
+        with Tx():
+            e = emp_row(g.user["emp"])
+            if e["TimeMethod"] != "Clock": raise ApiError(409, "Your profile uses reported time, not clock in/out.")
+            cur = conn().execute("INSERT INTO AttendanceSessions(EmployeeID,ClockIn,ClockInUserID,CreatedAt,Adjusted) VALUES(?,?,?,?,0)", (e["EmployeeID"], utcnow(), g.user["id"], utcnow()))
+        return jsonify(AttendanceID=cur.lastrowid), 201
+
+    @app.post("/api/attendance/clock-out")
+    @need("Attendance.Clock")
+    def clock_out():
+        with Tx():
+            cur = conn().execute("UPDATE AttendanceSessions SET ClockOut=?,ClockOutUserID=?,ModifiedAt=? WHERE EmployeeID=? AND ClockOut IS NULL", (utcnow(), g.user["id"], utcnow(), g.user["emp"]))
+            if not cur.rowcount: raise ApiError(409, "You are not clocked in.")
+        return jsonify(ok=True)
+
+    @app.get("/api/attendance")
+    @need("Attendance.ViewOwn")
+    def attendance_list():
+        u = g.user; q = "SELECT a.*,e.LastName||', '||e.FirstName Employee FROM AttendanceSessions a JOIN Employees e ON e.EmployeeID=a.EmployeeID"
+        if "Attendance.Manage" in u["perms"] and request.args.get("all"): rows = conn().execute(q + " ORDER BY a.ClockIn DESC LIMIT 500").fetchall()
+        else: rows = conn().execute(q + " WHERE a.EmployeeID=? ORDER BY a.ClockIn DESC LIMIT 200", (u["emp"],)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/attendance/<int:aid>/correct")
+    @need("Attendance.Manage")
+    def attendance_correct(aid):
+        d = body(); req(d, "reason")
+        with Tx():
+            r = conn().execute("SELECT * FROM AttendanceSessions WHERE AttendanceID=?", (aid,)).fetchone()
+            if not r: raise ApiError(404, "Not found.")
+            if r["EmployeeID"] == g.user["emp"]: raise ApiError(403, "Another manager must correct your own attendance.")
+            cin, cout = d.get("ClockIn", r["ClockIn"]), d.get("ClockOut", r["ClockOut"])
+            try:
+                a1 = datetime.strptime(cin, "%Y-%m-%d %H:%M:%S")
+                if cout and datetime.strptime(cout, "%Y-%m-%d %H:%M:%S") <= a1: raise ValueError
+            except (ValueError, TypeError): raise ApiError(400, "Times must be UTC 'YYYY-MM-DD HH:MM:SS' and clock-out after clock-in.")
+            conn().execute("UPDATE AttendanceSessions SET ClockIn=?,ClockOut=?,Adjusted=1,AdjustedByUserID=?,AdjustmentReason=?,ModifiedAt=? WHERE AttendanceID=?", (cin, cout, g.user["id"], d["reason"], utcnow(), aid))
+            conn().execute("INSERT INTO AttendanceAudit(AttendanceID,EmployeeID,ActionType,OldClockIn,NewClockIn,OldClockOut,NewClockOut,Reason,ChangedByUserID,ChangedAt) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                           (aid, r["EmployeeID"], "Correct", r["ClockIn"], cin, r["ClockOut"], cout, d["reason"], g.user["id"], utcnow()))
+        return jsonify(ok=True)
+
+    # ---------- time ----------
+    @app.get("/api/lookups")
+    def lookups():
+        current()
+        return jsonify({t: [dict(r) for r in conn().execute(f"SELECT * FROM {t} WHERE IsActive=1 ORDER BY SortOrder")]
+                        for t in ("Activities", "TaskTypes", "ExpenseCategories", "AdditionalServiceTypes", "QAReviewTypes")})
+
+    @app.get("/api/time")
+    @need("TimeEntries.View")
+    def time_list():
+        u = g.user; q = "SELECT t.*,p.ProjectNo,e.LastName||', '||e.FirstName Employee FROM TimeEntries t LEFT JOIN Projects p ON p.ProjectID=t.ProjectID JOIN Employees e ON e.EmployeeID=t.EmployeeID"
+        a, w = [], []
+        if "TimeApproval.View" not in u["perms"] and "TimeEntries.Admin" not in u["perms"]:
+            w.append("t.EmployeeID=?"); a.append(u["emp"])
+        elif request.args.get("employee"): w.append("t.EmployeeID=?"); a.append(request.args["employee"])
+        if request.args.get("status"): w.append("t.ApprovalStatus=?"); a.append(request.args["status"])
+        if request.args.get("from"): w.append("t.WorkDate>=?"); a.append(request.args["from"])
+        if request.args.get("to"): w.append("t.WorkDate<=?"); a.append(request.args["to"])
+        rows = conn().execute(q + (" WHERE " + " AND ".join(w) if w else "") + " ORDER BY t.WorkDate DESC,t.TimeEntryID DESC LIMIT 1000", a).fetchall()
+        res = [dict(r) for r in rows]
+        if "Invoices.View" not in u["perms"] and "ProjectProfitability.View" not in u["perms"]:
+            for r in res: r.pop("BillingRate", None)
+        return jsonify(res)
+
+    @app.post("/api/time")
+    @need("TimeEntries.Edit")
+    def time_create():
+        d = body(); req(d, "WorkDate", "Hours")
+        try:
+            hours = float(d["Hours"]); wd = date.fromisoformat(d["WorkDate"])
+        except ValueError: raise ApiError(400, "Invalid date or hours.")
+        if not (0 < hours <= 24): raise ApiError(400, "Hours must be between 0 and 24.")
+        if wd > business_today() + timedelta(days=1): raise ApiError(400, "Work date cannot be in the future.")
+        emp = d.get("EmployeeID") or g.user["emp"]
+        if emp != g.user["emp"] and "TimeEntries.EnterForOthers" not in g.user["perms"]: raise ApiError(403, "Not permitted to enter time for others.")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            emp_row(emp)
+            pid = d.get("ProjectID")
+            if pid:
+                p = visible_project(pid, d["WorkDate"])
+                if p["Status"] not in ("Active",) and "TimeEntries.Admin" not in g.user["perms"]:
+                    raise ApiError(409, "Project is not authorized for work.")
+            elif not d.get("Activity"): raise ApiError(400, "Choose a project or an office activity.")
+            cur = conn().execute("""INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Notes,Approved,TaskID,ApprovalRequired,
+               ApprovalStatus,SubmittedDate,CreatedByUserID) VALUES(?,?,?,?,?,?,0,?,1,'Draft',?,?)""",
+               (emp, pid, d["WorkDate"], hours, d.get("Activity"), d.get("Notes"), d.get("TaskID"), None, g.user["id"]))
+            audit("Create", "TimeEntries", cur.lastrowid)
+            b, s = tx.done({"TimeEntryID": cur.lastrowid}, 201)
+        return jsonify(b), s
+
+    @app.post("/api/time/<int:tid>/decision")
+    @need("TimeApproval.Edit")
+    def time_decision(tid):
+        d = body(); dec = d.get("decision")
+        if dec not in ("Approved", "Rejected"): raise ApiError(400, "decision must be Approved or Rejected.")
+        if dec == "Rejected" and not d.get("notes"): raise ApiError(400, "A reason is required to reject.")
+        with Tx():
+            t = conn().execute("SELECT * FROM TimeEntries WHERE TimeEntryID=?", (tid,)).fetchone()
+            if not t: raise ApiError(404, "Not found.")
+            if t["EmployeeID"] == g.user["emp"] and not may_self_approve():
+                raise ApiError(403, "You cannot approve your own time.")
+            if "RowVersion" in d and d["RowVersion"] != t["RowVersion"]: raise ApiError(409, "Entry changed; reload.")
+            billable = 1 if d.get("billable", t["Billable"] if t["Billable"] is not None else 1) else 0
+            rate = None
+            if billable:
+                rate = conn().execute("SELECT BillableRate FROM Employees WHERE EmployeeID=?", (t["EmployeeID"],)).fetchone()[0]
+            cur = conn().execute("""UPDATE TimeEntries SET ApprovalStatus=?,Approved=?,ApprovedByEmployeeID=?,ApprovalDate=?,ApprovalNotes=?,
+                Billable=?,BillingRate=?,RowVersion=RowVersion+1 WHERE TimeEntryID=? AND ApprovalStatus='Pending'""",
+                (dec, 1 if dec == "Approved" else 0, g.user["emp"], utcnow(), d.get("notes"), billable, rate, tid))
+            if not cur.rowcount: raise ApiError(409, "Already decided by someone else.")
+            conn().execute("""INSERT INTO TimeApprovalAudit(TimeEntryID,ActionDate,ActionByUserID,ActionByEmployeeID,ActionType,PreviousStatus,NewStatus,Notes)
+               VALUES(?,?,?,?,?,?,?,?)""", (tid, utcnow(), g.user["id"], g.user["emp"], dec, "Pending", dec, d.get("notes")))
+        return jsonify(ok=True)
+
+
+    # ---------- weekly timesheet: enter a week, submit the week, manager approves the week ----------
+    def may_self_approve(code="TimeApproval.Edit"):
+        """Documented exception (also covers the Access SelfApprove permission): allowed only while no OTHER active user holds approval authority. Always audited."""
+        p = g.user["perms"]
+        if code not in p: return False
+        others = conn().execute("""SELECT 1 FROM Users u JOIN Roles r ON r.RoleName=u.Role JOIN RolePermissions rp ON rp.RoleID=r.RoleID JOIN Permissions pm ON pm.PermissionID=rp.PermissionID
+            WHERE u.IsActive=1 AND u.UserID<>? AND pm.PermissionCode=? AND rp.Allowed<>0 LIMIT 1""", (g.user["id"], code)).fetchone()
+        if others: return False
+        audit("SelfApprovalException", code, g.user["id"], "no other eligible reviewer")
+        return True
+
+    def week_bounds(day):
+        try: dd = date.fromisoformat(day)
+        except (TypeError, ValueError): raise ApiError(400, "week must be a date YYYY-MM-DD.")
+        mon = dd - timedelta(days=dd.weekday()); return mon, mon + timedelta(days=6)
+
+    def target_emp(d):
+        emp = d.get("employee") or g.user["emp"]
+        if int(emp) != g.user["emp"] and "TimeEntries.EnterForOthers" not in g.user["perms"]: raise ApiError(403, "Not permitted.")
+        return int(emp)
+
+    @app.get("/api/timesheet")
+    @need("TimeEntries.View")
+    def ts_get():
+        mon, sun = week_bounds(request.args.get("week") or business_today().isoformat())
+        emp = int(request.args.get("employee") or g.user["emp"])
+        if emp != g.user["emp"] and "TimeApproval.View" not in g.user["perms"]: raise ApiError(403, "Not permitted.")
+        rows = conn().execute("""SELECT t.TimeEntryID,t.ProjectID,t.Activity,t.WorkDate,t.Hours,t.ApprovalStatus,t.Notes,p.ProjectNo FROM TimeEntries t
+              LEFT JOIN Projects p ON p.ProjectID=t.ProjectID WHERE t.EmployeeID=? AND t.WorkDate BETWEEN ? AND ? AND t.ApprovalStatus<>'Rejected' ORDER BY p.ProjectNo,t.Activity""", (emp, mon.isoformat(), sun.isoformat())).fetchall()
+        wr = conn().execute("SELECT * FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
+        leave = conn().execute("SELECT StartDate,EndDate,LeaveType,HoursPerDay FROM TimeOff WHERE EmployeeID=? AND Status='Approved' AND StartDate<=? AND EndDate>=?", (emp, sun.isoformat(), mon.isoformat())).fetchall()
+        clocked = {(mon + timedelta(days=i)).isoformat(): round(clocked_hours(emp, (mon + timedelta(days=i)).isoformat()), 2) for i in range(7)} if emp_row(emp)["TimeMethod"] == "Clock" else None
+        return jsonify(week=mon.isoformat(), employee=emp, status=(wr["Status"] if wr else "Open"), reviewNotes=(wr["Notes"] if wr else None),
+                       entries=[dict(r) for r in rows], leave=[dict(r) for r in leave], clocked=clocked)
+
+    @app.put("/api/timesheet")
+    @need("TimeEntries.Edit")
+    def ts_put():
+        d = body(); mon, sun = week_bounds(d.get("week")); emp = target_emp(d)
+        cells = d.get("cells")
+        if not isinstance(cells, list) or len(cells) > 400: raise ApiError(400, "cells must be a list (max 400).")
+        with Tx():
+            wr = conn().execute("SELECT Status FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
+            if wr and wr["Status"] in ("Submitted", "Approved"): raise ApiError(409, f"This week is {wr['Status'].lower()} and locked.")
+            for c in cells:
+                try: day = date.fromisoformat(c["date"]); h = float(c.get("hours") or 0)
+                except (KeyError, ValueError, TypeError): raise ApiError(400, "Each cell needs a valid date and hours.")
+                if not (mon <= day <= sun): raise ApiError(400, "Cell date outside the week.")
+                if h < 0 or h > 24: raise ApiError(400, "Hours must be between 0 and 24.")
+                if day > business_today() + timedelta(days=1): raise ApiError(400, "Work date cannot be in the future.")
+                pid, act = c.get("ProjectID"), (c.get("Activity") or None)
+                if not pid and not act: raise ApiError(400, "Each row needs a project or an office activity.")
+                if pid:
+                    p = visible_project(pid, day.isoformat())
+                    if p["Status"] != "Active" and "TimeEntries.Admin" not in g.user["perms"]: raise ApiError(409, f"Project {p['ProjectNo']} is not authorized for work.")
+                ex = conn().execute("SELECT TimeEntryID,ApprovalStatus FROM TimeEntries WHERE EmployeeID=? AND WorkDate=? AND COALESCE(ProjectID,0)=? AND COALESCE(Activity,'')=? AND ApprovalStatus IN ('Draft','Pending','Approved')",
+                                    (emp, day.isoformat(), pid or 0, "" if pid else act)).fetchone()
+                if ex and ex["ApprovalStatus"] != "Draft": raise ApiError(409, "That entry is already submitted and locked.")
+                if h == 0:
+                    if ex: conn().execute("DELETE FROM TimeEntries WHERE TimeEntryID=?", (ex["TimeEntryID"],))
+                elif ex: conn().execute("UPDATE TimeEntries SET Hours=?,Notes=?,RowVersion=RowVersion+1 WHERE TimeEntryID=?", (h, c.get("notes"), ex["TimeEntryID"]))
+                else: conn().execute("""INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Notes,Approved,ApprovalRequired,ApprovalStatus,CreatedByUserID)
+                    VALUES(?,?,?,?,?,?,0,1,'Draft',?)""", (emp, pid, day.isoformat(), h, None if pid else act, c.get("notes"), g.user["id"]))
+            over = conn().execute("SELECT WorkDate,SUM(Hours) h FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus IN ('Draft','Pending','Approved') GROUP BY WorkDate HAVING h>24", (emp, mon.isoformat(), sun.isoformat())).fetchone()
+            if over: raise ApiError(400, f"More than 24 hours on {over['WorkDate']}.")
+        return jsonify(ok=True)
+
+    @app.post("/api/timesheet/submit")
+    @need("TimeEntries.Edit")
+    def ts_submit():
+        d = body(); mon, sun = week_bounds(d.get("week")); emp = target_emp(d)
+        with Tx():
+            wr = conn().execute("SELECT Status FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
+            if wr and wr["Status"] in ("Submitted", "Approved"): raise ApiError(409, f"This week is already {wr['Status'].lower()}.")
+            ents = conn().execute("SELECT TimeEntryID,WorkDate,Hours FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Draft'", (emp, mon.isoformat(), sun.isoformat())).fetchall()
+            if not ents: raise ApiError(409, "Nothing to submit for this week.")
+            if emp_row(emp)["TimeMethod"] == "Clock":
+                per = {}
+                for e in ents: per[e["WorkDate"]] = per.get(e["WorkDate"], 0) + e["Hours"]
+                for day, h in per.items():
+                    if h > clocked_hours(emp, day) + 0.25:
+                        raise ApiError(409, f"Reported {h:g} h on {day} but clocked {clocked_hours(emp, day):.2f} h. Clock in/out records must cover reported time; ask a manager to correct attendance.")
+            conn().execute("UPDATE TimeEntries SET ApprovalStatus='Pending',SubmittedDate=? WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Draft'", (utcnow(), emp, mon.isoformat(), sun.isoformat()))
+            conn().execute("""INSERT INTO WeekReviews(WeekStart,EmployeeID,SubmittedAt,Status) VALUES(?,?,?,'Submitted') ON CONFLICT(WeekStart,EmployeeID) DO UPDATE SET Status='Submitted',SubmittedAt=?,Notes=NULL""",
+                            (mon.isoformat(), emp, utcnow(), utcnow()))
+            audit("SubmitWeek", "TimeEntries", emp, mon.isoformat())
+        return jsonify(ok=True)
+
+    @app.get("/api/timesheet/pending")
+    @need("TimeApproval.Edit")
+    def ts_pending():
+        rows = conn().execute("""SELECT w.WeekStart,w.EmployeeID,e.LastName||', '||e.FirstName Employee,w.SubmittedAt,
+            (SELECT SUM(Hours) FROM TimeEntries t WHERE t.EmployeeID=w.EmployeeID AND t.WorkDate BETWEEN w.WeekStart AND date(w.WeekStart,'+6 day') AND t.ApprovalStatus='Pending') Hours,
+            (SELECT COUNT(*) FROM TimeOff o WHERE o.EmployeeID=w.EmployeeID AND o.Status='Pending' AND o.StartDate<=date(w.WeekStart,'+6 day') AND o.EndDate>=w.WeekStart) PendingLeave
+            FROM WeekReviews w JOIN Employees e ON e.EmployeeID=w.EmployeeID WHERE w.Status='Submitted' ORDER BY w.WeekStart,e.LastName""").fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/timesheet/decision")
+    @need("TimeApproval.Edit")
+    def ts_decision():
+        d = body(); mon, sun = week_bounds(d.get("week")); emp = int(d.get("employee") or 0); dec = d.get("decision")
+        if dec not in ("Approved", "Returned"): raise ApiError(400, "decision must be Approved or Returned.")
+        if dec == "Returned" and not d.get("notes"): raise ApiError(400, "A reason is required to return a timesheet.")
+        with Tx():
+            if emp == g.user["emp"] and not may_self_approve(): raise ApiError(403, "You cannot approve your own time.")
+            wr = conn().execute("SELECT Status FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
+            if not wr or wr["Status"] != "Submitted": raise ApiError(409, "This week is not awaiting approval (already decided?).")
+            if dec == "Approved":
+                if conn().execute("SELECT 1 FROM TimeOff WHERE EmployeeID=? AND Status='Pending' AND StartDate<=? AND EndDate>=?", (emp, sun.isoformat(), mon.isoformat())).fetchone():
+                    raise ApiError(409, "Decide the pending time-off request for this week first.")
+                rate = conn().execute("SELECT BillableRate FROM Employees WHERE EmployeeID=?", (emp,)).fetchone()[0]
+                nb = set(d.get("nonBillableProjectIds") or [])
+                for e in conn().execute("SELECT TimeEntryID,ProjectID,Activity FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Pending'", (emp, mon.isoformat(), sun.isoformat())).fetchall():
+                    bill = 1 if e["ProjectID"] and e["ProjectID"] not in nb else 0
+                    conn().execute("UPDATE TimeEntries SET ApprovalStatus='Approved',Approved=1,ApprovedByEmployeeID=?,ApprovalDate=?,ApprovalNotes=?,Billable=?,BillingRate=?,RowVersion=RowVersion+1 WHERE TimeEntryID=?",
+                                   (g.user["emp"], utcnow(), d.get("notes"), bill, rate if bill else None, e["TimeEntryID"]))
+                    conn().execute("INSERT INTO TimeApprovalAudit(TimeEntryID,ActionDate,ActionByUserID,ActionByEmployeeID,ActionType,PreviousStatus,NewStatus,Notes) VALUES(?,?,?,?,?,?,?,?)",
+                                   (e["TimeEntryID"], utcnow(), g.user["id"], g.user["emp"], "Approved", "Pending", "Approved", d.get("notes")))
+                new = "Approved"
+            else:
+                conn().execute("UPDATE TimeEntries SET ApprovalStatus='Draft',SubmittedDate=NULL,ApprovalNotes=? WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Pending'", (d["notes"], emp, mon.isoformat(), sun.isoformat()))
+                new = "Returned"
+            conn().execute("UPDATE WeekReviews SET Status=?,DecidedByUserID=?,DecidedAt=?,Notes=? WHERE WeekStart=? AND EmployeeID=?", (new, g.user["id"], utcnow(), d.get("notes"), mon.isoformat(), emp))
+            audit(dec + "Week", "TimeEntries", emp, mon.isoformat())
+        return jsonify(ok=True)
+
+    # ---------- time off ----------
+    @app.get("/api/timeoff")
+    @need("TimeEntries.View")
+    def to_list():
+        u = g.user; q = "SELECT o.*,e.LastName||', '||e.FirstName Employee FROM TimeOff o JOIN Employees e ON e.EmployeeID=o.EmployeeID"
+        if "TimeApproval.Edit" in u["perms"]: rows = conn().execute(q + " ORDER BY o.StartDate DESC LIMIT 500").fetchall()
+        else: rows = conn().execute(q + " WHERE o.EmployeeID=? ORDER BY o.StartDate DESC", (u["emp"],)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/timeoff")
+    @need("TimeEntries.Edit")
+    def to_create():
+        d = body(); req(d, "StartDate", "EndDate", "LeaveType")
+        try: s, e = date.fromisoformat(d["StartDate"]), date.fromisoformat(d["EndDate"]); hpd = float(d.get("HoursPerDay") or 8)
+        except ValueError: raise ApiError(400, "Invalid date or hours.")
+        if e < s or (e - s).days > 120 or not (0 < hpd <= 24): raise ApiError(400, "Check the dates and hours per day.")
+        if d["LeaveType"] not in ("Vacation", "Sick", "Unpaid"): raise ApiError(400, "LeaveType must be Vacation, Sick or Unpaid.")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            if conn().execute("SELECT 1 FROM TimeOff WHERE EmployeeID=? AND Status IN ('Pending','Approved') AND StartDate<=? AND EndDate>=?", (g.user["emp"], e.isoformat(), s.isoformat())).fetchone():
+                raise ApiError(409, "You already have time off requested for some of these dates.")
+            cur = conn().execute("INSERT INTO TimeOff(EmployeeID,StartDate,EndDate,HoursPerDay,LeaveType,Reason,CreatedAt) VALUES(?,?,?,?,?,?,?)",
+                                 (g.user["emp"], s.isoformat(), e.isoformat(), hpd, d["LeaveType"], d.get("Reason"), utcnow()))
+            audit("Create", "TimeOff", cur.lastrowid); b, st = tx.done({"TimeOffID": cur.lastrowid}, 201)
+        return jsonify(b), st
+
+    @app.post("/api/timeoff/<int:oid>/decision")
+    @need("TimeApproval.Edit")
+    def to_decide(oid):
+        d = body()
+        if d.get("decision") not in ("Approved", "Rejected"): raise ApiError(400, "decision must be Approved or Rejected.")
+        with Tx():
+            o = conn().execute("SELECT * FROM TimeOff WHERE TimeOffID=?", (oid,)).fetchone()
+            if not o: raise ApiError(404, "Not found.")
+            if o["EmployeeID"] == g.user["emp"] and not may_self_approve(): raise ApiError(403, "You cannot approve your own time off.")
+            cur = conn().execute("UPDATE TimeOff SET Status=?,DecidedByUserID=?,DecidedAt=?,DecisionNote=? WHERE TimeOffID=? AND Status='Pending'", (d["decision"], g.user["id"], utcnow(), d.get("note"), oid))
+            if not cur.rowcount: raise ApiError(409, "Already decided.")
+            audit(d["decision"], "TimeOff", oid)
+        return jsonify(ok=True)
+
+    @app.post("/api/timeoff/<int:oid>/cancel")
+    @need("TimeEntries.Edit")
+    def to_cancel(oid):
+        with Tx():
+            cur = conn().execute("UPDATE TimeOff SET Status='Cancelled' WHERE TimeOffID=? AND EmployeeID=? AND Status IN ('Pending','Approved') AND EndDate>=?", (oid, g.user["emp"], business_today().isoformat()))
+            if not cur.rowcount: raise ApiError(404, "Not found.")
+            audit("Cancel", "TimeOff", oid)
+        return jsonify(ok=True)
+
+    # ---------- folder links: map host paths to the UNC share employees use ----------
+    @app.get("/api/storage")
+    @need("DocumentStorage.Configure")
+    def storage_get():
+        r = conn().execute("SELECT ProductionRootPath,RestrictedRootPath FROM DocumentStorageSettings").fetchone()
+        s = {k: v for k, v in conn().execute("SELECT SettingName,SettingValue FROM Settings WHERE SettingName IN ('ProjectsUnc','AdministrationUnc')")}
+        return jsonify({**(dict(r) if r else {}), **s})
+
+    @app.post("/api/storage")
+    @need("DocumentStorage.Configure")
+    def storage_set():
+        d = body()
+        for k in ("ProjectsUnc", "AdministrationUnc"):
+            v = (d.get(k) or "").strip().rstrip("\\")
+            if v and not re.match(r"^\\\\[^\\/:*?\"<>|]+\\[^\\/:*?\"<>|]+(\\.*)?$", v): raise ApiError(400, f"{k} must look like \\\\SERVER\\Share")
+            with Tx():
+                conn().execute("INSERT INTO Settings VALUES(?,?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=?", (k, v, v)); audit("Setting", "Settings", k, v)
+        return jsonify(ok=True)
+
+    def to_unc(host_path, area):
+        key = "ProjectsUnc" if area == "Project" else "AdministrationUnc"
+        base = dbm_settings("ProductionRootPath" if area == "Project" else "RestrictedRootPath")
+        unc = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (key,)).fetchone()
+        if not (host_path and base and unc and unc[0]): return None
+        rel = os.path.relpath(host_path, base)
+        return unc[0] + "\\" + rel.replace("/", "\\") if not rel.startswith("..") else None
+
+    # ---------- expenses ----------
+    @app.get("/api/expenses")
+    @need("Expenses.View")
+    def expenses():
+        u = g.user; sel = "SELECT x.*,p.ProjectNo FROM Expenses x LEFT JOIN Projects p ON p.ProjectID=x.ProjectID"
+        if "Expenses.Admin" in u["perms"]: rows = conn().execute(sel + " ORDER BY ExpenseDate DESC LIMIT 1000").fetchall()
+        else: rows = conn().execute(sel + " WHERE x.EmployeeID=? ORDER BY ExpenseDate DESC LIMIT 1000", (u["emp"],)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/expenses")
+    @need("Expenses.Edit")
+    def expense_create():
+        d = body(); req(d, "ExpenseDate", "Amount", "Category")
+        try: amt = float(d["Amount"])
+        except ValueError: raise ApiError(400, "Amount must be a number.")
+        if amt <= 0: raise ApiError(400, "Amount must be positive.")
+        emp = d.get("EmployeeID") or g.user["emp"]
+        if emp != g.user["emp"] and "Expenses.EnterForOthers" not in g.user["perms"]: raise ApiError(403, "Not permitted.")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            if d.get("ProjectID"): visible_project(d["ProjectID"], d["ExpenseDate"])
+            cur = conn().execute("""INSERT INTO Expenses(ProjectID,EmployeeID,ExpenseDate,Category,Vendor,Amount,Reimbursable,Billable,Description,FinancialReviewed,CreatedByUserID)
+               VALUES(?,?,?,?,?,?,?,?,?,0,?)""", (d.get("ProjectID"), emp, d["ExpenseDate"], d["Category"], d.get("Vendor"), amt,
+               1 if d.get("Reimbursable") else 0, 1 if d.get("Billable") else 0, d.get("Description"), g.user["id"]))
+            audit("Create", "Expenses", cur.lastrowid)
+            b, s = tx.done({"ExpenseID": cur.lastrowid}, 201)
+        return jsonify(b), s
+
+    # ---------- reports / dashboard ----------
+    @app.get("/api/reports/employee-time")
+    @need("Reports.EmployeeTime")
+    def rpt_emp_time():
+        a = [request.args.get("from", "0000-01-01"), request.args.get("to", "9999-12-31")]
+        rows = conn().execute("""SELECT e.EmployeeNo,e.LastName||', '||e.FirstName Employee,
+          SUM(CASE WHEN t.ApprovalStatus='Approved' THEN t.Hours ELSE 0 END) ApprovedHours,
+          SUM(CASE WHEN t.ApprovalStatus='Pending' THEN t.Hours ELSE 0 END) PendingHours,
+          SUM(CASE WHEN t.ApprovalStatus='Approved' AND t.Billable=1 THEN t.Hours ELSE 0 END) BillableHours
+          FROM Employees e JOIN TimeEntries t ON t.EmployeeID=e.EmployeeID WHERE t.WorkDate>=? AND t.WorkDate<=?
+          GROUP BY e.EmployeeID ORDER BY e.LastName""", a).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+
+    # ---------- payroll-hours report (hours only; not payroll) ----------
+    def pay_period(day=None):
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='PayPeriodAnchor'").fetchone()
+        anchor = date.fromisoformat(r[0]) if r else date(2026, 1, 5)
+        d = date.fromisoformat(day) if day else business_today()
+        start = anchor + timedelta(days=((d - anchor).days // 14) * 14)
+        return start, start + timedelta(days=13)
+
+    @app.post("/api/settings/payperiod")
+    @need("Users.Admin")
+    def payperiod_set():
+        d = body()
+        try: a = date.fromisoformat(d.get("anchor"))
+        except (TypeError, ValueError): raise ApiError(400, "anchor must be a date (first day of any pay period).")
+        with Tx():
+            conn().execute("INSERT INTO Settings VALUES('PayPeriodAnchor',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=?", (a.isoformat(), a.isoformat())); audit("Setting", "Settings", "PayPeriodAnchor", a.isoformat())
+        return jsonify(ok=True)
+
+    @app.get("/api/reports/payroll-hours")
+    @need("Reports.EmployeeTime")
+    def rpt_payroll():
+        try: s, e = pay_period(request.args.get("date"))
+        except ValueError: raise ApiError(400, "date must be YYYY-MM-DD.")
+        days = [(s + timedelta(days=i)).isoformat() for i in range(14)]
+        out = []
+        for emp in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,TimeMethod FROM Employees WHERE Status='Active' ORDER BY LastName"):
+            per = {d: {"approved": 0.0, "pending": 0.0, "leave": 0.0} for d in days}
+            for t in conn().execute("SELECT WorkDate,Hours,ApprovalStatus FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus IN ('Approved','Pending','Draft')", (emp["EmployeeID"], days[0], days[-1])):
+                per[t["WorkDate"]]["approved" if t["ApprovalStatus"] == "Approved" else "pending"] += t["Hours"]
+            lv = {"Vacation": 0.0, "Sick": 0.0, "Unpaid": 0.0}; unresolved_leave = 0
+            for o in conn().execute("SELECT * FROM TimeOff WHERE EmployeeID=? AND Status IN ('Approved','Pending') AND StartDate<=? AND EndDate>=?", (emp["EmployeeID"], days[-1], days[0])):
+                if o["Status"] == "Pending": unresolved_leave += 1; continue
+                for d in days:
+                    if o["StartDate"] <= d <= o["EndDate"] and date.fromisoformat(d).weekday() < 5: per[d]["leave"] += o["HoursPerDay"]; lv[o["LeaveType"]] += o["HoursPerDay"]
+            ap = sum(v["approved"] for v in per.values()); pe = sum(v["pending"] for v in per.values())
+            if ap or pe or any(lv.values()) or unresolved_leave:
+                out.append({"EmployeeNo": emp["EmployeeNo"], "Employee": emp["Name"], "days": per, "ApprovedHours": ap, "PendingHours": pe, "Vacation": lv["Vacation"], "Sick": lv["Sick"], "Unpaid": lv["Unpaid"],
+                            "Final": pe == 0 and unresolved_leave == 0})
+        return jsonify(start=s.isoformat(), end=e.isoformat(), days=days, rows=out, note="Hours report only. Not payroll; verify against your payroll provider.")
+
+    @app.get("/api/reports/time-detail")
+    @need("Reports.EmployeeTime")
+    def rpt_detail():
+        emp = request.args.get("employee"); a, b = request.args.get("from", "0000-01-01"), request.args.get("to", "9999-12-31")
+        if not emp or not emp.isdigit(): raise ApiError(400, "employee is required.")
+        rows = conn().execute("""SELECT t.WorkDate,COALESCE(p.ProjectNo,'Office') ProjectNo,t.Activity,t.Hours,t.ApprovalStatus,t.Billable,t.Notes FROM TimeEntries t
+              LEFT JOIN Projects p ON p.ProjectID=t.ProjectID WHERE t.EmployeeID=? AND t.WorkDate BETWEEN ? AND ? ORDER BY t.WorkDate,p.ProjectNo""", (int(emp), a, b)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.get("/api/reports/project-summary")
+    @need("Reports.ProjectSummary")
+    def rpt_proj():
+        rows = conn().execute("""SELECT p.ProjectNo,p.ProjectName,p.Status,
+          COALESCE((SELECT SUM(Hours) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) ApprovedHours,
+          COALESCE((SELECT SUM(Amount) FROM Expenses x WHERE x.ProjectID=p.ProjectID),0) Expenses
+          FROM Projects p ORDER BY p.ProjectNo""").fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.get("/api/dashboard")
+    def dashboard():
+        u = current(); g.user = u; c = conn()
+        out = {"pendingTime": 0, "openProposals": 0, "myPendingHours": 0}
+        if "TimeApproval.Edit" in u["perms"]:
+            out["pendingTime"] = c.execute("SELECT COUNT(*) FROM TimeEntries WHERE ApprovalStatus='Pending'").fetchone()[0]
+        if "Proposals.View" in u["perms"]:
+            out["openProposals"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status IN ('Draft','Issued')").fetchone()[0]
+        out["myPendingHours"] = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND ApprovalStatus='Pending'", (u["emp"],)).fetchone()[0]
+        out["licenseAlerts"] = []
+        if "LicenseAlerts.View" in u["perms"]:
+            days = int(c.execute("SELECT SettingValue FROM Settings WHERE SettingName='LicenseAlertDays'").fetchone()[0])
+            lim = (business_today() + timedelta(days=days)).isoformat()
+            out["licenseAlerts"] = [dict(r) for r in c.execute("SELECT FirstName,LastName,LicenseType,LicenseExpiration FROM Employees WHERE LicenseExpiration IS NOT NULL AND LicenseExpiration<=? AND Status='Active'", (lim,))]
+        return jsonify(out)
+
+
+    # ---------- documents (bytes stay in the shared folders; metadata + audit in the DB) ----------
+    DOC_CATS = {  # category -> (area, subfolder)
+        "Proposal": ("Administration", "Proposals"), "Signed Contract": ("Administration", "Signed Contracts"),
+        "Change Order": ("Administration", "Change Orders"), "Issued Invoice": ("Administration", "Issued Invoices"),
+        **{n: ("Project", n) for n in fl.PROJECT_SUBS}}
+    BLOCKED_EXT = {".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi", ".scr", ".com", ".dll", ".html", ".htm", ".hta", ".lnk", ".jar"}
+    app.config["MAX_CONTENT_LENGTH"] = 250 * 1024 * 1024
+
+    def engagement(number):
+        f = conn().execute("SELECT * FROM EngagementFolders WHERE Number=?", (number,)).fetchone()
+        if not f: raise ApiError(404, "Not found.")
+        pj = conn().execute("SELECT ProjectID FROM Projects WHERE ProjectNo=?", (number,)).fetchone()
+        return f, (pj["ProjectID"] if pj else None)
+
+    def area_check(area, pj, write):
+        p = g.user["perms"]
+        if area == "Administration":
+            if ("Documents.RestrictedAdd" if write else "Documents.RestrictedView") not in p: raise ApiError(403, "Not permitted.")
+        else:
+            if pj is None: raise ApiError(409, "Project folders exist only after the proposal is accepted.")
+            visible_project(pj)
+            if ("Documents.Add" if write else "Documents.View") not in p: raise ApiError(403, "Not permitted.")
+
+    @app.get("/api/engagements/<number>/documents")
+    @need("Documents.View")
+    def doc_list(number):
+        f, pj = engagement(number)
+        if pj: visible_project(pj)
+        elif "Documents.RestrictedView" not in g.user["perms"]: raise ApiError(404, "Not found.")
+        rows = conn().execute("SELECT DocumentID,Category,Title,Revision,FileName,Status,Notes,FileSizeBytes,AddedAt,AddedBy,StorageArea FROM ProjectDocuments WHERE EngagementNo=? ORDER BY Category,Title,DocumentID", (number,)).fetchall()
+        out = [dict(r) for r in rows]
+        if "Documents.RestrictedView" not in g.user["perms"]: out = [r for r in out if r["StorageArea"] != "Administration"]
+        return jsonify(out)
+
+    @app.post("/api/engagements/<number>/documents")
+    @need("Documents.Add")
+    def doc_upload(number):
+        cat = request.form.get("category", ""); title = (request.form.get("title") or "").strip()
+        fobj = request.files.get("file")
+        if cat not in DOC_CATS: raise ApiError(400, "Choose a valid category.")
+        if not fobj or not fobj.filename: raise ApiError(400, "Choose a file.")
+        area, sub = DOC_CATS[cat]
+        f, pj = engagement(number); area_check(area, pj, True)
+        name = fl.safe_suffix(os.path.basename(fobj.filename.replace("\\", "/"))) or "file"
+        ext = os.path.splitext(name)[1].lower()
+        if ext in BLOCKED_EXT: raise ApiError(400, f"File type {ext} is not allowed.")
+        base = f["AdminPath"] if area == "Administration" else f["ProjectPath"]
+        if not base: raise ApiError(409, "Folder is not ready. Run folder reconcile first.")
+        title = title or os.path.splitext(name)[0]
+        co_id = request.form.get("change_order_id")
+        if co_id:
+            if cat != "Change Order": raise ApiError(400, "Only a Change Order document can be linked to a scope change.")
+            ok = conn().execute("SELECT 1 FROM AdditionalServices WHERE AdditionalServiceID=? AND ProjectID=?", (co_id, pj)).fetchone()
+            if not ok: raise ApiError(404, "Not found.")
+        with Tx():
+            prev = conn().execute("SELECT DocumentID,Revision FROM ProjectDocuments WHERE EngagementNo=? AND Category=? AND Title=? AND Status='Active' ORDER BY DocumentID DESC LIMIT 1", (number, cat, title)).fetchone()
+            rev = chr(ord(prev["Revision"] or "A") + 1) if prev and (prev["Revision"] or "A") < "Z" else ("A" if not prev else "Z")
+            dest_dir = Path(base) / sub; dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / name; k = 2
+            while dest.exists(): dest = dest_dir / f"{os.path.splitext(name)[0]} ({k}){ext}"; k += 1   # never overwrite
+            h = hashlib.sha256(); size = 0
+            with open(dest, "wb") as out:
+                while chunk := fobj.stream.read(1 << 20): h.update(chunk); size += len(chunk); out.write(chunk)
+            cur = conn().execute("""INSERT INTO ProjectDocuments(ProjectID,EngagementNo,DocumentNo,Category,Title,Revision,DocumentDate,FileName,FilePath,Status,Notes,
+               FileSizeBytes,AddedAt,AddedBy,AddedByUserID,StorageArea,Sha256,Subfolder,ChangeOrderID) VALUES(?,?,?,?,?,?,?,?,?,'Active',?,?,?,?,?,?,?,?,?)""",
+               (pj, number, f"{number}-D{conn().execute('SELECT COALESCE(MAX(DocumentID),0)+1 FROM ProjectDocuments').fetchone()[0]:04d}", cat, title, rev,
+                business_today().isoformat(), dest.name, str(dest), request.form.get("notes"), size, utcnow(), g.user["name"], g.user["id"], area, h.hexdigest(), sub, co_id))
+            if prev: conn().execute("UPDATE ProjectDocuments SET Status='Superseded',ModifiedAt=?,ModifiedBy=? WHERE DocumentID=?", (utcnow(), g.user["name"], prev["DocumentID"]))
+            if cat == "Signed Contract": conn().execute("UPDATE Proposals SET SignedAgreementAttached=1 WHERE ProposalNo=?", (number,))
+            conn().execute("INSERT INTO ProjectDocumentAudit(DocumentID,ProjectID,ActionDate,ActionBy,ActionType,Details) VALUES(?,?,?,?,?,?)",
+                           (cur.lastrowid, pj, utcnow(), g.user["name"], "Add", f"{cat} rev {rev} sha256={h.hexdigest()[:16]}"))
+        return jsonify(DocumentID=cur.lastrowid, Revision=rev, Sha256=h.hexdigest()), 201
+
+    def get_doc(did, write=False):
+        d = conn().execute("SELECT * FROM ProjectDocuments WHERE DocumentID=?", (did,)).fetchone()
+        if not d: raise ApiError(404, "Not found.")
+        try: area_check(d["StorageArea"], d["ProjectID"] if d["StorageArea"] != "Administration" else None, write)
+        except ApiError as e:
+            raise ApiError(404, "Not found.") if e.status == 403 else e
+        return d
+
+    @app.get("/api/documents/<int:did>/file")
+    @need("Documents.View")
+    def doc_file(did):
+        from flask import send_file
+        d = get_doc(did); p = Path(d["FilePath"]).resolve()
+        base = Path(dbm_settings("ProductionRootPath")).resolve(), Path(dbm_settings("RestrictedRootPath")).resolve()
+        nc = lambda x: os.path.normcase(str(x))
+        if not any(nc(p).startswith(nc(b) + os.sep) for b in base) or not p.is_file(): raise ApiError(404, "File is missing from the shared folder.")
+        if d["Sha256"] and hashlib.sha256(p.read_bytes()).hexdigest() != d["Sha256"]:
+            conn().execute("INSERT INTO ProjectDocumentAudit(DocumentID,ProjectID,ActionDate,ActionBy,ActionType,Details) VALUES(?,?,?,?,?,?)", (did, d["ProjectID"], utcnow(), g.user["name"], "HashMismatch", "file differs from uploaded version"))
+        r = send_file(p, as_attachment=True, download_name=d["FileName"]); r.headers["X-Content-Type-Options"] = "nosniff"; return r
+
+    @app.post("/api/documents/<int:did>/archive")
+    @need("Documents.Edit")
+    def doc_archive(did):
+        with Tx():
+            d = get_doc(did, True)
+            conn().execute("UPDATE ProjectDocuments SET Status='Archived',ModifiedAt=?,ModifiedBy=? WHERE DocumentID=?", (utcnow(), g.user["name"], did))
+            conn().execute("INSERT INTO ProjectDocumentAudit(DocumentID,ProjectID,ActionDate,ActionBy,ActionType,Details) VALUES(?,?,?,?,?,?)", (did, d["ProjectID"], utcnow(), g.user["name"], "Archive", "metadata only; file kept"))
+        return jsonify(ok=True)
+
+
+    # ---------- scope changes (additional services): scope + client approval only; billing stays in Manager.io ----------
+    def sc_project(pj):
+        p = visible_project(pj)
+        if not ({"ScopeChange.ViewAll", "ScopeChange.View"} & g.user["perms"]): raise ApiError(404, "Not found.")
+        return p
+
+    def sc_row(r):
+        d = dict(r)
+        if "ScopeChange.Financial" not in g.user["perms"]:
+            for k in ("EstimatedFee", "ApprovedFee"): d.pop(k, None)
+        return d
+
+    def sc_move(cid, frm, to, extra, note):
+        sets = "".join(f",{k}=?" for k in extra)
+        cur = conn().execute(f"UPDATE AdditionalServices SET Status=?,UpdatedByUserID=?,UpdatedAt=?{sets} WHERE AdditionalServiceID=? AND Status IN ({','.join('?'*len(frm))})",
+                             (to, g.user["id"], utcnow(), *extra.values(), cid, *frm))
+        if not cur.rowcount: raise ApiError(409, "This scope change was already updated; reload.")
+        conn().execute("INSERT INTO AdditionalServiceHistory(AdditionalServiceID,ActionType,FromStatus,ToStatus,ActionByUserID,ActionDate,Notes) VALUES(?,?,?,?,?,?,?)",
+                       (cid, to, frm[0] if len(frm) == 1 else None, to, g.user["id"], utcnow(), note))
+
+    def sc_get(cid, perm):
+        r = conn().execute("SELECT * FROM AdditionalServices WHERE AdditionalServiceID=?", (cid,)).fetchone()
+        if not r: raise ApiError(404, "Not found.")
+        sc_project(r["ProjectID"])
+        if perm not in g.user["perms"]: raise ApiError(403, "Not permitted.")
+        return r
+
+    @app.get("/api/projects/<int:pj>/changes")
+    @need("ScopeChange.View")
+    def sc_list(pj):
+        sc_project(pj)
+        rows = conn().execute("""SELECT s.*,t.TypeName,(SELECT COUNT(*) FROM ProjectDocuments d WHERE d.ChangeOrderID=s.AdditionalServiceID AND d.Status='Active') Documents
+              FROM AdditionalServices s LEFT JOIN AdditionalServiceTypes t ON t.AdditionalServiceTypeID=s.AdditionalServiceTypeID WHERE s.ProjectID=? ORDER BY s.AdditionalServiceID""", (pj,)).fetchall()
+        return jsonify([sc_row(r) for r in rows])
+
+    @app.post("/api/projects/<int:pj>/changes")
+    @need("ScopeChange.Manage")
+    def sc_create(pj):
+        d = body(); req(d, "Title", "AdditionalScope")
+        p = sc_project(pj)
+        for k in ("EstimatedFee", "EstimatedHours"):
+            try:
+                if d.get(k) not in (None, "") and float(d[k]) < 0: raise ValueError
+            except ValueError: raise ApiError(400, f"{k} must be a non-negative number.")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            if p["Status"] != "Active": raise ApiError(409, "Scope changes can be added only to an active project.")
+            n = conn().execute("SELECT COUNT(*)+1 FROM AdditionalServices WHERE ProjectID=?", (pj,)).fetchone()[0]
+            no = f"{p['ProjectNo']}-CO{n}"
+            fee = float(d["EstimatedFee"]) if d.get("EstimatedFee") not in (None, "") and "ScopeChange.Financial" in g.user["perms"] else None
+            cur = conn().execute("""INSERT INTO AdditionalServices(AdditionalServiceNo,ProjectID,AdditionalServiceTypeID,Title,Status,IdentifiedDate,RequestedBy,
+               OriginalScope,AdditionalScope,EstimatedHours,EstimatedFee,Notes,CreatedByUserID,CreatedAt,UpdatedByUserID,UpdatedAt) VALUES(?,?,?,?,'Identified',?,?,?,?,?,?,?,?,?,?,?)""",
+               (no, pj, d.get("AdditionalServiceTypeID") or 9, d["Title"], business_today().isoformat(), d.get("RequestedBy"), p["ScopeNotes"], d["AdditionalScope"],
+                d.get("EstimatedHours") or None, fee, d.get("Notes"), g.user["id"], utcnow(), g.user["id"], utcnow()))
+            conn().execute("INSERT INTO AdditionalServiceHistory(AdditionalServiceID,ActionType,ToStatus,ActionByUserID,ActionDate) VALUES(?,?,?,?,?)", (cur.lastrowid, "Create", "Identified", g.user["id"], utcnow()))
+            audit("Create", "AdditionalServices", cur.lastrowid, no)
+            b, s = tx.done({"AdditionalServiceID": cur.lastrowid, "AdditionalServiceNo": no}, 201)
+        return jsonify(b), s
+
+    @app.post("/api/changes/<int:cid>/submit")
+    @need("ScopeChange.Manage")
+    def sc_submit(cid):
+        with Tx():
+            sc_get(cid, "ScopeChange.Manage"); sc_move(cid, ["Identified"], "Pending Client Approval", {}, "Sent to client")
+        return jsonify(ok=True)
+
+    @app.post("/api/changes/<int:cid>/fee")
+    @need("ScopeChange.Financial")
+    def sc_fee(cid):
+        d = body(); req(d, "EstimatedFee")
+        try: fee = float(d["EstimatedFee"]); assert fee >= 0
+        except (ValueError, AssertionError): raise ApiError(400, "EstimatedFee must be a non-negative number.")
+        with Tx():
+            sc_get(cid, "ScopeChange.Financial")
+            cur = conn().execute("UPDATE AdditionalServices SET EstimatedFee=?,UpdatedAt=?,UpdatedByUserID=? WHERE AdditionalServiceID=? AND Status IN ('Identified','Pending Client Approval')", (fee, utcnow(), g.user["id"], cid))
+            if not cur.rowcount: raise ApiError(409, "Fee can be changed only before approval.")
+            audit("Fee", "AdditionalServices", cid, str(fee))
+        return jsonify(ok=True)
+
+    @app.post("/api/changes/<int:cid>/approve")
+    @need("ScopeChange.Authorize")
+    def sc_approve(cid):
+        d = body()
+        with Tx():
+            r = sc_get(cid, "ScopeChange.Authorize")
+            if not conn().execute("SELECT 1 FROM ProjectDocuments WHERE ChangeOrderID=? AND Status='Active'", (cid,)).fetchone():
+                raise ApiError(409, "Upload the signed change order (or client approval) before recording approval.")
+            fee = d.get("ApprovedFee", r["EstimatedFee"])
+            if fee not in (None, ""):
+                try: fee = float(fee)
+                except ValueError: raise ApiError(400, "ApprovedFee must be a number.")
+            sc_move(cid, ["Pending Client Approval"], "Approved", {"ApprovedFee": fee if fee != "" else None, "AuthorizationDate": business_today().isoformat(),
+                    "AuthorizedBy": g.user["name"], "AuthorizationReference": d.get("reference")}, d.get("note"))
+            audit("Approve", "AdditionalServices", cid)
+        return jsonify(ok=True)
+
+    @app.post("/api/changes/<int:cid>/decline")
+    @need("ScopeChange.Manage")
+    def sc_decline(cid):
+        d = body()
+        with Tx():
+            sc_get(cid, "ScopeChange.Manage"); sc_move(cid, ["Pending Client Approval"], "Declined", {"ClosedDate": business_today().isoformat()}, d.get("reason"))
+        return jsonify(ok=True)
+
+    @app.post("/api/changes/<int:cid>/withdraw")
+    @need("ScopeChange.Manage")
+    def sc_withdraw(cid):
+        d = body()
+        with Tx():
+            sc_get(cid, "ScopeChange.Manage"); sc_move(cid, ["Identified", "Pending Client Approval"], "Withdrawn", {"ClosedDate": business_today().isoformat()}, d.get("reason"))
+        return jsonify(ok=True)
+
+
+    # ---------- QA/QC: one review per package, findings tracked to verified, then sign-off ----------
+    def qa_hist(rid, iid, action, frm, to, note=None):
+        conn().execute("INSERT INTO QAReviewHistory(QAReviewID,QAReviewItemID,ActionType,FromStatus,ToStatus,ActionByUserID,ActionByEmployeeID,ActionDate,Notes) VALUES(?,?,?,?,?,?,?,?,?)",
+                       (rid, iid, action, frm, to, g.user["id"], g.user["emp"], utcnow(), note))
+
+    def qa_review(rid):
+        r = conn().execute("SELECT * FROM QAReviews WHERE QAReviewID=?", (rid,)).fetchone()
+        if not r: raise ApiError(404, "Not found.")
+        visible_project(r["ProjectID"])
+        u = g.user
+        if "QAQC.ViewAll" not in u["perms"]:
+            mine = u["emp"] in (r["PreparedByEmployeeID"], r["ReviewerEmployeeID"]) or conn().execute("SELECT 1 FROM QAReviewItems WHERE QAReviewID=? AND AssignedEmployeeID=?", (rid, u["emp"])).fetchone()
+            if not mine: raise ApiError(404, "Not found.")
+        return r
+
+    @app.get("/api/projects/<int:pj>/qa")
+    @need("QAQC.View")
+    def qa_list(pj):
+        visible_project(pj); u = g.user
+        base = """SELECT r.QAReviewID,r.ReviewNo,r.ReviewTitle,r.Status,r.DueDate,r.PackageReference,t2.ReviewTypeName TypeName,
+          pe.LastName PreparedBy,re.LastName Reviewer,
+          (SELECT COUNT(*) FROM QAReviewItems i WHERE i.QAReviewID=r.QAReviewID) Items,
+          (SELECT COUNT(*) FROM QAReviewItems i WHERE i.QAReviewID=r.QAReviewID AND i.Status<>'Verified') OpenItems
+          FROM QAReviews r LEFT JOIN QAReviewTypes t2 ON t2.QAReviewTypeID=r.QAReviewTypeID
+          LEFT JOIN Employees pe ON pe.EmployeeID=r.PreparedByEmployeeID LEFT JOIN Employees re ON re.EmployeeID=r.ReviewerEmployeeID WHERE r.ProjectID=?"""
+        if "QAQC.ViewAll" in u["perms"]: rows = conn().execute(base + " ORDER BY r.QAReviewID", (pj,)).fetchall()
+        else: rows = conn().execute(base + " AND (r.PreparedByEmployeeID=? OR r.ReviewerEmployeeID=? OR EXISTS(SELECT 1 FROM QAReviewItems i WHERE i.QAReviewID=r.QAReviewID AND i.AssignedEmployeeID=?)) ORDER BY r.QAReviewID", (pj, u["emp"], u["emp"], u["emp"])).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/projects/<int:pj>/qa")
+    @need("QAQC.Manage")
+    def qa_create(pj):
+        d = body(); req(d, "ReviewTitle", "PreparedByEmployeeID", "ReviewerEmployeeID")
+        p = visible_project(pj)
+        if int(d["PreparedByEmployeeID"]) == int(d["ReviewerEmployeeID"]): raise ApiError(400, "The reviewer must be a different person than the preparer.")
+        for k in ("PreparedByEmployeeID", "ReviewerEmployeeID"):
+            if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=? AND Status='Active'", (d[k],)).fetchone(): raise ApiError(400, "Unknown or inactive employee.")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            n = conn().execute("SELECT COUNT(*)+1 FROM QAReviews WHERE ProjectID=?", (pj,)).fetchone()[0]; no = f"{p['ProjectNo']}-QA{n}"
+            cur = conn().execute("""INSERT INTO QAReviews(ReviewNo,ProjectID,QAReviewTypeID,ReviewTitle,PackageReference,RevisionReference,Status,PreparedByEmployeeID,ReviewerEmployeeID,DueDate,Notes,CreatedByUserID,CreatedAt,UpdatedByUserID,UpdatedAt)
+               VALUES(?,?,?,?,?,?,'Open',?,?,?,?,?,?,?,?)""", (no, pj, d.get("QAReviewTypeID") or 9, d["ReviewTitle"], d.get("PackageReference"), d.get("RevisionReference"), d["PreparedByEmployeeID"], d["ReviewerEmployeeID"], d.get("DueDate"), d.get("Notes"), g.user["id"], utcnow(), g.user["id"], utcnow()))
+            qa_hist(cur.lastrowid, None, "Create", None, "Open"); b, s = tx.done({"QAReviewID": cur.lastrowid, "ReviewNo": no}, 201)
+        return jsonify(b), s
+
+    @app.get("/api/qa/<int:rid>")
+    @need("QAQC.View")
+    def qa_get(rid):
+        r = qa_review(rid)
+        items = conn().execute("""SELECT i.*,e.LastName||', '||e.FirstName AssignedTo FROM QAReviewItems i LEFT JOIN Employees e ON e.EmployeeID=i.AssignedEmployeeID WHERE i.QAReviewID=? ORDER BY i.ItemNo""", (rid,)).fetchall()
+        return jsonify(review=dict(r), items=[dict(i) for i in items])
+
+    @app.post("/api/qa/<int:rid>/items")
+    @need("QAQC.Respond")
+    def qa_add_item(rid):
+        d = body(); req(d, "Finding", "AssignedEmployeeID")
+        with Tx() as tx:
+            if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
+            r = qa_review(rid)
+            if r["Status"] != "Open": raise ApiError(409, f"Review is {r['Status'].lower()}.")
+            if g.user["emp"] != r["ReviewerEmployeeID"] and "QAQC.Manage" not in g.user["perms"]: raise ApiError(403, "Only the reviewer or a manager can add findings.")
+            if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=? AND Status='Active'", (d["AssignedEmployeeID"],)).fetchone(): raise ApiError(400, "Unknown or inactive employee.")
+            pr = d.get("Priority", "Normal")
+            if pr not in ("Low", "Normal", "High", "Critical"): raise ApiError(400, "Priority must be Low, Normal, High or Critical.")
+            n = conn().execute("SELECT COALESCE(MAX(ItemNo),0)+1 FROM QAReviewItems WHERE QAReviewID=?", (rid,)).fetchone()[0]
+            cur = conn().execute("""INSERT INTO QAReviewItems(QAReviewID,ItemNo,Category,Priority,Status,AssignedEmployeeID,DueDate,Finding,CreatedByUserID,CreatedAt,UpdatedByUserID,UpdatedAt)
+               VALUES(?,?,?,?,'Open',?,?,?,?,?,?,?)""", (rid, n, d.get("Category"), pr, d["AssignedEmployeeID"], d.get("DueDate"), d["Finding"], g.user["id"], utcnow(), g.user["id"], utcnow()))
+            qa_hist(rid, cur.lastrowid, "AddFinding", None, "Open"); b, s = tx.done({"QAReviewItemID": cur.lastrowid, "ItemNo": n}, 201)
+        return jsonify(b), s
+
+    def qa_item(iid):
+        i = conn().execute("SELECT * FROM QAReviewItems WHERE QAReviewItemID=?", (iid,)).fetchone()
+        if not i: raise ApiError(404, "Not found.")
+        return i, qa_review(i["QAReviewID"])
+
+    @app.post("/api/qa/items/<int:iid>/resolve")
+    @need("QAQC.Respond")
+    def qa_resolve(iid):
+        d = body(); req(d, "Resolution")
+        with Tx():
+            i, r = qa_item(iid)
+            if r["Status"] != "Open": raise ApiError(409, f"Review is {r['Status'].lower()}.")
+            if g.user["emp"] != i["AssignedEmployeeID"] and "QAQC.Manage" not in g.user["perms"]: raise ApiError(403, "Only the assigned person can respond.")
+            cur = conn().execute("UPDATE QAReviewItems SET Status='Resolved',Resolution=?,ResolvedByEmployeeID=?,ResolvedDate=?,UpdatedByUserID=?,UpdatedAt=? WHERE QAReviewItemID=? AND Status='Open'",
+                                 (d["Resolution"], g.user["emp"], business_today().isoformat(), g.user["id"], utcnow(), iid))
+            if not cur.rowcount: raise ApiError(409, "This finding was already updated; reload.")
+            qa_hist(r["QAReviewID"], iid, "Resolve", "Open", "Resolved", d["Resolution"])
+        return jsonify(ok=True)
+
+    @app.post("/api/qa/items/<int:iid>/verify")
+    @need("QAQC.Respond")
+    def qa_verify(iid):
+        d = body(); accept = bool(d.get("accept"))
+        if not accept and not d.get("note"): raise ApiError(400, "Say what is still wrong to reopen a finding.")
+        with Tx():
+            i, r = qa_item(iid)
+            if r["Status"] != "Open": raise ApiError(409, f"Review is {r['Status'].lower()}.")
+            if g.user["emp"] != r["ReviewerEmployeeID"]: raise ApiError(403, "Only the reviewer can verify findings.")
+            if i["ResolvedByEmployeeID"] == g.user["emp"]: raise ApiError(403, "You cannot verify your own resolution.")
+            new = "Verified" if accept else "Open"
+            cur = conn().execute("UPDATE QAReviewItems SET Status=?,VerifiedByEmployeeID=?,VerifiedDate=?,UpdatedByUserID=?,UpdatedAt=? WHERE QAReviewItemID=? AND Status='Resolved'",
+                                 (new, g.user["emp"] if accept else None, business_today().isoformat() if accept else None, g.user["id"], utcnow(), iid))
+            if not cur.rowcount: raise ApiError(409, "This finding is not awaiting verification.")
+            qa_hist(r["QAReviewID"], iid, "Verify" if accept else "Reopen", "Resolved", new, d.get("note"))
+        return jsonify(ok=True)
+
+    @app.post("/api/qa/<int:rid>/approve")
+    @need("QAQC.Approve")
+    def qa_approve(rid):
+        with Tx():
+            r = qa_review(rid)
+            if r["Status"] != "Open": raise ApiError(409, f"Review is already {r['Status'].lower()}.")
+            if conn().execute("SELECT 1 FROM QAReviewItems WHERE QAReviewID=? AND Status<>'Verified'", (rid,)).fetchone(): raise ApiError(409, "All findings must be verified before sign-off.")
+            if g.user["emp"] == r["PreparedByEmployeeID"] and not may_self_approve("QAQC.Approve"): raise ApiError(403, "The preparer cannot sign off their own work.")
+            conn().execute("UPDATE QAReviews SET Status='Approved',ApproverEmployeeID=?,ApprovedDate=?,UpdatedByUserID=?,UpdatedAt=? WHERE QAReviewID=? AND Status='Open'", (g.user["emp"], business_today().isoformat(), g.user["id"], utcnow(), rid))
+            qa_hist(rid, None, "Approve", "Open", "Approved")
+        return jsonify(ok=True)
+
+    @app.post("/api/qa/<int:rid>/cancel")
+    @need("QAQC.Manage")
+    def qa_cancel(rid):
+        d = body()
+        with Tx():
+            r = qa_review(rid)
+            cur = conn().execute("UPDATE QAReviews SET Status='Cancelled',UpdatedAt=? WHERE QAReviewID=? AND Status='Open'", (utcnow(), rid))
+            if not cur.rowcount: raise ApiError(409, "Only open reviews can be cancelled.")
+            qa_hist(rid, None, "Cancel", "Open", "Cancelled", d.get("reason"))
+        return jsonify(ok=True)
+
+    # ---------- project team (simple access list, no phases/tasks) ----------
+    @app.post("/api/projects/<int:pj>/restricted")
+    @need("Projects.Admin")
+    def set_restricted(pj):
+        d = body()
+        with Tx():
+            cur = conn().execute("UPDATE Projects SET Restricted=? WHERE ProjectID=?", (1 if d.get("restricted") else 0, pj))
+            if not cur.rowcount: raise ApiError(404, "Not found.")
+            audit("Restricted", "Projects", pj, str(bool(d.get("restricted"))))
+        return jsonify(ok=True)
+
+    @app.get("/api/settings/tm-rate")
+    @need("Proposals.Edit")
+    def tm_get():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='DefaultTMRate'").fetchone()
+        return jsonify(rate=float(r[0]) if r and r[0] else None)
+
+    @app.post("/api/settings/tm-rate")
+    @need("Users.Admin")
+    def tm_set():
+        d = body()
+        try: v = float(d.get("rate")); assert v > 0
+        except (TypeError, ValueError, AssertionError): raise ApiError(400, "rate must be a positive number.")
+        with Tx():
+            conn().execute("INSERT INTO Settings VALUES('DefaultTMRate',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=?", (str(v), str(v))); audit("Setting", "Settings", "DefaultTMRate", str(v))
+        return jsonify(ok=True)
+
+    @app.get("/api/settings/visibility")
+    @need("Users.Admin")
+    def vis_get(): return jsonify(mode=visibility_mode())
+
+    @app.post("/api/settings/visibility")
+    @need("Users.Admin")
+    def vis_set():
+        d = body()
+        if d.get("mode") not in ("All", "Assigned"): raise ApiError(400, "mode must be All or Assigned.")
+        with Tx():
+            conn().execute("INSERT INTO Settings VALUES('ProjectVisibility',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=?", (d["mode"], d["mode"])); audit("Setting", "Settings", "ProjectVisibility", d["mode"])
+        return jsonify(ok=True)
+
+    @app.get("/api/projects/<int:pj>/team")
+    @need("Projects.View")
+    def team(pj):
+        visible_project(pj)
+        return jsonify([dict(r) for r in conn().execute("""SELECT a.ProjectAssignmentID,a.EmployeeID,e.FirstName,e.LastName FROM ProjectAssignments a
+            JOIN Employees e ON e.EmployeeID=a.EmployeeID WHERE a.ProjectID=? AND a.AssignmentEnd IS NULL ORDER BY e.LastName""", (pj,))])
+
+    @app.delete("/api/assignments/<int:aid>")
+    @need("ProjectAssignments.Edit")
+    def unassign(aid):
+        with Tx():
+            cur = conn().execute("UPDATE ProjectAssignments SET AssignmentEnd=? WHERE ProjectAssignmentID=? AND AssignmentEnd IS NULL", ((business_today() - timedelta(days=1)).isoformat(), aid))   # access ends immediately; past work dates stay valid
+            if not cur.rowcount: raise ApiError(404, "Not found.")
+            audit("Unassign", "ProjectAssignments", aid)
+        return jsonify(ok=True)
+
+    def ensure_current_year_roots():
+        """New-year folders are created at first operational start/use (host may have been offline on Jan 1)."""
+        try:
+            c = dbm.connect(app.config["DB_PATH"])
+            if not c.execute("SELECT name FROM sqlite_master WHERE name='Company'").fetchone() or not c.execute("SELECT 1 FROM Company").fetchone(): return
+            tz = c.execute("SELECT TimeZone FROM Company").fetchone()[0]
+            s = c.execute("SELECT ProductionRootPath,RestrictedRootPath FROM DocumentStorageSettings").fetchone()
+            y = (app.config["TODAY"]() if app.config["TODAY"] else datetime.now(zoneinfo.ZoneInfo(tz)).date()).year
+            fl.ensure_year_roots(Path(s[0]), Path(s[1]), y); c.close()
+        except OSError: pass
+    ensure_current_year_roots()
+    app.ensure_current_year_roots = ensure_current_year_roots
+
+    @app.before_request
+    def _year_roll():
+        if request.path.startswith("/api/") and request.path != "/api/info" and request.method == "POST": ensure_current_year_roots()
+
+    @app.get("/")
+    def index(): return send_from_directory(app.static_folder, "index.html")
+
+    return app

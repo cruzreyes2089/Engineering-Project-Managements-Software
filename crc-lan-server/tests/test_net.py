@@ -1,0 +1,489 @@
+import json, threading, uuid, shutil
+from datetime import date
+from pathlib import Path
+import pytest
+from crc.app import create_app
+from crc import cli
+
+PW = "Correct-Horse-9"
+class Clock:
+    d = date(2026, 12, 3)
+    def __call__(self): return self.d
+
+@pytest.fixture()
+def env(tmp_path):
+    root = tmp_path / "CRC Engineering"; data = tmp_path / "data"
+    cli.init_company(str(data), "Test Co", str(root), "owner", "Temp-Pass-1234")
+    clock = Clock(); clock.d = date(2026, 12, 3)
+    app = create_app(str(data), today=clock)
+    return type("E", (), dict(app=app, root=root, data=data, clock=clock, tmp=tmp_path))
+
+class Client:
+    """One independent workstation session (its own HTTP client)."""
+    def __init__(self, app): self.c = app.test_client(); self.tok = None
+    def h(self, extra=None): 
+        h = {"Authorization": f"Bearer {self.tok}"} if self.tok else {}
+        h.update(extra or {}); return h
+    def req(self, m, url, js=None, key=None):
+        r = getattr(self.c, m)(url, json=js, headers=self.h({"Idempotency-Key": key} if key else None)); return r
+    def get(self, u): return self.req("get", u)
+    def post(self, u, js=None, key=None): return self.req("post", u, js or {}, key)
+    def upload(self, number, cat, name, data=b"x", title=None):
+        import io
+        return self.c.post(f"/api/engagements/{number}/documents", headers=self.h(), content_type="multipart/form-data",
+                           data={"file": (io.BytesIO(data), name), "category": cat, **({"title": title} if title else {})})
+    def login(self, u, p):
+        r = self.c.post("/api/login", json={"username": u, "password": p}); 
+        if r.status_code == 200: self.tok = r.get_json()["token"]
+        return r
+
+def owner(env):
+    c = Client(env.app); assert c.login("owner", "Temp-Pass-1234").get_json()["mustChangePassword"]
+    assert c.get("/api/me").status_code == 403           # blocked until password changed
+    assert c.post("/api/password", {"old": "Temp-Pass-1234", "new": PW}).status_code == 200
+    return c
+
+def make_user(env, adm, uname, role):
+    r = adm.post("/api/employees", {"FirstName": uname, "LastName": "T", "UserName": uname, "Role": role, "BillableRate": 100})
+    assert r.status_code == 201, r.get_json()
+    c = Client(env.app); tmp = r.get_json()["temporaryPassword"]
+    assert c.login(uname, tmp).status_code == 200
+    assert c.post("/api/password", {"old": tmp, "new": PW + uname}).status_code == 200
+    return c, r.get_json()
+
+def setup(env):
+    adm = owner(env)
+    cl = adm.post("/api/clients", {"CompanyName": "Acme", "Phone": "8055551234"}).get_json()["ClientID"]
+    return adm, cl
+
+def prop(c, cid, addr="1 Main St", key=None):
+    return c.post("/api/proposals", {"ClientID": cid, "ProjectSummary": "Retaining wall", "ProjectLocationText": addr, "Fee": 1000}, key)
+
+def run_threads(fns):
+    out = [None] * len(fns); ts = []
+    for i, f in enumerate(fns):
+        def w(i=i, f=f): out[i] = f()
+        ts.append(threading.Thread(target=w))
+    [t.start() for t in ts]; [t.join() for t in ts]; return out
+
+# NET-01: one company only; joining cannot create another
+def test_single_company(env):
+    assert env.app.test_client().get("/api/info").get_json()["initialized"]
+    with pytest.raises(SystemExit): cli.init_company(str(env.data), "Second", str(env.root), "x", "Temp-Pass-1234")
+    assert not any(r.rule.endswith("init") for r in env.app.url_map.iter_rules())
+
+# NET-02
+def test_concurrent_unique_numbers_and_idempotent_retry(env):
+    adm, cid = setup(env)
+    pm1, _ = make_user(env, adm, "pm1", "Administrative"); pm2, _ = make_user(env, adm, "pm2", "Administrative")
+    rs = run_threads([(lambda c=c: prop(c, cid, f"{i} Oak")) for i, c in enumerate([pm1, pm2] * 15)])
+    nums = [r.get_json()["ProposalNo"] for r in rs]
+    assert all(r.status_code == 201 for r in rs)
+    assert len(set(nums)) == 30 and sorted(nums) == [f"26-{i:04d}" for i in range(1, 31)]
+    k = str(uuid.uuid4()); a = prop(pm1, cid, "Retry St", k); b = prop(pm1, cid, "Retry St", k)
+    assert a.get_json() == b.get_json() or a.get_json()["ProposalNo"] == b.get_json()["ProposalNo"]
+    assert len(adm.get("/api/proposals").get_json()) == 31
+    pid = rs[0].get_json()["ProposalID"]
+    adm.post(f"/api/proposals/{pid}/reject", {"reason": "no"})
+    assert prop(pm1, cid).get_json()["ProposalNo"] == "26-0032"   # rejected number stays reserved
+
+def issue_accept(adm, pid):
+    assert adm.post(f"/api/proposals/{pid}/accept").status_code == 409     # conflict screen required
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True}).status_code == 200
+    assert adm.post(f"/api/proposals/{pid}/issue").status_code == 200
+
+# NET-03
+def test_concurrent_accept_one_project_one_folder(env):
+    adm, cid = setup(env); pm, _ = make_user(env, adm, "pm", "Management / Principal")
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"])
+    rs = run_threads([lambda: adm.post(f"/api/proposals/{p['ProposalID']}/accept"), lambda: pm.post(f"/api/proposals/{p['ProposalID']}/accept")] * 3)
+    assert all(r.status_code in (200, 201) for r in rs)
+    assert {r.get_json()["ProjectID"] for r in rs} == {1}
+    projs = adm.get("/api/projects").get_json()
+    assert len(projs) == 1 and projs[0]["ProjectNo"] == p["ProposalNo"] == "26-0001"
+    assert len(list((env.root / "Projects" / "2026").iterdir())) == 1
+    assert len(list((env.root / "Administration" / "2026").iterdir())) == 1
+    assert (env.root / "Projects/2026/26-0001 - 1 Main St/Structural DWGs").is_dir()
+    assert (env.root / "Administration/2026/26-0001 - 1 Main St/Signed Contracts").is_dir()
+
+# NET-04
+def test_adopt_existing_and_collision(env):
+    adm, cid = setup(env)
+    (env.root / "Projects/2026/26-0001 - Old Name/Calculations").mkdir(parents=True)
+    (env.root / "Projects/2026/26-0001 - Old Name/Calculations/keep.txt").write_text("x")
+    (env.root / "Projects/2026/26-0002 - A").mkdir(); (env.root / "Projects/2026/26-0002 - B").mkdir()
+    p1 = prop(adm, cid, "New Addr")        # 26-0001 and 26-0002 exist on disk -> skipped, never reused
+    assert p1.get_json()["ProposalNo"] == "26-0003"
+    assert (env.root / "Projects/2026/26-0001 - Old Name/Calculations/keep.txt").read_text() == "x"
+    # force duplicate-prefix collision on a number we own
+    pid = p1.get_json()["ProposalID"]; (env.root / "Projects/2026/26-0003 - Dup1").mkdir(); (env.root / "Projects/2026/26-0003 - Dup2").mkdir()
+    issue_accept(adm, pid)
+    r = adm.post(f"/api/proposals/{pid}/accept"); assert r.get_json()["FolderStatus"] == "Failed"
+    assert "share prefix" in r.get_json()["FolderDetail"]
+    assert len(list((env.root / "Projects/2026").glob("26-0003*"))) == 2     # no third folder created
+
+def test_adoption_on_init(tmp_path):
+    root = tmp_path / "R"; (root / "Projects/2026/26-0007 - X").mkdir(parents=True); (root / "Administration/2026/26-0009 - Y").mkdir(parents=True)
+    cli.init_company(str(tmp_path / "d"), "Co", str(root), "owner", "Temp-Pass-1234")
+    import sqlite3
+    assert sqlite3.connect(tmp_path / "d/crc.db").execute("SELECT LastNumber FROM NumberSequences WHERE Year=2026").fetchone()[0] == 9
+
+# NET-05 / NET-08
+def test_permissions_and_no_leak(env):
+    adm, cid = setup(env); adm.post("/api/settings/visibility", {"mode": "Assigned"}); eng, eg = make_user(env, adm, "eng", "Engineer"); eng2, eg2 = make_user(env, adm, "eng2", "Engineer")
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    assert eng.get("/api/proposals").status_code == 403
+    assert eng.post("/api/clients", {"CompanyName": "x"}).status_code == 403
+    assert eng.get("/api/projects").get_json() == []
+    assert eng.get("/api/projects/1/folders").status_code == 404           # ID guessing leaks nothing
+    assert eng.get("/api/employees").status_code == 403
+    assert Client(env.app).get("/api/projects").status_code == 401
+    adm.post("/api/projects/1/assignments", {"EmployeeID": eg["EmployeeID"]})
+    pr = eng.get("/api/projects").get_json(); assert len(pr) == 1 and "ContractAmount" not in pr[0]
+    assert "AdminPath" not in eng.get("/api/projects/1/folders").get_json()
+    assert eng2.get("/api/projects/1/folders").status_code == 404
+    assert adm.get("/api/projects/1/folders").get_json()["AdminPath"]
+    # revoked user: existing session dies immediately
+    assert adm.post(f"/api/users/{eg['UserID']}/deactivate").status_code == 200
+    assert eng.get("/api/projects").status_code == 401
+    assert Client(env.app).login("eng", PW + "eng").status_code == 401
+
+# NET-06
+def test_year_boundary(env):
+    adm, cid = setup(env); env.clock.d = date(2026, 12, 31)
+    a = prop(adm, cid).get_json()["ProposalNo"]; env.clock.d = date(2027, 1, 1)
+    rs = run_threads([lambda: prop(adm, cid, f"{i} St") for i in range(6)])
+    nums = sorted(r.get_json()["ProposalNo"] for r in rs)
+    assert a == "26-0001" and nums == [f"27-{i:04d}" for i in range(1, 7)]
+    assert (env.root / "Administration/2027").is_dir() and (env.root / "Administration/2026").is_dir()
+
+# NET-07 / NET-10
+def test_time_flow_and_double_approval(env):
+    adm, cid = setup(env); adm.post("/api/settings/visibility", {"mode": "Assigned"}); eng, eg = make_user(env, adm, "eng", "Engineer"); pm, _ = make_user(env, adm, "pm", "Project Manager")
+    pm2, _ = make_user(env, adm, "pm2", "Project Manager")
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    assert adm.post("/api/projects/1/authorize").status_code == 409
+    assert adm.upload("26-0001", "Signed Contract", "agreement.pdf").status_code == 201
+    assert adm.post("/api/projects/1/authorize").status_code == 200
+    adm.post("/api/projects/1/assignments", {"EmployeeID": eg["EmployeeID"], "AssignmentStart": "2026-12-01"})
+    assert eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-11-30", "Hours": 2.5}).status_code == 404   # before access grant
+    r = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-02", "Hours": 2.5}); assert r.status_code == 201
+    tid = r.get_json()["TimeEntryID"]
+    assert eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-02", "Hours": 30}).status_code == 400
+    assert eng.post("/api/timesheet/submit", {"week": "2026-12-02"}).status_code == 200
+    assert eng.post("/api/timesheet/decision", {"week": "2026-12-02", "employee": eg["EmployeeID"], "decision": "Approved"}).status_code == 403   # no self/peer approval power
+    ew = {"week": "2026-12-02", "employee": eg["EmployeeID"], "decision": "Approved"}
+    rs = run_threads([lambda: pm.post("/api/timesheet/decision", ew), lambda: pm2.post("/api/timesheet/decision", ew)])
+    assert sorted(r.status_code for r in rs) == [200, 409]
+    row = eng.get("/api/time").get_json()[0]
+    assert row["ApprovalStatus"] == "Approved" and row["Hours"] == 2.5 and "BillingRate" not in row and row["Billable"] == 1
+    import sqlite3
+    assert sqlite3.connect(env.data / "crc.db").execute("SELECT COUNT(*) FROM TimeApprovalAudit").fetchone()[0] == 1
+    k = "k1"; a = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-03", "Hours": 1}, k); b = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-03", "Hours": 1}, k)
+    assert a.status_code == 201 and a.get_json() == b.get_json()
+
+def test_unauthorized_project_not_authorized_for_work(env):
+    adm, cid = setup(env); eng, eg = make_user(env, adm, "eng", "Engineer")
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    adm.post("/api/projects/1/assignments", {"EmployeeID": eg["EmployeeID"]})
+    assert eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-02", "Hours": 1}).status_code == 409
+    assert adm.post("/api/projects/1/authorize").status_code == 409     # signed contract required
+
+# NET-09: failed folder provisioning is recorded and retried, no local numbering
+def test_folder_failure_recovery(env):
+    adm, cid = setup(env)
+    blocker = env.root / "Administration/2026"; shutil.rmtree(blocker); blocker.write_text("not a dir")   # break the root
+    r = prop(adm, cid); assert r.status_code == 201 and r.get_json()["FolderStatus"] == "Failed"
+    blocker.unlink(); blocker.mkdir()
+    out = adm.post("/api/folders/reconcile").get_json()
+    assert out[0]["status"] == "Ready" and (env.root / "Administration/2026/26-0001 - 1 Main St").is_dir()
+    assert prop(adm, cid, "2 St").get_json()["ProposalNo"] == "26-0002"
+
+# NET-11
+def test_backup_restore_verify(env):
+    adm, cid = setup(env); prop(adm, cid)
+    (env.root / "Administration/2026/26-0001 - 1 Main St/Proposals/p.pdf").write_text("pdf")
+    b = cli.backup(str(env.data), str(env.tmp / "bk"))
+    problems, info = cli.verify_backup(b)
+    assert not problems and info["Proposals"] == 1 and info["sequences"] == {"2026": 1} or info["sequences"] == {2026: 1}
+    (b / "Administration/2026/26-0001 - 1 Main St/Proposals/p.pdf").write_text("tampered")
+    assert any("file mismatch" in p for p in cli.verify_backup(b)[0])
+
+def test_phone_and_validation(env):
+    adm, cid = setup(env)
+    assert adm.get("/api/clients").get_json()[0]["Phone"] == "(805)555-1234"
+    assert adm.post("/api/proposals", {"ClientID": cid}).status_code == 400
+
+def test_documents(env):
+    adm, cid = setup(env); adm.post("/api/settings/visibility", {"mode": "Assigned"}); eng, eg = make_user(env, adm, "eng", "Engineer"); eng2, _ = make_user(env, adm, "eng2", "Engineer")
+    p = prop(adm, cid).get_json(); no = p["ProposalNo"]
+    # proposal-only: signed contract goes to Administration, never to Projects
+    r = adm.upload(no, "Signed Contract", "../../evil/agreement v1.pdf", b"v1"); assert r.status_code == 201
+    f = list((env.root / "Administration/2026").glob(f"{no}*/Signed Contracts/*")); assert len(f) == 1 and f[0].read_bytes() == b"v1"
+    assert adm.upload(no, "Calculations", "c.xlsx").status_code == 409          # no project folder yet
+    assert adm.upload(no, "Signed Contract", "run.exe").status_code == 400
+    r2 = adm.upload(no, "Signed Contract", "agreement v1.pdf", b"v2", title="agreement v1"); assert r2.get_json()["Revision"] in "AB"
+    assert len(list((env.root / "Administration/2026").glob(f"{no}*/Signed Contracts/*"))) == 2   # no overwrite
+    issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    assert adm.post("/api/projects/1/authorize").status_code == 200
+    docs = adm.get(f"/api/engagements/{no}/documents").get_json(); assert len(docs) == 2
+    assert {d["Status"] for d in docs} <= {"Active", "Superseded"}
+    # staff: no access until on the team; never to restricted documents
+    assert eng.get(f"/api/engagements/{no}/documents").status_code == 404
+    adm.post("/api/projects/1/assignments", {"EmployeeID": eg["EmployeeID"]})
+    assert adm.post("/api/projects/1/authorize").status_code == 200
+    assert eng.get(f"/api/engagements/{no}/documents").get_json() == []           # restricted hidden
+    assert eng.upload(no, "Signed Contract", "x.pdf").status_code == 403
+    assert eng.upload(no, "Calculations", "calc.pdf", b"calc").status_code == 201
+    assert eng2.upload(no, "Calculations", "calc2.pdf").status_code == 404
+    did = eng.get(f"/api/engagements/{no}/documents").get_json()[0]["DocumentID"]
+    assert eng.get(f"/api/documents/{did}/file").data == b"calc"
+    cdoc = adm.get(f"/api/engagements/{no}/documents").get_json()
+    sc = [d for d in cdoc if d["Category"] == "Signed Contract"][0]["DocumentID"]
+    assert eng.get(f"/api/documents/{sc}/file").status_code == 404                # restricted file not downloadable
+    assert adm.get(f"/api/documents/{sc}/file").status_code == 200
+    assert eng.post(f"/api/documents/{did}/archive").status_code == 403
+    assert adm.post(f"/api/documents/{did}/archive").status_code == 200
+    assert any(env.root.glob("Projects/2026/*/Calculations/calc.pdf"))             # archive never deletes the file
+    # team removal revokes access immediately
+    team = adm.get("/api/projects/1/team").get_json(); assert len(team) == 1
+    assert adm.req("delete", f"/api/assignments/{team[0]['ProjectAssignmentID']}").status_code == 200
+    assert eng.get(f"/api/engagements/{no}/documents").status_code == 404
+
+def upload_co(c, no, co):
+    import io
+    return c.c.post(f"/api/engagements/{no}/documents", headers=c.h(), content_type="multipart/form-data",
+                    data={"file": (io.BytesIO(b"signed"), "co1.pdf"), "category": "Change Order", "change_order_id": str(co)})
+
+def test_scope_change_flow(env):
+    adm, cid = setup(env); pm, pg = make_user(env, adm, "pm", "Project Manager"); eng, eg = make_user(env, adm, "eng", "Engineer")
+    acct, _ = make_user(env, adm, "acct", "Financial / Accounting")
+    p = prop(adm, cid).get_json(); no = p["ProposalNo"]; issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    body = {"Title": "Added retaining wall", "AdditionalScope": "Add 40 ft wall", "EstimatedFee": 2500, "EstimatedHours": 12}
+    assert adm.post("/api/projects/1/changes", body).status_code == 409                 # project not active yet
+    adm.upload(no, "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
+    r = pm.post("/api/projects/1/changes", body); assert r.status_code == 201 and r.get_json()["AdditionalServiceNo"] == no + "-CO1"
+    assert "EstimatedFee" not in pm.get("/api/projects/1/changes").get_json()[0]           # PM role has no financial view
+    assert pm.post("/api/changes/1/fee", {"EstimatedFee": 1}).status_code == 403
+    assert adm.post("/api/changes/1/fee", {"EstimatedFee": 2500}).status_code == 200
+    assert adm.get("/api/projects/1/changes").get_json()[0]["EstimatedFee"] == 2500
+    assert eng.get("/api/projects/1/changes").status_code in (403, 404)
+    assert pm.post("/api/changes/1/approve").status_code == 403                          # PM cannot authorize
+    assert adm.post("/api/changes/1/approve").status_code == 409                         # not submitted
+    assert pm.post("/api/changes/1/submit").status_code == 200
+    assert pm.post("/api/changes/1/submit").status_code == 409                           # no double submit
+    assert adm.post("/api/changes/1/approve").status_code == 409                         # needs signed change order
+    assert upload_co(adm, no, 1).status_code == 201
+    rs = run_threads([lambda: adm.post("/api/changes/1/approve", {"ApprovedFee": 2400}), lambda: pm.post("/api/changes/1/decline", {"reason": "x"})])
+    assert sorted(r.status_code for r in rs) in ([200, 409], [200, 403])              # exactly one outcome
+    row = adm.get("/api/projects/1/changes").get_json()[0]
+    assert row["Status"] in ("Approved", "Declined")
+    if row["Status"] == "Approved": assert row["ApprovedFee"] == 2400 and row["AuthorizedBy"] == "owner" and row["Documents"] == 1
+    assert adm.post("/api/changes/1/withdraw").status_code == 409                        # closed items are final
+
+def test_default_visibility_and_restricted_switch(env):
+    adm, cid = setup(env); eng, eg = make_user(env, adm, "eng", "Engineer")
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    assert len(eng.get("/api/projects").get_json()) == 1                      # default: all staff see all projects
+    assert eng.get("/api/projects/1/folders").status_code == 200
+    assert "AdminPath" not in eng.get("/api/projects/1/folders").get_json()   # admin folder still protected
+    assert eng.post("/api/projects/1/restricted", {"restricted": True}).status_code == 403
+    assert adm.post("/api/projects/1/restricted", {"restricted": True}).status_code == 200
+    assert eng.get("/api/projects").get_json() == [] and eng.get("/api/projects/1/folders").status_code == 404
+    adm.post("/api/projects/1/assignments", {"EmployeeID": eg["EmployeeID"]})
+    assert len(eng.get("/api/projects").get_json()) == 1                      # restricted: team members only
+    assert eng.post("/api/settings/visibility", {"mode": "Assigned"}).status_code == 403
+
+def test_clock_option_per_employee(env):
+    adm, cid = setup(env); a, ea = make_user(env, adm, "rep", "Engineer")
+    r = adm.post("/api/employees", {"FirstName": "Hour", "LastName": "Ly", "UserName": "hourly", "Role": "Engineer", "exempt": False}).get_json()
+    h = Client(env.app); h.login("hourly", r["temporaryPassword"]); h.post("/api/password", {"old": r["temporaryPassword"], "new": "Hourly-Pass-12345"})
+    assert a.post("/api/attendance/clock-in").status_code == 409                 # exempt on report-time: no clock
+    assert adm.post(f"/api/employees/{r['EmployeeID']}/time-method", {"exempt": False, "method": "Report"}).status_code == 409
+    assert a.post(f"/api/employees/{ea['EmployeeID']}/time-method", {"method": "Clock"}).status_code == 403
+    assert adm.post(f"/api/employees/{ea['EmployeeID']}/time-method", {"method": "Clock"}).status_code == 200   # option available for anyone
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    adm.upload(p["ProposalNo"], "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
+    from datetime import datetime, timezone, timedelta
+    from zoneinfo import ZoneInfo
+    pst = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles")) - timedelta(hours=3)
+    env.clock.d = (pst + timedelta(hours=3)).date(); wd = pst.date().isoformat()
+    assert h.post("/api/time", {"ProjectID": 1, "WorkDate": wd, "Hours": 2}).status_code == 201     # draft is fine
+    assert h.post("/api/timesheet/submit", {"week": wd}).status_code == 409                         # but nothing clocked yet
+    assert h.post("/api/attendance/clock-in").status_code == 201
+    assert h.post("/api/attendance/clock-in").status_code in (409, 500)           # one open session only
+    import sqlite3
+    db = sqlite3.connect(env.data / "crc.db")
+    db.execute("UPDATE AttendanceSessions SET ClockIn=datetime('now','-3 hours')"); db.commit()
+    assert h.post("/api/timesheet/submit", {"week": wd}).status_code == 200                         # 2 h reported <= 3 h clocked
+    assert h.post("/api/attendance/clock-out").status_code == 200 and h.post("/api/attendance/clock-out").status_code == 409
+    sid = h.get("/api/attendance").get_json()[0]["AttendanceID"]
+    assert h.post(f"/api/attendance/{sid}/correct", {"reason": "x"}).status_code == 403
+    assert adm.post(f"/api/attendance/{sid}/correct", {"reason": "forgot to clock out"}).status_code == 200
+    assert db.execute("SELECT COUNT(*) FROM AttendanceAudit").fetchone()[0] == 1
+
+def test_security_controls(env):
+    adm, cid = setup(env)
+    c = Client(env.app)
+    for _ in range(5): assert c.login("owner", "wrong-password-1").status_code == 401
+    assert c.login("owner", PW).status_code == 429                             # locked even with the right password
+    r = adm.get("/api/me"); h = r.headers
+    assert "script-src 'self'" in h["Content-Security-Policy"] and h["X-Content-Type-Options"] == "nosniff" and h["Cache-Control"] == "no-store"
+    assert adm.post("/api/password", {"old": PW, "new": "short-pw1"}).status_code == 400    # min 12
+    import sqlite3
+    db = sqlite3.connect(env.data / "crc.db")
+    db.execute("UPDATE Sessions SET LastSeenAt=datetime('now','-45 minutes')"); db.commit()
+    assert adm.get("/api/me").status_code == 401                               # idle timeout
+    assert db.execute("SELECT COUNT(*) FROM AuditLog WHERE ActionType IN ('LoginFailed','LoginLocked')").fetchone()[0] == 5
+
+def test_encrypted_backup_roundtrip(env):
+    from crc import security as sec
+    adm, cid = setup(env); prop(adm, cid)
+    (env.root / "Administration/2026/26-0001 - 1 Main St/Proposals/p.pdf").write_text("pdf")
+    enc = cli.backup(str(env.data), str(env.tmp / "bk"), passphrase="a-long-passphrase-1")
+    assert enc.suffix == ".crcbak" and not list((env.tmp / "bk").glob("backup-*/"))        # plaintext removed
+    raw = enc.read_bytes(); assert b"SQLite" not in raw and b"26-0001" not in raw           # ciphertext only
+    with pytest.raises(ValueError): sec.unpack_encrypted(enc, env.tmp / "bad", "wrong-passphrase-1")
+    folder = sec.unpack_encrypted(enc, env.tmp / "restore", "a-long-passphrase-1")
+    problems, info = cli.verify_backup(folder); assert not problems and info["Proposals"] == 1
+    enc.write_bytes(raw[:-40])
+    with pytest.raises(ValueError): sec.unpack_encrypted(enc, env.tmp / "trunc", "a-long-passphrase-1")   # truncation detected
+
+def test_tls_end_to_end(tmp_path):
+    import ssl, threading, urllib.request
+    from cheroot.wsgi import Server
+    from cheroot.ssl.builtin import BuiltinSSLAdapter
+    from crc import security as sec
+    cli.init_company(str(tmp_path / "d"), "Co", str(tmp_path / "R"), "owner", "Temp-Pass-1234")
+    certs = sec.make_certs(tmp_path / "certs", ["localhost", "127.0.0.1"])
+    srv = Server(("127.0.0.1", 0), create_app(str(tmp_path / "d")), numthreads=4)
+    ad = BuiltinSSLAdapter(str(certs / "server.crt"), str(certs / "server.key")); ad.context = sec.ssl_context(certs); srv.ssl_adapter = ad
+    srv.prepare(); port = srv.socket.getsockname()[1]; threading.Thread(target=srv.serve, daemon=True).start()
+    try:
+        good = ssl.create_default_context(cafile=str(certs / "ca.crt"))
+        r = urllib.request.urlopen(f"https://localhost:{port}/api/info", context=good, timeout=10); assert r.status == 200 and "max-age" in r.headers["Strict-Transport-Security"]
+        with pytest.raises(Exception): urllib.request.urlopen(f"https://localhost:{port}/api/info", context=ssl.create_default_context(), timeout=10)   # untrusted without our CA
+        old = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); old.load_verify_locations(str(certs / "ca.crt"))
+        old.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED; old.maximum_version = ssl.TLSVersion.TLSv1_1
+        with pytest.raises(Exception): urllib.request.urlopen(f"https://localhost:{port}/api/info", context=old, timeout=10)                           # TLS 1.1 refused
+    finally: srv.stop()
+
+def test_weekly_grid_and_return_flow(env):
+    adm, cid = setup(env); eng, eg = make_user(env, adm, "eng", "Engineer"); pm, _ = make_user(env, adm, "pm", "Project Manager")
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    adm.upload(p["ProposalNo"], "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
+    cells = [{"date": "2026-11-30", "ProjectID": 1, "hours": 8}, {"date": "2026-12-01", "ProjectID": 1, "hours": 6}, {"date": "2026-12-01", "Activity": "Administrative", "hours": 2}]
+    assert eng.req("put", "/api/timesheet", {"week": "2026-12-02", "cells": cells}).status_code == 200
+    assert eng.req("put", "/api/timesheet", {"week": "2026-12-02", "cells": [{"date": "2026-12-08", "ProjectID": 1, "hours": 1}]}).status_code == 400   # outside week
+    assert eng.req("put", "/api/timesheet", {"week": "2026-12-02", "cells": [{"date": "2026-12-01", "ProjectID": 1, "hours": 0}]}).status_code == 200      # delete cell
+    w = eng.get("/api/timesheet?week=2026-12-02").get_json(); assert w["status"] == "Open" and len(w["entries"]) == 2
+    assert eng.post("/api/timesheet/submit", {"week": "2026-12-02"}).status_code == 200
+    assert eng.req("put", "/api/timesheet", {"week": "2026-12-02", "cells": [{"date": "2026-12-01", "ProjectID": 1, "hours": 3}]}).status_code == 409   # locked
+    assert pm.get("/api/timesheet/pending").get_json()[0]["Hours"] == 10
+    wk = {"week": "2026-12-02", "employee": eg["EmployeeID"]}
+    assert pm.post("/api/timesheet/decision", {**wk, "decision": "Returned"}).status_code == 400                    # reason required
+    assert pm.post("/api/timesheet/decision", {**wk, "decision": "Returned", "notes": "fix Tuesday"}).status_code == 200
+    w = eng.get("/api/timesheet?week=2026-12-02").get_json(); assert w["status"] == "Returned" and w["reviewNotes"] == "fix Tuesday"
+    assert eng.req("put", "/api/timesheet", {"week": "2026-12-02", "cells": [{"date": "2026-12-01", "Activity": "Administrative", "hours": 1}]}).status_code == 200
+    assert eng.post("/api/timesheet/submit", wk).status_code == 200
+    # pending time off blocks week approval; approved leave shows on the sheet
+    r = eng.post("/api/timeoff", {"StartDate": "2026-12-03", "EndDate": "2026-12-03", "LeaveType": "Vacation", "Reason": "private"}); assert r.status_code == 201
+    oid = r.get_json()["TimeOffID"]
+    assert eng.post("/api/timeoff", {"StartDate": "2026-12-03", "EndDate": "2026-12-04", "LeaveType": "Sick"}).status_code == 409   # overlap
+    assert pm.post("/api/timesheet/decision", {**wk, "decision": "Approved"}).status_code == 409
+    assert eng.post(f"/api/timeoff/{oid}/decision", {"decision": "Approved"}).status_code == 403
+    assert pm.post(f"/api/timeoff/{oid}/decision", {"decision": "Approved"}).status_code == 200
+    assert pm.post("/api/timesheet/decision", {**wk, "decision": "Approved", "nonBillableProjectIds": []}).status_code == 200
+    assert eng.get("/api/timesheet?week=2026-12-02").get_json()["leave"][0]["LeaveType"] == "Vacation"
+    assert [x["Status"] for x in eng.get("/api/timeoff").get_json()] == ["Approved"]
+    other, _ = make_user(env, adm, "eng2", "Engineer"); assert other.get("/api/timeoff").get_json() == []         # leave is private
+
+def test_folder_unc_links(env):
+    adm, cid = setup(env); eng, _ = make_user(env, adm, "eng", "Engineer")
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    assert adm.post("/api/storage", {"ProjectsUnc": "C:\\bad"}).status_code == 400
+    assert adm.post("/api/storage", {"ProjectsUnc": "\\\\HOST\\CRC Projects", "AdministrationUnc": "\\\\HOST\\CRC Administration"}).status_code == 200
+    f = adm.get("/api/projects/1/folders").get_json(); assert f["ProjectUnc"] == "\\\\HOST\\CRC Projects\\2026\\26-0001 - 1 Main St" and f["AdminUnc"].startswith("\\\\HOST\\CRC Administration")
+    g = eng.get("/api/projects/1/folders").get_json(); assert "AdminUnc" not in g and "AdminPath" not in g and g["ProjectUnc"]
+    assert eng.get("/api/storage").status_code == 403
+
+def test_solo_owner_self_approval_exception_ends_with_second_reviewer(env):
+    adm, cid = setup(env)
+    r = adm.post("/api/timeoff", {"StartDate": "2026-12-10", "EndDate": "2026-12-10", "LeaveType": "Vacation"}); oid = r.get_json()["TimeOffID"]
+    assert adm.post(f"/api/timeoff/{oid}/decision", {"decision": "Approved"}).status_code == 200      # only reviewer in the company
+    import sqlite3
+    assert sqlite3.connect(env.data / "crc.db").execute("SELECT COUNT(*) FROM AuditLog WHERE ActionType='SelfApprovalException'").fetchone()[0] == 1
+    make_user(env, adm, "mgr", "Management / Principal")
+    r = adm.post("/api/timeoff", {"StartDate": "2026-12-11", "EndDate": "2026-12-11", "LeaveType": "Sick"}); oid = r.get_json()["TimeOffID"]
+    assert adm.post(f"/api/timeoff/{oid}/decision", {"decision": "Approved"}).status_code == 403     # exception ended
+
+def test_qaqc_flow(env):
+    adm, cid = setup(env)
+    pm, pmi = make_user(env, adm, "pm", "Project Manager"); eng, ei = make_user(env, adm, "eng", "Engineer"); eng2, e2 = make_user(env, adm, "eng2", "Engineer")
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    base = {"ReviewTitle": "Wall calcs", "PreparedByEmployeeID": ei["EmployeeID"], "ReviewerEmployeeID": e2["EmployeeID"], "QAReviewTypeID": 2}
+    assert eng.post("/api/projects/1/qa", base).status_code == 403
+    assert pm.post("/api/projects/1/qa", {**base, "ReviewerEmployeeID": ei["EmployeeID"]}).status_code == 400          # reviewer != preparer
+    r = pm.post("/api/projects/1/qa", base); assert r.status_code == 201 and r.get_json()["ReviewNo"] == "26-0001-QA1"; rid = r.get_json()["QAReviewID"]
+    assert eng.get("/api/projects/1/qa").get_json()[0]["ReviewNo"] == "26-0001-QA1"                                   # preparer sees it
+    other, _ = make_user(env, adm, "eng3", "Engineer"); assert other.get("/api/projects/1/qa").get_json() == []         # unrelated staff do not
+    assert other.get(f"/api/qa/{rid}").status_code == 404
+    assert eng.post(f"/api/qa/{rid}/items", {"Finding": "x", "AssignedEmployeeID": ei["EmployeeID"]}).status_code == 403   # preparer cannot add findings
+    it = eng2.post(f"/api/qa/{rid}/items", {"Finding": "Check overturning FS", "AssignedEmployeeID": ei["EmployeeID"], "Priority": "High"}); assert it.status_code == 201; iid = it.get_json()["QAReviewItemID"]
+    assert adm.post(f"/api/qa/{rid}/approve").status_code == 409                                                       # open finding blocks sign-off
+    assert eng2.post(f"/api/qa/items/{iid}/resolve", {"Resolution": "x"}).status_code == 403                           # only assignee responds
+    assert eng.post(f"/api/qa/items/{iid}/resolve", {"Resolution": "Recalculated, FS=1.6"}).status_code == 200
+    assert eng.post(f"/api/qa/items/{iid}/verify", {"accept": True}).status_code == 403                                 # not the reviewer
+    assert eng2.post(f"/api/qa/items/{iid}/verify", {"accept": False}).status_code == 400                               # reason required
+    assert eng2.post(f"/api/qa/items/{iid}/verify", {"accept": False, "note": "still low"}).status_code == 200
+    assert eng.post(f"/api/qa/items/{iid}/resolve", {"Resolution": "Added key"}).status_code == 200
+    assert eng2.post(f"/api/qa/items/{iid}/verify", {"accept": True}).status_code == 200
+    assert pm.post(f"/api/qa/{rid}/approve").status_code == 403                                                        # PM role cannot sign off
+    assert adm.post(f"/api/qa/{rid}/approve").status_code == 200 and adm.post(f"/api/qa/{rid}/approve").status_code == 409
+    assert eng2.post(f"/api/qa/{rid}/items", {"Finding": "late", "AssignedEmployeeID": ei["EmployeeID"]}).status_code == 409   # closed
+    import sqlite3
+    assert sqlite3.connect(env.data / "crc.db").execute("SELECT COUNT(*) FROM QAReviewHistory").fetchone()[0] == 7
+
+def test_first_run_setup_and_config(tmp_path, monkeypatch):
+    from crc import launcher
+    home = tmp_path / "home"
+    cfg = launcher.do_setup("Test Co", "owner", "Temp-Pass-1234", tmp_path / "files", home=home, hosts=["localhost", "127.0.0.1"])
+    assert (Path(cfg["certs"]) / "ca.crt").exists() and (tmp_path / "files/Projects").is_dir() and launcher.load_config(home)["port"] == 8750
+    with pytest.raises(SystemExit): launcher.do_setup("Again", "owner", "Temp-Pass-1234", tmp_path / "files", home=home, hosts=["localhost"])   # no second company
+    assert create_app(cfg["data"]).test_client().get("/api/info").get_json()["initialized"]
+    with pytest.raises(SystemExit): cli.main(["serve", "--data", cfg["data"]])                                              # refuses to serve without TLS
+
+def test_windows_unsafe_folder_names():
+    from crc import folders as f
+    assert f.safe_suffix("CON") == "_CON" and f.safe_suffix('12 Main St. ') == "12 Main St" and f.safe_suffix('a<b>:"c"|d?') == "a b c d"
+
+def test_payroll_hours_report(env):
+    adm, cid = setup(env); eng, eg = make_user(env, adm, "eng", "Engineer"); pm, _ = make_user(env, adm, "pm", "Management / Principal")
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    adm.upload(p["ProposalNo"], "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
+    assert adm.post("/api/settings/payperiod", {"anchor": "2026-11-23"}).status_code == 200     # period 11/23 - 12/6
+    eng.req("put", "/api/timesheet", {"week": "2026-12-01", "cells": [{"date": "2026-11-30", "ProjectID": 1, "hours": 8}, {"date": "2026-12-01", "ProjectID": 1, "hours": 7}]})
+    eng.post("/api/timesheet/submit", {"week": "2026-12-01"})
+    oid = eng.post("/api/timeoff", {"StartDate": "2026-12-02", "EndDate": "2026-12-03", "LeaveType": "Sick"}).get_json()["TimeOffID"]
+    r = pm.get("/api/reports/payroll-hours?date=2026-12-02").get_json()
+    row = r["rows"][0]; assert r["start"] == "2026-11-23" and r["end"] == "2026-12-06" and row["PendingHours"] == 15 and row["Final"] is False
+    pm.post(f"/api/timeoff/{oid}/decision", {"decision": "Approved"}); pm.post("/api/timesheet/decision", {"week": "2026-12-01", "employee": eg["EmployeeID"], "decision": "Approved"})
+    row = pm.get("/api/reports/payroll-hours?date=2026-12-02").get_json()["rows"][0]
+    assert row["ApprovedHours"] == 15 and row["Sick"] == 16 and row["Final"] is True and row["days"]["2026-11-30"]["approved"] == 8
+    assert pm.get("/api/reports/payroll-hours?date=2026-12-09").get_json()["start"] == "2026-12-07"
+    assert eng.get("/api/reports/payroll-hours").status_code == 403
+    assert len(pm.get(f"/api/reports/time-detail?employee={eg['EmployeeID']}").get_json()) == 2
+
+def test_fee_types(env):
+    adm, cid = setup(env)
+    base = {"ClientID": cid, "ProjectSummary": "x", "ProjectLocationText": "1 A St"}
+    assert adm.post("/api/proposals", {**base}).status_code == 400                                   # fixed needs a fee
+    assert adm.post("/api/proposals", {**base, "FeeType": "T&M"}).status_code == 400                 # T&M needs a rate
+    assert adm.post("/api/proposals", {**base, "FeeType": "Hourly"}).status_code == 400
+    assert adm.post("/api/settings/tm-rate", {"rate": 180}).status_code == 200
+    r = adm.post("/api/proposals", {**base, "FeeType": "T&M"}); assert r.status_code == 201           # default rate applies
+    r2 = adm.post("/api/proposals", {**base, "FeeType": "T&M", "HourlyRate": 195, "Fee": 5000}); pid = r2.get_json()["ProposalID"]
+    rows = {x["ProposalNo"]: x for x in adm.get("/api/proposals").get_json()}
+    assert rows[r.get_json()["ProposalNo"]]["HourlyRate"] == 180 and rows[r2.get_json()["ProposalNo"]]["FeeType"] == "T&M"
+    issue_accept(adm, pid); adm.post(f"/api/proposals/{pid}/accept")
+    pr = adm.get("/api/projects").get_json()[0]; assert pr["FeeType"] == "T&M"

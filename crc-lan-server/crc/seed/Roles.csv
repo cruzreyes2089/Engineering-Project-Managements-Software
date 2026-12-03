@@ -1,0 +1,8 @@
+RoleID,RoleName,Description
+1,"Administrator","Full CRC system access."
+2,"Project Manager","Project, task, project-staff and time-management access; financial and business-development access is separate."
+3,"Engineer","Employee self-service and engineering work access; no company financial, proposal, contract-management, time-approval, employee-management, or security administration."
+4,"Administrative","Client, contact, proposal and contract administration; financial accounting and system security are separate."
+5,"HR","Employee-record and license administration."
+7,"Financial / Accounting","Invoices, payments, A/R, reminders, Billing Review and financial analysis without system-administrator authority."
+8,"Management / Principal","Broad management, project, approval and financial visibility without user/role system-administrator authority."

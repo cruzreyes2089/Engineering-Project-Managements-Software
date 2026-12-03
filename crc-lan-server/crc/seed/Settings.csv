@@ -1,0 +1,13 @@
+SettingName,SettingValue
+"CompanyName","CRC Engineering Group and Associates"
+"InvoiceReminderDays","7"
+"DefaultPaymentTerms","Net 30"
+"ApplicationName","CRC Engineering Group Management System"
+"ApplicationVersion","2.0"
+"LicenseAlertDays","60"
+"DefaultInvoiceTerms","Net 30"
+"ReminderTransportMode","Auto"
+"ReminderFirstStageDays","1"
+"ReminderSecondStageDays","8"
+"ReminderThirdStageDays","31"
+"ReminderManagementReviewDays","61"

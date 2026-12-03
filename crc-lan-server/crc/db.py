@@ -1,0 +1,104 @@
+"""SQLite layer. Schema is generated from the Access back end (62 tables) plus server-side tables."""
+import csv, os, re, sqlite3
+from pathlib import Path
+
+SEED = Path(__file__).parent / "seed"
+LOOKUPS = ["Roles", "Permissions", "RolePermissions", "Activities", "TaskTypes", "ExpenseCategories",
+           "PaymentMethods", "ProjectRoles", "ProjectPhaseTypes", "AdditionalServiceTypes",
+           "QAReviewTypes", "ProjectPartyRoles"]
+NO_AUTO_PK = {"InvoiceSequences", "ProjectDocumentStorageMeta", "CRCBackendInfo", "Settings"}
+
+# columns added to the Access schema by the server (concurrency, workflow, numbering)
+EXTRA_COLUMNS = {
+    "Proposals": ["ConflictCleared INTEGER", "ConflictNote TEXT", "ConflictBy TEXT", "ConflictAt TEXT",
+                  "SignedAgreementAttached INTEGER DEFAULT 0", "CreatedBy INTEGER", "CreatedAt TEXT",
+                  "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL"],
+    "Projects": ["FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
+                 "WorkAuthorizedAt TEXT", "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'"],
+    "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER"],
+    "Expenses": ["CreatedByUserID INTEGER"],
+    "Users": ["LastLoginAt TEXT"],
+    "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1"],
+    "ProjectDocuments": ["EngagementNo TEXT", "StorageArea TEXT", "Sha256 TEXT", "Subfolder TEXT", "AddedByUserID INTEGER", "ChangeOrderID INTEGER"],
+}
+SERVER_DDL = """
+CREATE TABLE IF NOT EXISTS Company(Id INTEGER PRIMARY KEY CHECK(Id=1), CompanyUid TEXT NOT NULL, Name TEXT NOT NULL,
+  TimeZone TEXT NOT NULL DEFAULT 'America/Los_Angeles', SchemaVersion INTEGER NOT NULL, CreatedAt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS NumberSequences(Year INTEGER PRIMARY KEY, LastNumber INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS Sessions(TokenHash TEXT PRIMARY KEY, UserID INTEGER NOT NULL, CreatedAt TEXT NOT NULL,
+  ExpiresAt TEXT NOT NULL, LastSeenAt TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS LoginAttempts(UserKey TEXT PRIMARY KEY, Fails INTEGER NOT NULL, LockedUntil TEXT);
+CREATE TABLE IF NOT EXISTS IdempotencyKeys(Key TEXT NOT NULL, UserID INTEGER NOT NULL, Route TEXT NOT NULL,
+  Status INTEGER NOT NULL, Response TEXT NOT NULL, CreatedAt TEXT NOT NULL, PRIMARY KEY(Key,UserID,Route));
+CREATE TABLE IF NOT EXISTS TimeOff(TimeOffID INTEGER PRIMARY KEY AUTOINCREMENT, EmployeeID INTEGER NOT NULL, StartDate TEXT NOT NULL, EndDate TEXT NOT NULL,
+  HoursPerDay REAL NOT NULL DEFAULT 8, LeaveType TEXT NOT NULL, Reason TEXT, Status TEXT NOT NULL DEFAULT 'Pending', DecidedByUserID INTEGER, DecidedAt TEXT,
+  DecisionNote TEXT, CreatedAt TEXT NOT NULL, CHECK(LeaveType IN ('Vacation','Sick','Unpaid')), CHECK(EndDate>=StartDate));
+CREATE TABLE IF NOT EXISTS WeekReviews(WeekStart TEXT NOT NULL, EmployeeID INTEGER NOT NULL, SubmittedAt TEXT, Status TEXT NOT NULL, DecidedByUserID INTEGER, DecidedAt TEXT, Notes TEXT,
+  PRIMARY KEY(WeekStart,EmployeeID));
+CREATE TABLE IF NOT EXISTS EngagementFolders(Number TEXT PRIMARY KEY, AdminPath TEXT, ProjectPath TEXT,
+  Status TEXT NOT NULL, Detail TEXT, UpdatedAt TEXT NOT NULL);
+"""
+
+def _convert_schema():
+    sql = (SEED / "be_schema.sql").read_text(encoding="utf-8", errors="replace")
+    out = []
+    for m in re.finditer(r"CREATE TABLE `(\w+)`\s*\((.*?)\n\);", sql, re.S):
+        name, body = m.group(1), m.group(2)
+        cols = []
+        for line in body.strip().splitlines():
+            mm = re.match(r"\s*`(\w+)`\s+([A-Za-z]+)", line)
+            if mm:
+                cols.append((mm.group(1), mm.group(2)))
+        defs = []
+        for i, (c, t) in enumerate(cols):
+            t = {"varchar": "TEXT", "DateTime": "TEXT", "TEXT": "TEXT", "REAL": "REAL", "INTEGER": "INTEGER"}.get(t, "TEXT")
+            if i == 0 and name not in NO_AUTO_PK and t == "INTEGER" and c.endswith("ID"):
+                defs.append(f'"{c}" INTEGER PRIMARY KEY AUTOINCREMENT')
+            else:
+                defs.append(f'"{c}" {t}')
+        for extra in EXTRA_COLUMNS.get(name, []):
+            defs.append(extra)
+        out.append(f'CREATE TABLE IF NOT EXISTS "{name}" ({", ".join(defs)});')
+    return "\n".join(out)
+
+INDEXES = """
+CREATE UNIQUE INDEX IF NOT EXISTS ux_settings ON Settings(SettingName);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_proposal_no ON Proposals(ProposalNo);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_project_no ON Projects(ProjectNo);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_project_proposal ON Projects(ProposalID) WHERE ProposalID IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_user_name ON Users(UserName COLLATE NOCASE);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_client_no ON Clients(ClientNo);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_employee_no ON Employees(EmployeeNo);
+CREATE INDEX IF NOT EXISTS ix_time_emp_date ON TimeEntries(EmployeeID, WorkDate);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_open_clock ON AttendanceSessions(EmployeeID) WHERE ClockOut IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS ux_time_cell ON TimeEntries(EmployeeID,WorkDate,COALESCE(ProjectID,0),COALESCE(Activity,'')) WHERE ApprovalStatus IN ('Draft','Pending','Approved');
+CREATE INDEX IF NOT EXISTS ix_doc_eng ON ProjectDocuments(EngagementNo);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_assign_open ON ProjectAssignments(ProjectID,EmployeeID) WHERE AssignmentEnd IS NULL;
+CREATE INDEX IF NOT EXISTS ix_assign ON ProjectAssignments(EmployeeID, ProjectID);
+"""
+
+def connect(path):
+    c = sqlite3.connect(path, timeout=15, isolation_level=None)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL"); c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA busy_timeout=15000")
+    c.execute("PRAGMA synchronous=FULL")
+    return c
+
+SCHEMA_VERSION = 1
+
+def create_schema(c):
+    c.executescript(_convert_schema()); c.executescript(SERVER_DDL); c.executescript(INDEXES)
+
+def seed_lookups(c):
+    for t in LOOKUPS:
+        f = SEED / f"{t}.csv"
+        with open(f, newline="", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+        if not rows: continue
+        cols = list(rows[0].keys())
+        c.executemany(f'INSERT OR IGNORE INTO "{t}"({",".join(chr(34)+k+chr(34) for k in cols)}) VALUES({",".join("?"*len(cols))})',
+                      [[(v if v != "" else None) for v in r.values()] for r in rows])
+    with open(SEED / "Settings.csv", newline="", encoding="utf-8") as fh:
+        for r in csv.DictReader(fh):
+            c.execute("INSERT OR IGNORE INTO Settings VALUES(?,?)", (r["SettingName"], r["SettingValue"]))
+    c.execute("INSERT OR IGNORE INTO Settings VALUES('ProjectVisibility','All')")

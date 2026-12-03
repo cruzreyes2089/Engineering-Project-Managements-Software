@@ -1,0 +1,92 @@
+"""Entry point for the Windows program (crc-server.exe). Double-click: first run = setup wizard, afterwards = start server."""
+import getpass, json, os, platform, socket, subprocess, sys
+from pathlib import Path
+from . import cli, security as sec
+
+def default_home():
+    if os.environ.get("CRC_HOME"): return Path(os.environ["CRC_HOME"])
+    if platform.system() == "Windows":
+        base = os.environ.get("ProgramData") or os.environ.get("LOCALAPPDATA") or str(Path.home())
+        return Path(base) / "CRC"
+    return Path.home() / ".crc"
+
+def config_path(home=None): return Path(home or default_home()) / "config.json"
+
+def load_config(home=None):
+    p = config_path(home)
+    return json.loads(p.read_text()) if p.exists() else None
+
+def detect_hosts():
+    hosts = {socket.gethostname()}
+    try: hosts.update(i for i in socket.gethostbyname_ex(socket.gethostname())[2] if not i.startswith("127."))
+    except OSError: pass
+    return sorted(hosts)
+
+def do_setup(company, owner, password, root, home=None, hosts=None, port=8750, tz="America/Los_Angeles"):
+    """Non-interactive core of the wizard (tested). Creates company, folders, certificates and config."""
+    home = Path(home or default_home()); data = home / "data"; certs = home / "certs"
+    if config_path(home).exists(): raise SystemExit("This computer is already set up. Delete nothing; just start the server.")
+    cli.init_company(str(data), company, str(root), owner, password, tz)
+    sec.make_certs(certs, list(dict.fromkeys((hosts or detect_hosts()) + ["localhost", "127.0.0.1"])), company)
+    cfg = {"data": str(data), "certs": str(certs), "port": port, "root": str(root), "hosts": hosts or detect_hosts()}
+    config_path(home).write_text(json.dumps(cfg, indent=1)); return cfg
+
+def is_admin():
+    try:
+        import ctypes; return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception: return False
+
+def self_command():
+    return [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "crc"]
+
+def windows_integrate(cfg):
+    """Firewall rule (LAN only) + start-at-boot task. Needs Administrator. Returns list of (what, ok)."""
+    out = []
+    if platform.system() != "Windows": return out
+    cmds = [("Firewall rule (local network only)", ["netsh", "advfirewall", "firewall", "add", "rule", "name=CRC Practice Manager", "dir=in", "action=allow", "protocol=TCP", f"localport={cfg['port']}", "remoteip=LocalSubnet"]),
+            ("Start automatically at boot", ["schtasks", "/Create", "/TN", "CRC Practice Manager", "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST", "/F", "/TR", subprocess.list2cmdline(self_command() + ["serve"])])]
+    for label, c in cmds:
+        out.append((label, subprocess.run(c, capture_output=True).returncode == 0))
+    return out
+
+def wizard():
+    print("== CRC Practice Manager: first-time setup (do this on the SERVER computer only) ==")
+    company = input("Company name: ").strip()
+    owner = input("Owner user name (e.g. owner): ").strip() or "owner"
+    pw = getpass.getpass("Temporary password for the owner (12+ characters; you will change it at first sign-in): ")
+    if len(pw) < 12 or pw != getpass.getpass("Repeat password: "): sys.exit("Passwords must match and be at least 12 characters.")
+    default_root = "D:\\CRC Engineering" if platform.system() == "Windows" and Path("D:\\").exists() else str(Path.home() / "CRC Engineering")
+    root = input(f"Folder for Projects/Administration files [{default_root}]: ").strip() or default_root
+    hosts = detect_hosts(); print("Employees will reach this server as:", ", ".join(hosts))
+    extra = input("Other names/IPs to allow (comma separated, blank for none): ").strip()
+    hosts += [h.strip() for h in extra.split(",") if h.strip()]
+    cfg = do_setup(company, owner, pw, root, hosts=hosts)
+    print("\nCompany created.")
+    if platform.system() == "Windows":
+        if is_admin():
+            for label, ok in windows_integrate(cfg): print(("OK    " if ok else "FAILED ") + label)
+        else: print("Not running as Administrator: right-click the program > Run as administrator and run 'crc-server integrate' to add the firewall rule and auto-start.")
+    print(f"\nNEXT: 1) copy {cfg['certs']}\\ca.crt to each employee PC and install it (double-click > Install Certificate > Local Machine > Trusted Root Certification Authorities)."
+          f"\n      2) turn on BitLocker for this drive.  3) employees browse to https://{hosts[0]}:{cfg['port']}")
+    return cfg
+
+def serve(cfg):
+    cli.main(["serve", "--data", cfg["data"], "--certs", cfg["certs"], "--port", str(cfg["port"])])
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cfg = load_config(os.environ.get("CRC_HOME"))
+    if not argv or argv[0] in ("run",):
+        if not cfg: cfg = wizard(); input("\nPress Enter to start the server (close this window to stop it)...")
+        return serve(cfg)
+    if argv[0] == "setup":
+        if cfg: sys.exit("Already set up.")
+        return wizard()
+    if argv[0] == "integrate":
+        if not cfg: sys.exit("Run setup first.")
+        for label, ok in windows_integrate(cfg): print(("OK    " if ok else "FAILED ") + label)
+        return
+    if cfg and argv[0] in ("serve", "backup", "security-check") and "--data" not in argv:
+        argv += ["--data", cfg["data"]] + (["--certs", cfg["certs"]] if argv[0] in ("serve", "security-check") else [])
+        if argv[0] == "serve": argv += ["--port", str(cfg["port"])]
+    return cli.main(argv)

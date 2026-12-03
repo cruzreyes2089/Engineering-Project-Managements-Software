@@ -1,0 +1,10 @@
+QAReviewTypeID,ReviewTypeCode,ReviewTypeName,SortOrder,IsActive
+1,"DESIGN","Design / Engineering Review",10,1
+2,"CALC","Structural Calculation Review",20,1
+3,"DRAW","Drawing / Detail Review",30,1
+4,"CODE","Code / Design Criteria Review",40,1
+5,"COORD","Interdisciplinary Coordination Review",50,1
+6,"PERMIT","Permit / Plan Check Review",60,1
+7,"ISSUE","Final Issue / Release Review",70,1
+8,"FIELD","Field / Existing Conditions Review",80,1
+9,"OTHER","Other Review",90,1

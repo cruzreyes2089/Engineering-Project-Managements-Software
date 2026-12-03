@@ -1,0 +1,21 @@
+TaskTypeID,TaskTypeName,IsActive,SortOrder
+1,"Project Setup / Coordination",1,10
+2,"Gravity Framing Design",1,20
+3,"Foundation Design",1,30
+4,"Lateral Analysis / Design",1,40
+5,"Roof Framing Design",1,50
+6,"Floor Framing Design",1,60
+7,"Wall / Shear Wall Design",1,70
+8,"Connection Design",1,80
+9,"Structural Calculations",1,90
+10,"Permit Drawings",1,100
+11,"Construction Documents",1,110
+12,"Plan Check Response",1,120
+13,"RFI Response",1,130
+14,"Submittal Review",1,140
+15,"Site Observation",1,150
+16,"Existing Conditions / Field Verification",1,160
+17,"Structural Evaluation / Report",1,170
+18,"Client / Consultant Coordination",1,180
+19,"Project Closeout",1,190
+20,"Other",1,999

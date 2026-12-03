@@ -1,0 +1,11 @@
+ProjectRoleID,RoleName,IsActive,SortOrder
+1,"Principal / Owner",1,10
+2,"Project Manager",1,20
+3,"Structural Engineer",1,30
+4,"Project Engineer",1,40
+5,"Design Engineer",1,50
+6,"Designer",1,60
+7,"Drafter",1,70
+8,"Reviewer / QC",1,80
+9,"Administrative",1,90
+10,"Other",1,999

@@ -1,0 +1,17 @@
+ActivityID,ActivityName,IsActive,SortOrder
+1,"Structural Calculations",1,10
+2,"Analysis / Modeling",1,20
+3,"Drafting",1,30
+4,"Detailing",1,40
+5,"Review / QC",1,50
+6,"Project Management",1,60
+7,"Client Coordination",1,70
+8,"Site Visit",1,80
+9,"Field Observation",1,90
+10,"Permit / Agency Coordination",1,100
+11,"RFI / Submittal Review",1,110
+12,"Meeting",1,120
+13,"Proposal / Business Development",1,130
+14,"Administration",1,140
+15,"Training",1,150
+16,"Other",1,999

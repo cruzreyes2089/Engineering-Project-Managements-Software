@@ -1,0 +1,9 @@
+PaymentMethodID,MethodName,IsActive,SortOrder
+1,"ACH",1,10
+2,"Check",1,20
+3,"Credit Card",1,30
+4,"Debit Card",1,40
+5,"Wire Transfer",1,50
+6,"Cash",1,60
+7,"Zelle / Other Electronic",1,70
+8,"Other",1,999

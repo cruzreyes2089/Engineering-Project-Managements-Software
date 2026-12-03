@@ -1,0 +1,7 @@
+ProjectPartyRoleID,RoleCode,RoleName,IsActive,SortOrder,IsSystem,CreatedAt
+1,"CLIENT","Client",1,10,1,"09/02/26 23:46:59"
+2,"OWNER","Property Owner",1,20,1,"09/02/26 23:46:59"
+3,"ARCH_DESIGN","Architect / Designer",1,30,1,"09/02/26 23:46:59"
+4,"CONTRACTOR","Contractor / Developer",1,40,1,"09/02/26 23:46:59"
+5,"CONSULTANT","Consultant",1,50,1,"09/02/26 23:46:59"
+6,"OTHER","Other",1,90,1,"09/02/26 23:46:59"

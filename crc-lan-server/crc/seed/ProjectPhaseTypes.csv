@@ -1,0 +1,10 @@
+ProjectPhaseTypeID,PhaseCode,PhaseTypeName,SortOrder,IsActive
+1,"PRE","Pre-Design / Existing Conditions",10,1
+2,"CON","Concept / Schematic Design",20,1
+3,"DD","Design Development",30,1
+4,"CD","Construction Documents",40,1
+5,"PERMIT","Permit / Plan Check",50,1
+6,"BID","Bidding / Negotiation",60,1
+7,"CA","Construction Administration",70,1
+8,"CLOSE","Closeout",80,1
+9,"OTHER","Other",90,1

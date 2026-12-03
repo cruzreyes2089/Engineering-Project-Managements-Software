@@ -1,0 +1,110 @@
+"""Host-only administration. Company creation is possible ONLY here, never from a client/browser."""
+import argparse, getpass, hashlib, json, os, shutil, sqlite3, sys, uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from werkzeug.security import generate_password_hash
+from . import db as dbm, folders as fl, security as sec
+
+def init_company(data_dir, name, root, admin_user, admin_password, tz="America/Los_Angeles", adopt=True, first="Owner", last="Administrator"):
+    data_dir = Path(data_dir); data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / "crc.db"
+    if path.exists() and path.stat().st_size > 0:
+        c0 = dbm.connect(path)
+        has = c0.execute("SELECT name FROM sqlite_master WHERE name='Company'").fetchone()
+        if has and c0.execute("SELECT 1 FROM Company").fetchone():
+            raise SystemExit("A company already exists in this data directory. Refusing to create another.")
+    c = dbm.connect(path)
+    dbm.create_schema(c); dbm.seed_lookups(c)
+    root = Path(root); prod, adm = root / "Projects", root / "Administration"
+    prod.mkdir(parents=True, exist_ok=True); adm.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    c.execute("BEGIN IMMEDIATE")
+    c.execute("INSERT INTO Company VALUES(1,?,?,?,?,?)", (str(uuid.uuid4()), name, tz, dbm.SCHEMA_VERSION, now))
+    c.execute("INSERT INTO DocumentStorageSettings(ProductionRootPath,RestrictedRootPath,FolderStructureVersion,RestrictedAclConfirmed,ModifiedAt,ModifiedBy) VALUES(?,?,?,?,?,?)",
+              (str(prod), str(adm), "1", 0, now, "init"))
+    c.execute("INSERT INTO Employees(EmployeeNo,FirstName,LastName,JobTitle,Status,HireDate) VALUES('E-0001',?,?,?,'Active',?)", (first, last, "Principal", now[:10]))
+    c.execute("INSERT INTO Users(EmployeeID,UserName,PasswordHash,Role,IsActive,ForcePasswordChange,PasswordChangedDate) VALUES(1,?,?,?,1,1,?)",
+              (admin_user, generate_password_hash(admin_password), "Administrator", now))
+    if adopt:  # adopt existing repositories: never reuse a number already on disk
+        for yy in {p.name[2:4] for r in (prod, adm) for y in r.glob("*") if y.is_dir() for p in y.iterdir() if p.name[:2].isdigit()} | {p.name[2:] for r in (prod, adm) for p in r.glob("*") if p.is_dir() and p.name.isdigit()}:
+            if not yy.isdigit() or len(yy) != 2: continue
+            m = max(fl.max_existing(prod, yy), fl.max_existing(adm, yy))
+            if m: c.execute("INSERT OR REPLACE INTO NumberSequences VALUES(?,?)", (2000 + int(yy), m))
+    for k, v in (("BackendSchema", "CRC Server 1.0"), ("CreatedAt", now)):
+        c.execute("INSERT OR REPLACE INTO CRCBackendInfo VALUES(?,?)", (k, v))
+    c.execute("COMMIT")
+    return path
+
+def backup(data_dir, dest, include_files=True, passphrase=None):
+    """Consistent DB snapshot (SQLite online backup) + separate copy of Projects/Administration with sha256 manifest."""
+    data_dir, dest = Path(data_dir), Path(dest)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S"); out = dest / f"backup-{stamp}"
+    out.mkdir(parents=True, exist_ok=False)
+    src = dbm.connect(data_dir / "crc.db"); dst = sqlite3.connect(out / "crc.db")
+    src.backup(dst); dst.close()
+    manifest = {"created": stamp, "db_sha256": hashlib.sha256((out / "crc.db").read_bytes()).hexdigest(), "files": {}}
+    if include_files:
+        s = src.execute("SELECT ProductionRootPath,RestrictedRootPath FROM DocumentStorageSettings").fetchone()
+        for label, root in (("Projects", s[0]), ("Administration", s[1])):
+            tgt = out / label
+            if Path(root).exists(): shutil.copytree(root, tgt)
+            for p in sorted(tgt.rglob("*")):
+                if p.is_file(): manifest["files"][f"{label}/{p.relative_to(tgt).as_posix()}"] = hashlib.sha256(p.read_bytes()).hexdigest()
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    if passphrase:
+        enc = dest / f"backup-{stamp}.crcbak"; sec.pack_encrypted(out, enc, passphrase); return enc
+    return out
+
+def verify_backup(bdir):
+    """Restore-check into isolation: integrity, counts, sequence, and file hashes. Never touches the live system."""
+    bdir = Path(bdir); m = json.loads((bdir / "manifest.json").read_text()); problems = []
+    if hashlib.sha256((bdir / "crc.db").read_bytes()).hexdigest() != m["db_sha256"]: problems.append("db hash mismatch")
+    c = sqlite3.connect(bdir / "crc.db")
+    if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok": problems.append("integrity_check failed")
+    for rel, h in m["files"].items():
+        p = bdir / rel
+        if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != h: problems.append(f"file mismatch {rel}")
+    info = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("Users", "Proposals", "Projects", "TimeEntries")}
+    info["sequences"] = dict(c.execute("SELECT Year,LastNumber FROM NumberSequences").fetchall())
+    return problems, info
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="crc"); sp = ap.add_subparsers(dest="cmd", required=True)
+    a = sp.add_parser("init"); a.add_argument("--data", required=True); a.add_argument("--company", required=True)
+    a.add_argument("--root", required=True); a.add_argument("--admin", required=True); a.add_argument("--tz", default="America/Los_Angeles")
+    s = sp.add_parser("serve"); s.add_argument("--data", required=True); s.add_argument("--host", default="0.0.0.0"); s.add_argument("--port", type=int, default=8750)
+    s.add_argument("--certs"); s.add_argument("--insecure-dev", action="store_true", help="HTTP without TLS. Development only.")
+    b = sp.add_parser("backup"); b.add_argument("--data", required=True); b.add_argument("--dest", required=True); b.add_argument("--plain", action="store_true", help="Do not encrypt (not recommended)")
+    v = sp.add_parser("verify-backup"); v.add_argument("path"); v.add_argument("--workdir", help="Where to unpack an encrypted backup (isolated folder)")
+    k = sp.add_parser("make-cert"); k.add_argument("--out", required=True); k.add_argument("--host", action="append", required=True, help="Server name or IP (repeat)"); k.add_argument("--company", default="CRC")
+    q = sp.add_parser("security-check"); q.add_argument("--data", required=True); q.add_argument("--certs")
+    n = ap.parse_args(argv)
+    if n.cmd == "init":
+        pw = getpass.getpass("Temporary password for the owner account (min 10 chars; change forced at first login): ")
+        if len(pw) < 10: sys.exit("Password too short.")
+        print("Created", init_company(n.data, n.company, n.root, n.admin, pw, n.tz))
+    elif n.cmd == "serve":
+        from cheroot.wsgi import Server
+        from cheroot.ssl.builtin import BuiltinSSLAdapter
+        from .app import create_app
+        srv = Server((n.host, n.port), create_app(n.data), numthreads=8)
+        if n.certs:
+            ad = BuiltinSSLAdapter(str(Path(n.certs) / "server.crt"), str(Path(n.certs) / "server.key")); ad.context = sec.ssl_context(n.certs); srv.ssl_adapter = ad
+        elif not n.insecure_dev: sys.exit("Refusing to start without TLS. Run 'make-cert' then pass --certs (or --insecure-dev for local testing).")
+        print(("https" if n.certs else "http") + f"://{n.host}:{n.port}"); 
+        try: srv.start()
+        except KeyboardInterrupt: srv.stop()
+    elif n.cmd == "make-cert": print("Certificates in", sec.make_certs(n.out, n.host, n.company), "- install ca.crt on each workstation (Trusted Root CAs). Keep ca.key private.")
+    elif n.cmd == "security-check":
+        for label, ok in sec.security_check(n.data, n.certs): print(("PASS  " if ok else "FAIL  ") + label)
+    elif n.cmd == "backup":
+        pw = None if n.plain else (os.environ.get("CRC_BACKUP_PASSPHRASE") or getpass.getpass("Backup passphrase (12+ chars; store it safely, it cannot be recovered): "))
+        print("Backup written to", backup(n.data, n.dest, passphrase=pw))
+    elif n.cmd == "verify-backup":
+        p = Path(n.path)
+        if p.suffix == ".crcbak":
+            pw = os.environ.get("CRC_BACKUP_PASSPHRASE") or getpass.getpass("Backup passphrase: ")
+            p = sec.unpack_encrypted(p, n.workdir or (p.parent / (p.stem + "-verify")), pw)
+        pr, info = verify_backup(p); print(json.dumps(info)); sys.exit("PROBLEMS: " + "; ".join(pr) if pr else 0)
+
+if __name__ == "__main__": main()

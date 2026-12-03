@@ -1,0 +1,10 @@
+AdditionalServiceTypeID,TypeCode,TypeName,SortOrder,IsActive
+1,"CLIENT","Client Requested Change",10,1
+2,"FIELD","Existing / Field Condition",20,1
+3,"AHJ","Jurisdiction / Plan Check Requirement",30,1
+4,"RFI","Contractor RFI / Construction Question",40,1
+5,"REDESIGN","Redesign / Revised Criteria",50,1
+6,"COORD","Coordination / Consultant Change",60,1
+7,"SCHEDULE","Schedule / Acceleration Request",70,1
+8,"CONSTR","Construction Change / Field Revision",80,1
+9,"OTHER","Other Additional Service",90,1
