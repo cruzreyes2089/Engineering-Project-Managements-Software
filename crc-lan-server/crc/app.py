@@ -887,6 +887,98 @@ def create_app(data_dir, today=None):
         rel = os.path.relpath(host_path, base)
         return unc[0] + "\\" + rel.replace("/", "\\") if not rel.startswith("..") else None
 
+
+    # ---------- edit / status ----------
+    PROJECT_STATUSES = ("Active", "On Hold", "Completed", "Closed")
+
+    @app.put("/api/projects/<int:pj>")
+    @need("Projects.Edit")
+    def project_edit(pj):
+        d = body()
+        with Tx():
+            p = visible_project(pj); sets, vals = [], []
+            for k in ("ProjectName", "ProjectAddress", "ScopeNotes"):
+                if k in d: sets.append(f"{k}=?"); vals.append((d[k] or "").strip() or None)
+            if "FeeType" in d:
+                if d["FeeType"] not in ("Fixed", "T&M"): raise ApiError(400, "FeeType must be Fixed or T&M.")
+                sets += ["FeeType=?", "BillingMethod=?"]; vals += [d["FeeType"], d["FeeType"]]
+            for k in ("ContractAmount", "HourlyRate"):
+                if k in d:
+                    try: v = float(d[k]) if d[k] not in (None, "") else None
+                    except ValueError: raise ApiError(400, f"{k} must be a number.")
+                    if v is not None and v < 0: raise ApiError(400, f"{k} cannot be negative.")
+                    sets.append(f"{k}=?"); vals.append(v)
+            if not sets: raise ApiError(400, "Nothing to change.")
+            conn().execute(f"UPDATE Projects SET {','.join(sets)},RowVersion=COALESCE(RowVersion,1)+1 WHERE ProjectID=?", vals + [pj])
+            audit("Edit", "Projects", pj, ",".join(k for k in d if k != "ProjectNo"))
+        return jsonify(ok=True)
+
+    @app.post("/api/projects/<int:pj>/status")
+    @need("Projects.Admin")
+    def project_status(pj):
+        st = body().get("status")
+        if st not in PROJECT_STATUSES: raise ApiError(400, "Status must be one of: " + ", ".join(PROJECT_STATUSES))
+        with Tx():
+            p = visible_project(pj)
+            if not p["WorkAuthorized"]: raise ApiError(409, "Authorize the project first.")
+            conn().execute("UPDATE Projects SET Status=?,CloseDate=? WHERE ProjectID=?", (st, business_today().isoformat() if st in ("Completed", "Closed") else None, pj))
+            audit("Status", "Projects", pj, f"{p['Status']} -> {st}")
+        return jsonify(ok=True)
+
+    @app.put("/api/proposals/<int:pid>")
+    @need("Proposals.Edit")
+    def proposal_edit(pid):
+        d = body()
+        with Tx():
+            p = conn().execute("SELECT * FROM Proposals WHERE ProposalID=?", (pid,)).fetchone()
+            if not p: raise ApiError(404, "Not found.")
+            if p["Status"] != "Draft": raise ApiError(409, "Only draft proposals can be edited. Reject it and create a new one, or use a scope change after acceptance.")
+            sets, vals = [], []
+            for k in ("ProjectSummary", "ProjectLocationText", "PropertyOwnerName", "DesignCompanyName", "Notes"):
+                if k in d:
+                    v = (d[k] or "").strip() or None
+                    if k in ("ProjectSummary", "ProjectLocationText") and not v: raise ApiError(400, f"{k} is required.")
+                    sets.append(f"{k}=?"); vals.append(v)
+            ft = d.get("FeeType", p["FeeType"])
+            if ft not in ("Fixed", "T&M"): raise ApiError(400, "FeeType must be Fixed or T&M.")
+            try:
+                fee = float(d["Fee"]) if "Fee" in d and d["Fee"] not in (None, "") else (p["Fee"] or 0)
+                rate = float(d["HourlyRate"]) if d.get("HourlyRate") not in (None, "") else p["HourlyRate"]
+            except ValueError: raise ApiError(400, "Fee and hourly rate must be numbers.")
+            if fee < 0 or (rate is not None and rate <= 0): raise ApiError(400, "Fee cannot be negative; rate must be positive.")
+            if ft == "Fixed" and fee <= 0: raise ApiError(400, "Enter the fixed fee.")
+            if ft == "T&M" and rate is None: raise ApiError(400, "Enter the T&M hourly rate.")
+            if "ClientID" in d:
+                if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone(): raise ApiError(400, "Unknown client.")
+                sets.append("ClientID=?"); vals.append(d["ClientID"])
+            sets += ["FeeType=?", "Fee=?", "HourlyRate=?"]; vals += [ft, fee, rate if ft == "T&M" else None]
+            conn().execute(f"UPDATE Proposals SET {','.join(sets)},RowVersion=COALESCE(RowVersion,1)+1 WHERE ProposalID=?", vals + [pid])
+            audit("Edit", "Proposals", pid)
+        return jsonify(ok=True)
+
+    @app.put("/api/employees/<int:eid>")
+    @need("Employees.Edit")
+    def employee_edit(eid):
+        d = body(); admin = "Employees.Admin" in g.user["perms"]
+        fields = ["JobTitle", "Email", "Phone", "LicenseType", "LicenseNo", "LicenseExpiration"] + (["HireDate", "BillableRate", "CostRate"] if admin else [])
+        with Tx():
+            if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=?", (eid,)).fetchone(): raise ApiError(404, "Not found.")
+            sets, vals = [], []
+            for k in fields:
+                if k not in d: continue
+                v = d[k]
+                if k in ("LicenseExpiration", "HireDate") and v:
+                    try: date.fromisoformat(v)
+                    except ValueError: raise ApiError(400, f"{k} must be a date (YYYY-MM-DD).")
+                if k in ("BillableRate", "CostRate") and v not in (None, ""):
+                    try: v = float(v); assert v >= 0
+                    except (ValueError, AssertionError): raise ApiError(400, f"{k} must be a positive number.")
+                sets.append(f"{k}=?"); vals.append(v if v not in ("",) else None)
+            if not sets: raise ApiError(400, "Nothing to change.")
+            conn().execute(f"UPDATE Employees SET {','.join(sets)} WHERE EmployeeID=?", vals + [eid])
+            audit("Edit", "Employees", eid, ",".join(k for k in d if k in fields))
+        return jsonify(ok=True)
+
     # ---------- expenses ----------
     @app.get("/api/expenses")
     @need("Expenses.View")

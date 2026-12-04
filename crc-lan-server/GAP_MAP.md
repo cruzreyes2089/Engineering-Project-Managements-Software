@@ -42,3 +42,6 @@ No phases, tasks, staffing roles or setup wizard (keep it simple). Accounting st
 ## Added later
 Mileage, project parties, workload view, Access CSV import (`import-legacy`), host update/rollback (`windows/update-host.ps1`, not yet run on a real Windows host).
 Still open: Manager.io read-only link, mileage-rate and T&M-rate settings screens (API only), Access form/report fidelity.
+
+## Editing
+Draft proposals, projects (name, address, fee, rate), employees (title, contact, license) are editable; project status (Active / On Hold / Completed / Closed) blocks new time when not Active; lists over 8 rows get a search box.

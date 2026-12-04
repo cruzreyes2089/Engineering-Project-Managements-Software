@@ -30,6 +30,7 @@ class Client:
     def get(self, u): return self.req("get", u)
     def post(self, u, js=None, key=None): return self.req("post", u, js or {}, key)
     def delete(self, u): return self.req("delete", u)
+    def put(self, u, js=None): return self.req("put", u, js or {})
     def upload(self, number, cat, name, data=b"x", title=None):
         import io
         return self.c.post(f"/api/engagements/{number}/documents", headers=self.h(), content_type="multipart/form-data",
@@ -533,3 +534,22 @@ def test_wizard_password_retry(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(launcher, "is_admin", lambda: False)
     cfg = launcher.wizard(); out = capsys.readouterr().out
     assert "Too short" in out and "did not match" in out and "accepted" in out and cfg["port"]
+
+def test_edit_and_close(env):
+    adm, cid = setup(env)
+    p = prop(adm, cid).get_json(); pid = p["ProposalID"]
+    assert adm.put(f"/api/proposals/{pid}", {"ProjectLocationText": "9 New Rd", "Fee": 7000}).status_code == 200
+    assert adm.put(f"/api/proposals/{pid}", {"ProjectSummary": ""}).status_code == 400
+    assert adm.put(f"/api/proposals/{pid}", {"FeeType": "T&M"}).status_code == 400
+    row = [x for x in adm.get("/api/proposals").get_json() if x["ProposalID"] == pid][0]; assert row["ProjectLocationText"] == "9 New Rd" and row["Fee"] == 7000
+    issue_accept(adm, pid); assert adm.put(f"/api/proposals/{pid}", {"Fee": 1}).status_code == 409        # locked once issued
+    adm.post(f"/api/proposals/{pid}/accept"); pj = adm.get("/api/projects").get_json()[0]["ProjectID"]
+    assert adm.post(f"/api/projects/{pj}/status", {"status": "Closed"}).status_code == 409               # not authorized yet
+    assert adm.put(f"/api/projects/{pj}", {"ProjectName": "Renamed", "ContractAmount": 8000}).status_code == 200
+    assert adm.put(f"/api/projects/{pj}", {"ContractAmount": -1}).status_code == 400
+    assert adm.post(f"/api/projects/{pj}/status", {"status": "Bogus"}).status_code == 400
+    pr = adm.get("/api/projects").get_json()[0]; assert pr["ProjectName"] == "Renamed" and pr["ProjectNo"] == p["ProposalNo"]
+    eid = adm.get("/api/employees").get_json()[0]["EmployeeID"]
+    assert adm.put(f"/api/employees/{eid}", {"LicenseExpiration": "2027-06-30", "JobTitle": "PE"}).status_code == 200
+    assert adm.put(f"/api/employees/{eid}", {"LicenseExpiration": "next june"}).status_code == 400
+    e = [x for x in adm.get("/api/employees").get_json() if x["EmployeeID"] == eid][0]; assert e["LicenseExpiration"] == "2027-06-30"
