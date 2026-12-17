@@ -83,3 +83,9 @@ Copy the program's `windows` folder and the host's `ca.crt` to a USB stick (keep
     .\setup-client.ps1 -Server DESKTOP-IG33BJ2 -Share '\\DESKTOP-IG33BJ2\Projects'
 
 It installs the certificate, saves the share login in Credential Manager and enables the Open folder buttons. Then open `https://DESKTOP-IG33BJ2:8750`.
+
+
+## Clients, contacts and conflict screen
+- Clients: **Edit** changes company, name, contact details, address, status, notes. **Contacts** lists, adds, edits, removes people and sets the primary contact (a contact on an active project cannot be removed).
+- Proposals: **Conflict** opens a checklist (default 4 statements, editable by an administrator on the Staff screen). All boxes must be ticked to clear; HOLD needs a note. The result, who and when are stored. Editing client, title, address, owner or designer after clearance resets it to re-screen.
+- All questions use in-page boxes (no browser pop-ups).

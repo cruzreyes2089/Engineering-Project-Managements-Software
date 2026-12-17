@@ -278,6 +278,30 @@ def create_app(data_dir, today=None):
             audit("Create", "Contacts", cur.lastrowid)
         return jsonify(ContactID=cur.lastrowid), 201
 
+    @app.put("/api/contacts/<int:kid>")
+    @need("Contacts.Edit")
+    def contact_update(kid):
+        d = body(); allowed = ["FirstName", "LastName", "Title", "Email", "Phone", "IsPrimary"]
+        sets = {k: (fmt_phone(d[k]) if k == "Phone" else (1 if d[k] else 0) if k == "IsPrimary" else d[k]) for k in allowed if k in d}
+        if "LastName" in sets and not (sets["LastName"] or "").strip(): raise ApiError(400, "LastName is required.")
+        if not sets: raise ApiError(400, "Nothing to update.")
+        with Tx():
+            row = conn().execute("SELECT ClientID FROM Contacts WHERE ContactID=?", (kid,)).fetchone()
+            if not row: raise ApiError(404, "Not found.")
+            if sets.get("IsPrimary"): conn().execute("UPDATE Contacts SET IsPrimary=0 WHERE ClientID=?", (row[0],))
+            conn().execute(f"UPDATE Contacts SET {','.join(k+'=?' for k in sets)} WHERE ContactID=?", (*sets.values(), kid)); audit("Update", "Contacts", kid)
+        return jsonify(ok=True)
+
+    @app.delete("/api/contacts/<int:kid>")
+    @need("Contacts.Edit")
+    def contact_delete(kid):
+        with Tx():
+            if conn().execute("SELECT 1 FROM ProjectParties WHERE ContactID=? AND EndDate IS NULL", (kid,)).fetchone():
+                raise ApiError(409, "This contact is listed on an active project. End that project party first.")
+            if not conn().execute("DELETE FROM Contacts WHERE ContactID=?", (kid,)).rowcount: raise ApiError(404, "Not found.")
+            audit("Delete", "Contacts", kid)
+        return jsonify(ok=True)
+
     # ---------- proposals ----------
     def provision(number, address, want_project):
         """Create/reuse folders outside the DB transaction; state is recorded so failures can be retried."""
@@ -349,15 +373,49 @@ def create_app(data_dir, today=None):
         conn().execute("INSERT INTO ProposalStatusAudit(ProposalID,ChangedAt,IsAutomatic,OldStatus,NewStatus,ChangedBy,Reason) VALUES(?,?,?,?,?,?,?)",
                        (pid, utcnow(), 0, frm[0] if len(frm) == 1 else None, to, g.user["name"], reason))
 
+    DEFAULT_CONFLICT_ITEMS = [
+        "I do not hold an official review or approval role over this project (for example a city or agency plan review).",
+        "Neither the client nor the project is adverse to a current client or active project of this firm.",
+        "No owner or employee has a personal or financial interest in the project or property.",
+        "I know of no other conflict of interest (employer, agency, prior work on this site)."]
+
+    def conflict_items():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ConflictChecklist'").fetchone()
+        try: items = json.loads(r[0]) if r and r[0] else None
+        except ValueError: items = None
+        return items if isinstance(items, list) and items else DEFAULT_CONFLICT_ITEMS
+
+    @app.get("/api/settings/conflict-checklist")
+    @need("Proposals.View")
+    def cl_get(): return jsonify(items=conflict_items())
+
+    @app.post("/api/settings/conflict-checklist")
+    @need("Users.Admin")
+    def cl_set():
+        items = [str(i).strip() for i in (body().get("items") or []) if str(i).strip()]
+        if not 1 <= len(items) <= 12 or any(len(i) > 300 for i in items): raise ApiError(400, "Give 1 to 12 statements, each up to 300 characters.")
+        with Tx():
+            conn().execute("INSERT INTO Settings VALUES('ConflictChecklist',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (json.dumps(items),))
+            audit("Setting", "Settings", "ConflictChecklist", f"{len(items)} items")
+        return jsonify(ok=True)
+
     @app.post("/api/proposals/<int:pid>/conflict")
     @need("Proposals.Edit")
     def conflict(pid):
         d = body()
         if "cleared" not in d: raise ApiError(400, "Required: cleared (true/false).")
+        note = (d.get("note") or "").strip()
         with Tx():
-            get_prop(pid)
-            conn().execute("UPDATE Proposals SET ConflictCleared=?,ConflictNote=?,ConflictBy=?,ConflictAt=? WHERE ProposalID=?",
-                           (1 if d["cleared"] else 0, d.get("note"), g.user["name"], utcnow(), pid))
+            p = get_prop(pid)
+            if p["Status"] not in ("Draft", "Issued"): raise ApiError(409, "This proposal is already closed.")
+            items = conflict_items(); ans = d.get("answers")
+            if d["cleared"]:
+                if not (isinstance(ans, list) and len(ans) == len(items) and all(a is True for a in ans)):
+                    raise ApiError(400, "Confirm every statement on the checklist to clear this proposal, or place it on HOLD.")
+            elif not note: raise ApiError(400, "Say why it is on HOLD.")
+            snap = json.dumps([{"item": it, "ok": bool(ans[i]) if isinstance(ans, list) and i < len(ans) else None} for i, it in enumerate(items)])
+            conn().execute("UPDATE Proposals SET ConflictCleared=?,ConflictNote=?,ConflictBy=?,ConflictAt=?,ConflictAnswers=? WHERE ProposalID=?",
+                           (1 if d["cleared"] else 0, note or None, g.user["name"], utcnow(), snap, pid))
             audit("Conflict", "Proposals", pid, "cleared" if d["cleared"] else "HOLD")
         return jsonify(ok=True)
 
@@ -1046,6 +1104,9 @@ def create_app(data_dir, today=None):
                 if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone(): raise ApiError(400, "Unknown client.")
                 sets.append("ClientID=?"); vals.append(d["ClientID"])
             sets += ["FeeType=?", "Fee=?", "HourlyRate=?"]; vals += [ft, fee, rate if ft == "T&M" else None]
+            changed = ("ClientID" in d and int(d["ClientID"]) != p["ClientID"]) or any(k in d and (d[k] or "").strip() != (p[k] or "") for k in ("ProjectSummary", "ProjectLocationText", "PropertyOwnerName", "DesignCompanyName"))
+            if changed and p["ConflictCleared"] == 1:
+                sets += ["ConflictCleared=0", "ConflictNote=?"]; vals += ["Details changed after clearance - re-screen required."]
             conn().execute(f"UPDATE Proposals SET {','.join(sets)},RowVersion=COALESCE(RowVersion,1)+1 WHERE ProposalID=?", vals + [pid])
             audit("Edit", "Proposals", pid)
         return jsonify(ok=True)

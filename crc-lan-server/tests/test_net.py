@@ -54,6 +54,8 @@ def make_user(env, adm, uname, role):
     assert c.post("/api/password", {"old": tmp, "new": PW + uname}).status_code == 200
     return c, r.get_json()
 
+CL_OK = [True] * 4
+
 def setup(env):
     adm = owner(env)
     cl = adm.post("/api/clients", {"CompanyName": "Acme", "Phone": "8055551234"}).get_json()["ClientID"]
@@ -92,7 +94,8 @@ def test_concurrent_unique_numbers_and_idempotent_retry(env):
 
 def issue_accept(adm, pid):
     assert adm.post(f"/api/proposals/{pid}/accept").status_code == 409     # conflict screen required
-    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True}).status_code == 200
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True}).status_code == 400        # checklist required
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True, "answers": CL_OK}).status_code == 200
     assert adm.post(f"/api/proposals/{pid}/issue").status_code == 200
 
 # NET-03
@@ -620,3 +623,27 @@ def test_user_management(env):
     bid = [u for u in adm.get("/api/users").get_json() if u["UserName"] == "btwo"][0]["UserID"]
     assert adm.post(f"/api/users/{bid}/deactivate").status_code == 200
     assert adm.post(f"/api/users/{bid}/activate").status_code == 200
+
+def test_conflict_checklist_and_contacts(env):
+    adm, cid = setup(env)
+    items = adm.get("/api/settings/conflict-checklist").get_json()["items"]; assert len(items) == 4
+    p = prop(adm, cid).get_json(); pid = p["ProposalID"]
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True, "answers": [True, True, False, True]}).status_code == 400
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": False}).status_code == 400                  # hold needs a reason
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": False, "note": "owner is a relative"}).status_code == 200
+    assert adm.post(f"/api/proposals/{pid}/issue").status_code == 409
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True, "answers": CL_OK, "note": "ok"}).status_code == 200
+    row = [x for x in adm.get("/api/proposals").get_json() if x["ProposalID"] == pid][0]
+    assert row["ConflictCleared"] == 1 and row["ConflictBy"] and "ok" in row["ConflictAnswers"]
+    assert adm.put(f"/api/proposals/{pid}", {"ProjectLocationText": "Somewhere Else 9"}).status_code == 200      # facts changed
+    row = [x for x in adm.get("/api/proposals").get_json() if x["ProposalID"] == pid][0]; assert row["ConflictCleared"] == 0
+    assert adm.post("/api/settings/conflict-checklist", {"items": ["Only one", "  "]}).status_code == 200
+    assert adm.get("/api/settings/conflict-checklist").get_json()["items"] == ["Only one"]
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True, "answers": [True]}).status_code == 200
+    # contacts: edit, primary switch, delete
+    k1 = adm.post(f"/api/clients/{cid}/contacts", {"LastName": "Lee", "IsPrimary": True}).get_json()["ContactID"]
+    k2 = adm.post(f"/api/clients/{cid}/contacts", {"LastName": "Kim"}).get_json()["ContactID"]
+    assert adm.put(f"/api/contacts/{k2}", {"IsPrimary": True, "Phone": "8055551234", "Title": "Owner"}).status_code == 200
+    cs = {c["LastName"]: c for c in adm.get(f"/api/clients/{cid}/contacts").get_json()}; assert cs["Kim"]["IsPrimary"] == 1 and cs["Lee"]["IsPrimary"] == 0 and "(805)" in cs["Kim"]["Phone"]
+    assert adm.put(f"/api/contacts/{k1}", {"LastName": ""}).status_code == 400
+    assert adm.delete(f"/api/contacts/{k1}").status_code == 200 and adm.delete(f"/api/contacts/{k1}").status_code == 404
