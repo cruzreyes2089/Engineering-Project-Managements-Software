@@ -19,6 +19,15 @@ jobs:
       - name: Build and test
         shell: pwsh
         run: ./build_windows.ps1
+      - name: Check PowerShell scripts parse
+        shell: pwsh
+        run: |
+          $bad = 0
+          Get-ChildItem windows -Filter *.ps1 | ForEach-Object {
+            $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$e)
+            if ($e) { $e | ForEach-Object { Write-Host "$($_.Extent.File):$($_.Extent.StartLineNumber) $($_.Message)" }; $bad = 1 }
+          }
+          if ($bad) { exit 1 }
       - name: Smoke test the built program
         shell: pwsh
         run: |

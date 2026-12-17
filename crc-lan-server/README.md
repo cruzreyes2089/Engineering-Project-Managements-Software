@@ -74,3 +74,12 @@ Manager Server stays your accounting system; this app only reads from it and nev
 3. In Manager, set each invoice's **Project** to the CRC project number (for example `26-0001`), or put the number in the invoice **Description**.
 4. Projects > Accounting shows invoiced, paid and balance due. Reports lists Manager invoices that match no project.
 The token is stored on the server only (use BitLocker on the host) and is never sent back to a browser.
+
+
+## Adding an employee PC (one script)
+On the host, make one Windows account for file access (`net user crcfiles * /add`) and give it **Modify** on the Projects folder.
+Copy the program's `windows` folder and the host's `ca.crt` to a USB stick (keep `ca.crt` one folder above `windows`, or next to the script). On each PC, right-click `windows\setup-client.ps1` > Run with PowerShell and run, for example:
+
+    .\setup-client.ps1 -Server DESKTOP-IG33BJ2 -Share '\\DESKTOP-IG33BJ2\Projects'
+
+It installs the certificate, saves the share login in Credential Manager and enables the Open folder buttons. Then open `https://DESKTOP-IG33BJ2:8750`.
