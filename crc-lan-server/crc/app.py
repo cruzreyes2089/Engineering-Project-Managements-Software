@@ -27,6 +27,11 @@ def create_app(data_dir, today=None):
     app = Flask(__name__, static_folder=str(Path(__file__).parent / "static"))
     app.config["DB_PATH"] = str(data_dir / "crc.db")
     app.config["TODAY"] = today  # callable returning company business date (tests may override)
+    if Path(app.config["DB_PATH"]).exists() and Path(app.config["DB_PATH"]).stat().st_size > 0:
+        _c = dbm.connect(app.config["DB_PATH"])
+        try:
+            if _c.execute("SELECT 1 FROM sqlite_master WHERE name='Company'").fetchone(): dbm.upgrade(_c)
+        finally: _c.close()
 
     def conn():
         if "db" not in g: g.db = dbm.connect(app.config["DB_PATH"])
@@ -136,7 +141,11 @@ def create_app(data_dir, today=None):
     @app.errorhandler(sqlite3.IntegrityError)
     def ie(e): return jsonify(error=f"Conflicts with existing data: {e}"), 409
     @app.errorhandler(sqlite3.OperationalError)
-    def oe(e): return jsonify(error="Server busy or unavailable; nothing was saved. Retry."), 503
+    def oe(e):
+        app.logger.exception("Database error")
+        if "locked" in str(e).lower() or "busy" in str(e).lower():
+            return jsonify(error="Server busy or unavailable; nothing was saved. Retry."), 503
+        return jsonify(error=f"Database error (nothing was saved): {e}. Tell the administrator."), 500
 
     def body():
         d = request.get_json(silent=True)

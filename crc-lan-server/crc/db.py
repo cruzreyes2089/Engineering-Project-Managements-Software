@@ -86,8 +86,18 @@ def connect(path):
 
 SCHEMA_VERSION = 1
 
+def add_missing_columns(c):
+    """Upgrade older databases: CREATE TABLE IF NOT EXISTS never adds columns, so add any that are missing."""
+    for table, extras in EXTRA_COLUMNS.items():
+        have = {r[1].lower() for r in c.execute(f'PRAGMA table_info("{table}")')}
+        for ex in extras:
+            if ex.split()[0].strip('"').lower() not in have:
+                c.execute(f'ALTER TABLE "{table}" ADD COLUMN {ex}')
+
 def create_schema(c):
-    c.executescript(_convert_schema()); c.executescript(SERVER_DDL); c.executescript(INDEXES)
+    c.executescript(_convert_schema()); c.executescript(SERVER_DDL)
+    add_missing_columns(c)
+    c.executescript(INDEXES)
 
 def seed_lookups(c):
     for t in LOOKUPS:
@@ -104,3 +114,13 @@ def seed_lookups(c):
     c.execute("INSERT OR IGNORE INTO Settings VALUES('ProjectVisibility','All')")
     c.execute("INSERT OR IGNORE INTO Settings VALUES('MileageRate','0.70')")
     c.execute("INSERT OR IGNORE INTO Settings VALUES('RequireConflict','1')")
+
+
+def upgrade(c):
+    """Run on every start: bring an older database up to the current layout without touching data."""
+    c.executescript(SERVER_DDL)
+    add_missing_columns(c)
+    c.executescript(INDEXES)
+    for k, v in (("ProjectVisibility", "All"), ("MileageRate", "0.70"), ("RequireConflict", "1")):
+        c.execute("INSERT OR IGNORE INTO Settings VALUES(?,?)", (k, v))
+    c.commit()

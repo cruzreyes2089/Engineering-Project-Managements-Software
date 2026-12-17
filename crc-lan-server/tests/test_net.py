@@ -661,3 +661,17 @@ def test_conflict_switch(env):
     adm.post("/api/settings/conflict-required", {"required": True})
     pid2 = prop(adm, cid).get_json()["ProposalID"]
     assert adm.post(f"/api/proposals/{pid2}/issue").status_code == 409
+
+
+def test_old_database_is_upgraded_on_start(env):
+    import sqlite3
+    adm, cid = setup(env)
+    pid = prop(adm, cid).get_json()["ProposalID"]
+    c = sqlite3.connect(env.data / "crc.db")
+    c.execute("ALTER TABLE Proposals DROP COLUMN ConflictAnswers"); c.execute("ALTER TABLE Expenses DROP COLUMN Miles")
+    c.execute("DELETE FROM Settings WHERE SettingName='RequireConflict'"); c.commit(); c.close()
+    app2 = create_app(str(env.data), today=env.clock)          # simulates restarting the server on the older database
+    cols = [r[1] for r in sqlite3.connect(env.data / "crc.db").execute("PRAGMA table_info(Proposals)")]
+    assert "ConflictAnswers" in cols
+    assert "Miles" in [r[1] for r in sqlite3.connect(env.data / "crc.db").execute("PRAGMA table_info(Expenses)")]
+    assert sqlite3.connect(env.data / "crc.db").execute("SELECT SettingValue FROM Settings WHERE SettingName='RequireConflict'").fetchone()[0] == "1"
