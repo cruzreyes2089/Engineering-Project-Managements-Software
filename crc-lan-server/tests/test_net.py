@@ -598,3 +598,9 @@ def test_rerun_prints_address(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(launcher.cli, "main", lambda argv: None)
     launcher.main([]); out = capsys.readouterr().out
     assert f"https://localhost:{cfg['port']}" in out and "ca.crt" in out and "Leave this window open" in out
+
+def test_no_keydown_handler_swallows_typing():
+    import re, pathlib
+    js = (pathlib.Path(__file__).parent.parent / "crc" / "static" / "app.js").read_text()
+    # an inline handler that returns false for non-Enter keys cancels the keystroke (password box stops accepting typing)
+    assert not re.search(r"onkey(down|press|up)\s*=\s*e\s*=>\s*e\.key\s*==\S*\s*&&", js)

@@ -15,10 +15,10 @@ async function boot(){const info=await fetch('/api/info').then(r=>r.json()).catc
 function loginView(co){$('#app').innerHTML=`<main style="max-width:360px"><div class=card><h2>${esc(co)}</h2>
 <label>User name<input id=u autofocus></label><label>Password<input id=p type=password></label><p><button class=p id=go>Sign in</button></p></div></main>`;
  const go=async()=>{try{const r=await api('POST','/login',{username:$('#u').value,password:$('#p').value});T=r.token;sessionStorage.setItem('t',T);
- if(r.mustChangePassword)return changePw();boot()}catch(e){}};$('#go').onclick=go;$('#p').onkeydown=e=>e.key=='Enter'&&go()}
+ if(r.mustChangePassword)return changePw();boot()}catch(e){}};$('#go').onclick=go;$('#p').onkeydown=e=>{if(e.key=='Enter')go()}}
 function changePw(){$('#app').innerHTML=`<main style="max-width:360px"><div class=card><h2>Set a new password</h2><p>Required before you can continue (min 12 characters).</p>
 <label>Current<input id=o type=password></label><label>New<input id=n type=password></label><p><button class=p id=go>Save</button></p></div></main>`;
- $('#go').onclick=async()=>{try{await api('POST','/password',{old:$('#o').value,new:$('#n').value});note('Password changed',1);boot()}catch(e){}}}
+ const sv=async()=>{try{await api('POST','/password',{old:$('#o').value,new:$('#n').value});note('Password changed',1);boot()}catch(e){}};$('#go').onclick=sv;['#o','#n'].forEach(i=>$(i).onkeydown=e=>{if(e.key=='Enter')sv()})}
 const TABS=[['Home',()=>true,home],['Clients',()=>can('Clients.View'),clients],['Proposals',()=>can('Proposals.View'),proposals],['Projects',()=>can('Projects.View'),projects],
 ['Time',()=>can('TimeEntries.View'),time],['Approvals',()=>can('TimeApproval.Edit'),approvals],['Expenses',()=>can('Expenses.View'),expenses],['Attendance',()=>can('Attendance.Manage'),attendance],
 ['Reports',()=>can('Reports.EmployeeTime')||can('Reports.ProjectSummary'),reports],['Staff',()=>can('Employees.View')||can('Users.View'),staff]];
