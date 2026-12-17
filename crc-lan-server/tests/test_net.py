@@ -604,3 +604,19 @@ def test_no_keydown_handler_swallows_typing():
     js = (pathlib.Path(__file__).parent.parent / "crc" / "static" / "app.js").read_text()
     # an inline handler that returns false for non-Enter keys cancels the keystroke (password box stops accepting typing)
     assert not re.search(r"onkey(down|press|up)\s*=\s*e\s*=>\s*e\.key\s*==\S*\s*&&", js)
+
+def test_user_management(env):
+    adm, cid = setup(env)
+    users = adm.get("/api/users").get_json(); me = users[0]; assert me["Role"] == "Administrator"
+    assert adm.post(f"/api/users/{me['UserID']}/deactivate").status_code == 409                       # self
+    assert adm.post(f"/api/users/{me['UserID']}/role", {"Role": "Engineer"}).status_code == 409           # last admin
+    assert adm.post(f"/api/users/{me['UserID']}/username", {"userName": "a b"}).status_code == 400
+    r = adm.post(f"/api/users/{me['UserID']}/username", {"userName": "cruz.reyes"}); assert r.status_code == 200
+    assert adm.get("/api/users").get_json()[0]["UserName"] == "cruz.reyes"
+    assert adm.put(f"/api/employees/{adm.get('/api/employees').get_json()[0]['EmployeeID']}", {"FirstName": "Cruz", "LastName": "Reyes"}).status_code == 200
+    assert adm.put(f"/api/employees/{adm.get('/api/employees').get_json()[0]['EmployeeID']}", {"FirstName": " "}).status_code == 400
+    e = adm.post("/api/employees", {"FirstName": "B", "LastName": "Two", "UserName": "btwo", "Role": "Administrator"}); assert e.status_code == 201
+    assert adm.post(f"/api/users/{me['UserID']}/username", {"userName": "BTWO"}).status_code == 409   # taken (case-insensitive)
+    bid = [u for u in adm.get("/api/users").get_json() if u["UserName"] == "btwo"][0]["UserID"]
+    assert adm.post(f"/api/users/{bid}/deactivate").status_code == 200
+    assert adm.post(f"/api/users/{bid}/activate").status_code == 200

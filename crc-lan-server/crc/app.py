@@ -502,11 +502,47 @@ def create_app(data_dir, today=None):
             audit("Create", "Employees", cur.lastrowid)
         return jsonify(EmployeeID=cur.lastrowid, UserID=uc.lastrowid, temporaryPassword=temp), 201
 
+    def last_admin(uid):
+        """True if uid is the only active Administrator (so it must not be demoted or deactivated)."""
+        c = conn(); me = c.execute("SELECT Role,IsActive FROM Users WHERE UserID=?", (uid,)).fetchone()
+        if not me or me["Role"] != "Administrator" or not me["IsActive"]: return False
+        return c.execute("SELECT COUNT(*) FROM Users WHERE Role='Administrator' AND IsActive=1 AND UserID<>?", (uid,)).fetchone()[0] == 0
+
+    @app.get("/api/users")
+    @need("Users.View")
+    def users_list():
+        rows = conn().execute("""SELECT u.UserID,u.UserName,u.Role,u.IsActive,u.LastLoginAt,u.ForcePasswordChange,e.FirstName,e.LastName
+                                 FROM Users u LEFT JOIN Employees e ON e.EmployeeID=u.EmployeeID ORDER BY e.LastName,u.UserName""").fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/users/<int:uid>/username")
+    @need("Users.Admin")
+    def rename_user(uid):
+        name = (body().get("userName") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9._@-]{3,64}", name): raise ApiError(400, "User name must be 3-64 characters: letters, numbers, . _ @ -")
+        with Tx():
+            old = conn().execute("SELECT UserName FROM Users WHERE UserID=?", (uid,)).fetchone()
+            if not old: raise ApiError(404, "Not found.")
+            if conn().execute("SELECT 1 FROM Users WHERE lower(UserName)=lower(?) AND UserID<>?", (name, uid)).fetchone(): raise ApiError(409, "That user name is already taken.")
+            conn().execute("UPDATE Users SET UserName=? WHERE UserID=?", (name, uid))
+            if uid != g.user["id"]: conn().execute("DELETE FROM Sessions WHERE UserID=?", (uid,))
+            audit("Rename", "Users", uid, f"{old[0]} -> {name}")
+        return jsonify(ok=True)
+
+    @app.post("/api/users/<int:uid>/activate")
+    @need("Users.Edit")
+    def activate(uid):
+        with Tx():
+            if not conn().execute("UPDATE Users SET IsActive=1 WHERE UserID=?", (uid,)).rowcount: raise ApiError(404, "Not found.")
+            audit("Activate", "Users", uid)
+        return jsonify(ok=True)
+
     @app.post("/api/users/<int:uid>/deactivate")
     @need("Users.Edit")
     def deactivate(uid):
         with Tx():
             if uid == g.user["id"]: raise ApiError(409, "You cannot deactivate yourself.")
+            if last_admin(uid): raise ApiError(409, "This is the only active Administrator.")
             cur = conn().execute("UPDATE Users SET IsActive=0 WHERE UserID=?", (uid,))
             if not cur.rowcount: raise ApiError(404, "Not found.")
             conn().execute("DELETE FROM Sessions WHERE UserID=?", (uid,)); audit("Deactivate", "Users", uid)
@@ -529,6 +565,7 @@ def create_app(data_dir, today=None):
         d = body(); req(d, "Role")
         with Tx():
             if not conn().execute("SELECT 1 FROM Roles WHERE RoleName=?", (d["Role"],)).fetchone(): raise ApiError(400, "Unknown role.")
+            if d["Role"] != "Administrator" and last_admin(uid): raise ApiError(409, "This is the only active Administrator. Create another one first.")
             cur = conn().execute("UPDATE Users SET Role=? WHERE UserID=?", (d["Role"], uid))
             if not cur.rowcount: raise ApiError(404, "Not found.")
             audit("Role", "Users", uid, d["Role"])
@@ -1017,7 +1054,7 @@ def create_app(data_dir, today=None):
     @need("Employees.Edit")
     def employee_edit(eid):
         d = body(); admin = "Employees.Admin" in g.user["perms"]
-        fields = ["JobTitle", "Email", "Phone", "LicenseType", "LicenseNo", "LicenseExpiration"] + (["HireDate", "BillableRate", "CostRate"] if admin else [])
+        fields = ["FirstName", "LastName", "JobTitle", "Email", "Phone", "LicenseType", "LicenseNo", "LicenseExpiration"] + (["HireDate", "BillableRate", "CostRate"] if admin else [])
         with Tx():
             if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=?", (eid,)).fetchone(): raise ApiError(404, "Not found.")
             sets, vals = [], []
@@ -1030,7 +1067,8 @@ def create_app(data_dir, today=None):
                 if k in ("BillableRate", "CostRate") and v not in (None, ""):
                     try: v = float(v); assert v >= 0
                     except (ValueError, AssertionError): raise ApiError(400, f"{k} must be a positive number.")
-                sets.append(f"{k}=?"); vals.append(v if v not in ("",) else None)
+                if k in ("FirstName", "LastName") and not (v or "").strip(): raise ApiError(400, f"{k} is required.")
+                sets.append(f"{k}=?"); vals.append(v.strip() if k in ("FirstName", "LastName") else (v if v not in ("",) else None))
             if not sets: raise ApiError(400, "Nothing to change.")
             conn().execute(f"UPDATE Employees SET {','.join(sets)} WHERE EmployeeID=?", vals + [eid])
             audit("Edit", "Employees", eid, ",".join(k for k in d if k in fields))
