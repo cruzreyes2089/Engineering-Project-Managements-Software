@@ -590,3 +590,11 @@ def test_manager_link(env):
         assert adm.get("/api/projects").status_code == 200                                         # rest of app unaffected
     finally:
         srv.server_close()
+
+def test_rerun_prints_address(tmp_path, monkeypatch, capsys):
+    from crc import launcher
+    monkeypatch.setenv("CRC_HOME", str(tmp_path / "home")); monkeypatch.setenv("CRC_NO_BROWSER", "1")
+    cfg = launcher.do_setup("Co", "owner", "Temp-Pass-1234", str(tmp_path / "R"), hosts=["localhost", "pc1"])
+    monkeypatch.setattr(launcher.cli, "main", lambda argv: None)
+    launcher.main([]); out = capsys.readouterr().out
+    assert f"https://localhost:{cfg['port']}" in out and "ca.crt" in out and "Leave this window open" in out

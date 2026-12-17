@@ -75,7 +75,25 @@ def wizard():
           f"\n      2) turn on BitLocker for this drive.  3) employees browse to https://{hosts[0]}:{cfg['port']}")
     return cfg
 
+def banner(cfg):
+    port = cfg["port"]
+    print("\n" + "=" * 70 + "\n CRC Practice Manager is starting. Leave this window open.\n" + "=" * 70)
+    print(f" On THIS computer, open:   https://localhost:{port}")
+    for h in detect_hosts():
+        if h not in ("localhost", "127.0.0.1"): print(f" Other computers use:      https://{h}:{port}")
+    print(f" Certificate for other PCs: {cfg['certs']}\\ca.crt")
+    if platform.system() == "Windows" and not is_admin():
+        print("\n Note: not running as Administrator. That is fine for using the app on this computer.\n"
+              " Other PCs may be blocked by the firewall until you run 'crc-server.exe integrate' as Administrator once.")
+    print("=" * 70 + "\n")
+
 def serve(cfg):
+    banner(cfg)
+    if os.environ.get("CRC_NO_BROWSER") != "1":
+        try:
+            import threading, webbrowser
+            threading.Timer(3.0, lambda: webbrowser.open(f"https://localhost:{cfg['port']}")).start()
+        except Exception: pass
     cli.main(["serve", "--data", cfg["data"], "--certs", cfg["certs"], "--port", str(cfg["port"])])
 
 def main(argv=None):
