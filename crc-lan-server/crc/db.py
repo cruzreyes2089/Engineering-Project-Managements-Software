@@ -103,3 +103,4 @@ def seed_lookups(c):
             c.execute("INSERT OR IGNORE INTO Settings VALUES(?,?)", (r["SettingName"], r["SettingValue"]))
     c.execute("INSERT OR IGNORE INTO Settings VALUES('ProjectVisibility','All')")
     c.execute("INSERT OR IGNORE INTO Settings VALUES('MileageRate','0.70')")
+    c.execute("INSERT OR IGNORE INTO Settings VALUES('RequireConflict','1')")

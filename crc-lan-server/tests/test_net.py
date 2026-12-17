@@ -647,3 +647,17 @@ def test_conflict_checklist_and_contacts(env):
     cs = {c["LastName"]: c for c in adm.get(f"/api/clients/{cid}/contacts").get_json()}; assert cs["Kim"]["IsPrimary"] == 1 and cs["Lee"]["IsPrimary"] == 0 and "(805)" in cs["Kim"]["Phone"]
     assert adm.put(f"/api/contacts/{k1}", {"LastName": ""}).status_code == 400
     assert adm.delete(f"/api/contacts/{k1}").status_code == 200 and adm.delete(f"/api/contacts/{k1}").status_code == 404
+
+
+def test_conflict_switch(env):
+    adm, cid = setup(env)
+    assert adm.get("/api/settings/conflict-checklist").get_json()["required"] is True
+    pid = prop(adm, cid).get_json()["ProposalID"]
+    assert adm.post(f"/api/proposals/{pid}/issue").status_code == 409
+    assert adm.post("/api/settings/conflict-required", {"required": False}).status_code == 200
+    assert adm.get("/api/settings/conflict-checklist").get_json()["required"] is False
+    assert adm.post(f"/api/proposals/{pid}/issue").status_code == 200
+    assert adm.post(f"/api/proposals/{pid}/accept").status_code in (200, 201)
+    adm.post("/api/settings/conflict-required", {"required": True})
+    pid2 = prop(adm, cid).get_json()["ProposalID"]
+    assert adm.post(f"/api/proposals/{pid2}/issue").status_code == 409

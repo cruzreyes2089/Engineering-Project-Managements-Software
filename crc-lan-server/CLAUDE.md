@@ -1,0 +1,27 @@
+# CRC Practice Manager - standing decisions (read first)
+
+Internal practice-management app for CRC Engineering: Flask + SQLite LAN server, browser UI, Windows build via GitHub Actions. Replaces a split Access database (FE_V2_PRODUCTION + BE). Must run on any Windows PC; other companies may use it, so keep it configurable and friendly.
+
+## Rules from the owner
+- Accounting is Manager.io (Server Edition). Build NO invoices, payments, A/R, billing or financial reports. Read-only link to Manager is allowed.
+- No phases, tasks, staffing or setup wizard. Keep it simple and intuitive.
+- Proposals hold data only (client, address, Fixed or T&M fee). The proposal document is written outside and uploaded to Documents.
+- Change orders: scope and approval side only.
+- Clock in/out is a per-employee option; weekly time report is the default; non-exempt staff are forced to clock.
+- Staff see all projects by default; a Restricted switch limits a project.
+- Conflict screen is a configurable checklist; admins can turn it off (Settings.RequireConflict).
+- Do not just agree with the owner. Challenge ideas, stay on task, no going in circles. Responses: concise, bullets/tables, no pleasantries.
+- Develop with Claude Code as commits on the repo.
+
+## Security (keep in force)
+- HTTPS only with a private CA; only ca.crt goes to client PCs. Never share ca.key / server.key.
+- Never ask for or accept passwords or the Manager token in chat. If one is exposed, rotate it.
+- Server-side permission check on every request; 12+ char passwords; lockout; encrypted backups.
+- Do not install unvetted third-party tools or skills.
+
+## Workflow
+- Source in crc-lan-server/. Work on branch `development/lan-server`; never touch `main`.
+- Run `python -m pytest -q tests` before every push (all must pass).
+- Push, wait for the Actions Windows build, report the run URL.
+- Host update: close server window, unzip build over C:\CRC-App, run crc-server.exe, Ctrl+F5.
+- See README.md and GAP_MAP.md for features and open gaps.

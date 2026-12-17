@@ -385,9 +385,22 @@ def create_app(data_dir, today=None):
         except ValueError: items = None
         return items if isinstance(items, list) and items else DEFAULT_CONFLICT_ITEMS
 
+    def conflict_required():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='RequireConflict'").fetchone()
+        return not (r and str(r[0]) == "0")
+
     @app.get("/api/settings/conflict-checklist")
     @need("Proposals.View")
-    def cl_get(): return jsonify(items=conflict_items())
+    def cl_get(): return jsonify(items=conflict_items(), required=conflict_required())
+
+    @app.post("/api/settings/conflict-required")
+    @need("Users.Admin")
+    def cl_required():
+        on = bool(body().get("required"))
+        with Tx():
+            conn().execute("INSERT INTO Settings VALUES('RequireConflict',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", ("1" if on else "0",))
+            audit("Setting", "Settings", "RequireConflict", "on" if on else "off")
+        return jsonify(ok=True, required=on)
 
     @app.post("/api/settings/conflict-checklist")
     @need("Users.Admin")
@@ -424,7 +437,7 @@ def create_app(data_dir, today=None):
     def issue(pid):
         with Tx():
             p = get_prop(pid)
-            if p["ConflictCleared"] != 1: raise ApiError(409, "Complete the conflict screen (clear) before issuing.")
+            if conflict_required() and p["ConflictCleared"] != 1: raise ApiError(409, "Complete the conflict screen (clear) before issuing.")
             transition(pid, ["Draft"], "Issued", {"IssueDate": utcnow()[:10], "SentBy": g.user["name"]})
         return jsonify(ok=True)
 
@@ -445,7 +458,7 @@ def create_app(data_dir, today=None):
             p = get_prop(pid)
             if p["ProjectID"]:  # already accepted: idempotent, same project
                 return jsonify(ProjectID=p["ProjectID"], ProjectNo=p["ProposalNo"], already=True)
-            if p["ConflictCleared"] != 1: raise ApiError(409, "Conflict screen not cleared.")
+            if conflict_required() and p["ConflictCleared"] != 1: raise ApiError(409, "Conflict screen not cleared.")
             if p["Status"] not in ("Issued", "Draft"): raise ApiError(409, f"Cannot accept a {p['Status']} proposal.")
             cur = conn().execute("""INSERT INTO Projects(ProjectNo,ClientID,ProjectName,ProjectAddress,Status,ContractAmount,ScopeNotes,CreatedAt,ProposalID,FeeType,HourlyRate,BillingMethod)
                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (p["ProposalNo"], p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
