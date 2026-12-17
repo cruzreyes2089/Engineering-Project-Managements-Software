@@ -553,3 +553,40 @@ def test_edit_and_close(env):
     assert adm.put(f"/api/employees/{eid}", {"LicenseExpiration": "2027-06-30", "JobTitle": "PE"}).status_code == 200
     assert adm.put(f"/api/employees/{eid}", {"LicenseExpiration": "next june"}).status_code == 400
     e = [x for x in adm.get("/api/employees").get_json() if x["EmployeeID"] == eid][0]; assert e["LicenseExpiration"] == "2027-06-30"
+
+def test_manager_link(env):
+    import http.server, json as _j, threading
+    inv = [{"reference": "1", "customer": "test client", "description": "test service 26-001", "invoiceAmount": {"value": 100.0}, "balanceDue": {"value": 60.0}, "status": "DueToday"}]
+    class H(http.server.BaseHTTPRequestHandler):
+        data = inv
+        def log_message(self, *a): pass
+        def do_GET(self):
+            if self.headers.get("X-API-KEY") != "sekret": self.send_response(401); self.end_headers(); return
+            b = _j.dumps({"business": {"name": "CRC"}, "skip": 0, "pageSize": 100, "totalRecords": len(H.data), "salesInvoices": H.data}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(b)
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        adm, cid = setup(env)
+        p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+        pj = adm.get("/api/projects").get_json()[0]; no = pj["ProjectNo"]
+        assert adm.get(f"/api/projects/{pj['ProjectID']}/manager").status_code == 409           # not connected yet
+        assert adm.post("/api/manager/config", {"url": "ftp://x", "key": "k"}).status_code == 400
+        assert adm.post("/api/manager/config", {"url": base, "key": "wrong"}).status_code == 200
+        assert adm.post("/api/manager/test").status_code == 502                                    # bad token
+        assert "wrong" not in str(adm.get("/api/manager/config").get_json())                       # secret never returned
+        assert adm.post("/api/manager/config", {"url": base, "key": "sekret"}).status_code == 200
+        assert adm.post("/api/manager/test").get_json()["ok"]
+        r = adm.get("/api/projects/%d/manager" % pj["ProjectID"]).get_json(); assert r["totals"]["count"] == 0      # '26-001' (typo) does not match
+        assert adm.get("/api/manager/unlinked").get_json()["invoices"][0]["reference"] == "1"
+        from crc import manager as mgr; mgr._cache.clear()
+        H.data = inv + [{"reference": "2", "customer": "c", "description": "x", "project": "%s" % no, "invoiceAmount": {"value": 1000}, "balanceDue": {"value": 250}},
+                        {"reference": "3", "customer": "c", "description": f"final {no} bill", "invoiceAmount": {"value": 500}, "balanceDue": {"value": 0}}]
+        r = adm.get("/api/projects/%d/manager" % pj["ProjectID"]).get_json()
+        assert r["totals"] == {"invoiced": 1500.0, "paid": 1250.0, "due": 250.0, "count": 2}
+        assert {x["matchedBy"] for x in r["invoices"]} == {"Manager project", "Description"}
+        srv.shutdown(); mgr._cache.clear()
+        assert adm.get("/api/projects/%d/manager" % pj["ProjectID"]).status_code == 502          # Manager down is a clear error, not a crash
+        assert adm.get("/api/projects").status_code == 200                                         # rest of app unaffected
+    finally:
+        srv.server_close()

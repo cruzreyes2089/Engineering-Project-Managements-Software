@@ -66,3 +66,11 @@ If the check fails it restores the old program automatically. The data folder is
 
 ## Mileage, project parties, workload
 Expenses > Record mileage (miles x the company rate; an administrator sets the rate under the settings API). Projects > Parties records client, owner, designer, contractor with a contact. Reports > Workload shows hours per employee for the last four weeks.
+
+## Manager.io link (read-only)
+Manager Server stays your accounting system; this app only reads from it and never writes to it.
+1. In Manager: Settings > Access Tokens > New. Keep the secret.
+2. In this app (as an administrator): Staff > Manager.io link. Enter the address (for example `http://localhost:5000/api2`) and the token, Save, then Test connection.
+3. In Manager, set each invoice's **Project** to the CRC project number (for example `26-0001`), or put the number in the invoice **Description**.
+4. Projects > Accounting shows invoiced, paid and balance due. Reports lists Manager invoices that match no project.
+The token is stored on the server only (use BitLocker on the host) and is never sent back to a browser.

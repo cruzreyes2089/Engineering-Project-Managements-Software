@@ -888,6 +888,63 @@ def create_app(data_dir, today=None):
         return unc[0] + "\\" + rel.replace("/", "\\") if not rel.startswith("..") else None
 
 
+
+    # ---------- Manager.io (read-only link; Manager stays the accounting system) ----------
+    from . import manager as mgr
+
+    def mgr_cfg():
+        c = conn(); g_ = lambda n: (c.execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (n,)).fetchone() or [None])[0]
+        return g_("ManagerUrl"), g_("ManagerKey")
+
+    @app.get("/api/manager/config")
+    @need("Users.Admin")
+    def mgr_get():
+        u, k = mgr_cfg(); return jsonify(url=u, hasKey=bool(k))
+
+    @app.post("/api/manager/config")
+    @need("Users.Admin")
+    def mgr_set():
+        d = body()
+        try: url = mgr.clean_base(d.get("url"))
+        except mgr.ManagerError as e: raise ApiError(400, str(e))
+        key = (d.get("key") or "").strip()
+        with Tx():
+            c = conn(); up = "INSERT INTO Settings VALUES(?,?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue"
+            c.execute(up, ("ManagerUrl", url))
+            if key: c.execute(up, ("ManagerKey", key))
+            audit("Setting", "Settings", "Manager", "url changed" + ("; token replaced" if key else ""))
+        mgr._cache.clear()
+        return jsonify(ok=True, url=url)
+
+    @app.post("/api/manager/test")
+    @need("Users.Admin")
+    def mgr_test():
+        u, k = mgr_cfg()
+        if not u or not k: raise ApiError(400, "Save the Manager address and token first.")
+        try: rows = mgr.fetch_all(u, k, "/sales-invoices", "salesInvoices", mgr.FIELDS, page=5, limit=5)
+        except mgr.ManagerError as e: raise ApiError(502, str(e))
+        return jsonify(ok=True, sampleInvoices=len(rows), projectFieldSeen=any("project" in r for r in rows))
+
+    def mgr_data():
+        u, k = mgr_cfg()
+        if not u or not k: raise ApiError(409, "Manager is not connected. An administrator can set it up under Staff.")
+        try: return mgr.invoices(u, k)
+        except mgr.ManagerError as e: raise ApiError(502, str(e))
+
+    @app.get("/api/projects/<int:pj>/manager")
+    @need("Reports.ProjectFinancial")
+    def project_manager(pj):
+        p = visible_project(pj); inv = mgr_data()
+        by, _ = mgr.link(inv, [p["ProjectNo"]]); rows = by.get(p["ProjectNo"], [])
+        return jsonify(projectNo=p["ProjectNo"], totals=mgr.totals(rows), invoices=rows)
+
+    @app.get("/api/manager/unlinked")
+    @need("Reports.ProjectFinancial")
+    def manager_unlinked():
+        inv = mgr_data()
+        nos = [r[0] for r in conn().execute("SELECT ProjectNo FROM Projects")]
+        _, un = mgr.link(inv, nos); return jsonify(invoices=un)
+
     # ---------- edit / status ----------
     PROJECT_STATUSES = ("Active", "On Hold", "Completed", "Closed")
 

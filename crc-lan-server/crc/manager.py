@@ -1,0 +1,75 @@
+"""Read-only link to Manager.io (Server Edition API v2). Nothing is ever written to Manager.
+Auth: X-API-KEY header. Lists come back as {"salesInvoices":[...], "totalRecords":n, ...}."""
+import json, re, time, urllib.error, urllib.parse, urllib.request
+
+PNO = re.compile(r"(?<!\d)(\d{2}-\d{4})(?!\d)")
+FIELDS = ["IssueDate", "Reference", "Customer", "Description", "Project", "InvoiceAmount", "BalanceDue", "Status"]
+
+class ManagerError(Exception): pass
+
+def money(v):
+    if isinstance(v, dict): v = v.get("value")
+    try: return float(v or 0)
+    except (TypeError, ValueError): return 0.0
+
+def text(v):
+    if isinstance(v, dict): v = v.get("name") or v.get("code") or ""
+    return (v or "").strip() if isinstance(v, str) else ""
+
+def clean_base(url):
+    u = (url or "").strip().rstrip("/")
+    p = urllib.parse.urlparse(u)
+    if p.scheme not in ("http", "https") or not p.netloc: raise ManagerError("Address must start with http:// or https://")
+    if not u.endswith("/api2"): u += "/api2"
+    return u
+
+def _get(base, key, path, params, timeout=10):
+    q = urllib.parse.urlencode(params, doseq=True)
+    req = urllib.request.Request(f"{base}{path}?{q}", headers={"X-API-KEY": key, "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r: return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise ManagerError("Manager rejected the access token (check the token)." if e.code in (401, 403) else f"Manager returned error {e.code}.")
+    except (urllib.error.URLError, TimeoutError, OSError):
+        raise ManagerError("Cannot reach Manager. Check that Manager Server is running and the address is right.")
+    except ValueError:
+        raise ManagerError("Manager sent a reply this app could not read.")
+
+def fetch_all(base, key, path, listkey, fields=None, page=100, limit=5000):
+    out, skip = [], 0
+    while True:
+        params = [("skip", skip), ("pageSize", page)] + [("fields", f) for f in (fields or [])]
+        d = _get(base, key, path, params)
+        rows = d.get(listkey) or []
+        out += rows; skip += page
+        if not rows or skip >= int(d.get("totalRecords") or 0) or len(out) >= limit: return out
+
+def link(invoices, project_nos):
+    """-> (by_project {no: [invoice]}, unlinked [invoice]). Order: Manager Project field, then a YY-NNNN in Description/Reference."""
+    known = set(project_nos); by, un = {}, []
+    for i in invoices:
+        row = {"reference": i.get("reference"), "customer": text(i.get("customer")), "description": text(i.get("description")),
+               "issueDate": i.get("issueDate"), "status": text(i.get("status")), "invoiced": money(i.get("invoiceAmount")), "due": money(i.get("balanceDue"))}
+        no, how = None, None
+        pj = text(i.get("project"))
+        for cand in PNO.findall(pj):
+            if cand in known: no, how = cand, "Manager project"; break
+        if not no and pj in known: no, how = pj, "Manager project"
+        if not no:
+            for cand in PNO.findall(f"{row['description']} {text(i.get('reference'))}"):
+                if cand in known: no, how = cand, "Description"; break
+        row["matchedBy"] = how
+        if no: by.setdefault(no, []).append(row)
+        else: un.append(row)
+    return by, un
+
+def totals(rows):
+    inv = round(sum(r["invoiced"] for r in rows), 2); due = round(sum(r["due"] for r in rows), 2)
+    return {"invoiced": inv, "paid": round(inv - due, 2), "due": due, "count": len(rows)}
+
+_cache = {}
+def invoices(base, key, ttl=60):
+    hit = _cache.get((base, key))
+    if hit and time.time() - hit[0] < ttl: return hit[1]
+    rows = fetch_all(base, key, "/sales-invoices", "salesInvoices", FIELDS)
+    _cache[(base, key)] = (time.time(), rows); return rows
