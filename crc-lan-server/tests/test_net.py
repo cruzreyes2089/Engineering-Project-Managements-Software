@@ -806,3 +806,24 @@ def test_restore_onto_new_host_and_reissue_cert(env, monkeypatch):
     assert "NEW-PC" in hosts and (homeB / "certs" / "ca.crt").read_bytes() == ca_before and (homeB / "certs" / "server.crt").read_bytes() != server_before
     names = x509.load_pem_x509_certificate((homeB / "certs" / "server.crt").read_bytes()).extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
     assert "NEW-PC" in names
+
+
+def test_home_dashboard_and_expense_review(env):
+    from datetime import date as D
+    adm, cid = setup(env)
+    d = adm.get("/api/dashboard").get_json()
+    assert d["activeProjects"] == 0 and d["expensesToReview"] == 0 and d["proposalsWaiting"] == []
+    pid = prop(adm, cid).get_json()["ProposalID"]
+    assert adm.get("/api/dashboard").get_json()["proposalsDraft"] == 1
+    adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True, "answers": CL_OK})
+    assert adm.post(f"/api/proposals/{pid}/issue", {"ValidUntil": "2026-12-05"}).status_code == 200
+    d = adm.get("/api/dashboard").get_json()
+    assert [x["ProposalNo"] for x in d["proposalsWaiting"]] == ["26-0001"] and d["proposalsExpiringSoon"] == 1 and d["proposalsWaiting"][0]["DaysWaiting"] == 0
+    env.clock.d = D(2026, 12, 6); adm.get("/api/proposals")           # listing runs the automatic expiry
+    d = adm.get("/api/dashboard").get_json(); assert d["proposalsExpired"] == 1 and d["proposalsWaiting"] == []
+    r = adm.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}); assert r.status_code == 201
+    eid = r.get_json()["ExpenseID"]
+    assert adm.get("/api/dashboard").get_json()["expensesToReview"] == 1
+    assert adm.post(f"/api/expenses/{eid}/review").status_code == 200 and adm.post("/api/expenses/9999/review").status_code == 404
+    assert adm.get("/api/dashboard").get_json()["expensesToReview"] == 0
+    row = [x for x in adm.get("/api/expenses").get_json() if x["ExpenseID"] == eid][0]; assert row["FinancialReviewed"] == 1

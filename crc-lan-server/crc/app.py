@@ -469,7 +469,7 @@ def create_app(data_dir, today=None):
             else:
                 r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ProposalValidDays'").fetchone()
                 vu = (business_today() + timedelta(days=int(r[0]) if r and str(r[0]).isdigit() else 30)).isoformat()
-            transition(pid, ["Draft", "Expired"], "Issued", {"IssueDate": utcnow()[:10], "SentBy": g.user["name"], "ValidUntil": vu})
+            transition(pid, ["Draft", "Expired"], "Issued", {"IssueDate": business_today().isoformat(), "SentBy": g.user["name"], "ValidUntil": vu})
         return jsonify(ok=True)
 
     @app.post("/api/proposals/<int:pid>/close")
@@ -480,7 +480,7 @@ def create_app(data_dir, today=None):
         with Tx():
             p = get_prop(pid)
             if p["Status"] == "Accepted" or p["ProjectID"]: raise ApiError(409, "An accepted proposal may already govern a project. Use project status instead.")
-            transition(pid, ["Draft", "Issued", "Expired"], "Closed", {"ClosedDate": utcnow()[:10], "ClosedBy": g.user["name"], "ClosedReason": reason}, reason)
+            transition(pid, ["Draft", "Issued", "Expired"], "Closed", {"ClosedDate": business_today().isoformat(), "ClosedBy": g.user["name"], "ClosedReason": reason}, reason)
             audit("Close", "Proposals", pid, reason)
         return jsonify(ok=True)
 
@@ -1223,6 +1223,15 @@ def create_app(data_dir, today=None):
         return jsonify(ok=True)
 
     # ---------- expenses ----------
+    @app.post("/api/expenses/<int:eid>/review")
+    @need("Expenses.Admin")
+    def expense_review(eid):
+        with Tx():
+            if not conn().execute("UPDATE Expenses SET FinancialReviewed=1,FinancialReviewedByUserID=?,FinancialReviewDate=? WHERE ExpenseID=?", (g.user["id"], utcnow()[:10], eid)).rowcount:
+                raise ApiError(404, "Not found.")
+            audit("Review", "Expenses", eid, "reviewed")
+        return jsonify(ok=True)
+
     @app.get("/api/expenses")
     @need("Expenses.View")
     def expenses():
@@ -1470,6 +1479,22 @@ def create_app(data_dir, today=None):
             out["pendingTime"] = c.execute("SELECT COUNT(*) FROM TimeEntries WHERE ApprovalStatus='Pending'").fetchone()[0]
         if "Proposals.View" in u["perms"]:
             out["openProposals"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status IN ('Draft','Issued')").fetchone()[0]
+        if "Proposals.View" in u["perms"]:
+            today = business_today(); soon = (today + timedelta(days=7)).isoformat()
+            out["proposalsWaiting"] = [dict(r) | {"DaysWaiting": (today - date.fromisoformat(r["IssueDate"])).days if r["IssueDate"] else None} for r in c.execute(
+                """SELECT p.ProposalNo,COALESCE(NULLIF(cl.CompanyName,''),cl.LastName) ClientName,p.ProjectSummary,p.IssueDate,p.ValidUntil FROM Proposals p
+                   LEFT JOIN Clients cl ON cl.ClientID=p.ClientID WHERE p.Status='Issued' ORDER BY p.IssueDate LIMIT 15""")]
+            out["proposalsExpiringSoon"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status='Issued' AND ValidUntil<=?", (soon,)).fetchone()[0]
+            out["proposalsExpired"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status='Expired'").fetchone()[0]
+            out["proposalsDraft"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status='Draft'").fetchone()[0]
+        if "Projects.View" in u["perms"]:
+            if sees_all_projects(u): out["activeProjects"] = c.execute("SELECT COUNT(*) FROM Projects WHERE Status='Active'").fetchone()[0]
+            else:
+                on = business_today().isoformat(); mine = """EXISTS(SELECT 1 FROM ProjectAssignments a WHERE a.ProjectID=p.ProjectID AND a.EmployeeID=?
+                    AND (a.AssignmentStart IS NULL OR a.AssignmentStart<=?) AND (a.AssignmentEnd IS NULL OR a.AssignmentEnd>=?))"""
+                cond = mine if visibility_mode() != "All" else f"(p.Restricted=0 OR {mine})"
+                out["activeProjects"] = c.execute(f"SELECT COUNT(*) FROM Projects p WHERE p.Status='Active' AND {cond}", (u["emp"], on, on)).fetchone()[0]
+        if "Expenses.Admin" in u["perms"]: out["expensesToReview"] = c.execute("SELECT COUNT(*) FROM Expenses WHERE COALESCE(FinancialReviewed,0)=0").fetchone()[0]
         if "Users.Admin" in u["perms"]: out["backupWarning"] = backups.stale(c, app.config["DATA_DIR"])
         out["myPendingHours"] = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND ApprovalStatus='Pending'", (u["emp"],)).fetchone()[0]
         out["licenseAlerts"] = []
