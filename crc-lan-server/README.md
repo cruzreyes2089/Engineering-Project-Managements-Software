@@ -89,3 +89,8 @@ It installs the certificate, saves the share login in Credential Manager and ena
 - Clients: **Edit** changes company, name, contact details, address, status, notes. **Contacts** lists, adds, edits, removes people and sets the primary contact (a contact on an active project cannot be removed).
 - Proposals: **Conflict** opens a checklist (default 4 statements, editable by an administrator on the Staff screen). All boxes must be ticked to clear; HOLD needs a note. The result, who and when are stored. Editing client, title, address, owner or designer after clearance resets it to re-screen.
 - All questions use in-page boxes (no browser pop-ups).
+
+
+## Automatic backups
+Staff > Backups (administrators): set a backup folder on **another drive or PC**, an optional second copy, how many to keep, the hour, and a passphrase (12+ characters, cannot be recovered - write it down). The host then makes an encrypted backup every night (catches up if the PC was off) containing the database, all project files, and the certificates/config. **Back up now** runs one immediately. Home shows a red warning to administrators when no backup is set up or the last good one is 2+ days old.
+Restore: install the program on the new PC, then `crc-server.exe verify-backup <file.crcbak> --workdir <empty folder>`; copy `crc.db` to `C:\ProgramData\CRC\data`, the `certs` folder and `config.json` to `C:\ProgramData\CRC`, and the Projects/Administration folders back to their paths.

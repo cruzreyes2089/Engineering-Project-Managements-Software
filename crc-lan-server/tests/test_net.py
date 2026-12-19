@@ -675,3 +675,25 @@ def test_old_database_is_upgraded_on_start(env):
     assert "ConflictAnswers" in cols
     assert "Miles" in [r[1] for r in sqlite3.connect(env.data / "crc.db").execute("PRAGMA table_info(Expenses)")]
     assert sqlite3.connect(env.data / "crc.db").execute("SELECT SettingValue FROM Settings WHERE SettingName='RequireConflict'").fetchone()[0] == "1"
+
+
+def test_backup_config_run_prune_and_warning(env):
+    adm, cid = setup(env)
+    assert "not set up" in adm.get("/api/dashboard").get_json()["backupWarning"]
+    d = env.tmp / "bk"; d2 = env.tmp / "bk2"
+    assert adm.post("/api/backup/config", {"dir": str(d)}).status_code == 400                      # passphrase required
+    assert adm.post("/api/backup/config", {"dir": "relative", "passphrase": "x" * 12}).status_code == 400
+    assert adm.post("/api/backup/config", {"dir": str(d), "dir2": str(d2), "keep": 2, "hour": 3, "passphrase": "correct horse battery"}).status_code == 200
+    assert adm.post("/api/backup/run").status_code == 200
+    names = set()
+    import time
+    for _ in range(3):
+        time.sleep(1.1); names.add(adm.post("/api/backup/run").get_json()["file"])
+    assert len(list(d.glob("backup-*.crcbak"))) == 2 and len(list(d2.glob("backup-*.crcbak"))) == 2   # pruned to keep=2, second copy kept
+    st = adm.get("/api/backup").get_json(); assert st["lastOK"] and not st["lastError"] and st["hasPassphrase"]
+    assert adm.get("/api/dashboard").get_json()["backupWarning"] == ""
+    f = sorted(d.glob("backup-*.crcbak"))[-1]
+    from crc import cli as c2
+    import os; os.environ["CRC_BACKUP_PASSPHRASE"] = "correct horse battery"
+    pr, info = c2.verify_backup(__import__("crc.security", fromlist=["x"]).unpack_encrypted(f, env.tmp / "restore", "correct horse battery")); assert not pr
+    assert "password" not in (adm.get("/api/backup").get_data(as_text=True)).lower().replace("haspassphrase", "")

@@ -5,6 +5,7 @@ from pathlib import Path
 from flask import Flask, g, jsonify, request, send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
 from . import db as dbm
+from . import backups
 from . import folders as fl
 
 class ApiError(Exception):
@@ -25,7 +26,7 @@ def create_app(data_dir, today=None):
     """data_dir: server-local directory holding crc.db. Never a network share."""
     data_dir = Path(data_dir); data_dir.mkdir(parents=True, exist_ok=True)
     app = Flask(__name__, static_folder=str(Path(__file__).parent / "static"))
-    app.config["DB_PATH"] = str(data_dir / "crc.db")
+    app.config["DB_PATH"] = str(data_dir / "crc.db"); app.config["DATA_DIR"] = str(data_dir)
     app.config["TODAY"] = today  # callable returning company business date (tests may override)
     if Path(app.config["DB_PATH"]).exists() and Path(app.config["DB_PATH"]).stat().st_size > 0:
         _c = dbm.connect(app.config["DB_PATH"])
@@ -1361,6 +1362,42 @@ def create_app(data_dir, today=None):
           FROM Projects p ORDER BY p.ProjectNo""").fetchall()
         return jsonify([dict(r) for r in rows])
 
+    @app.get("/api/backup")
+    @need("Users.Admin")
+    def bk_get(): return jsonify(**backups.status(conn(), app.config["DATA_DIR"]))
+
+    @app.post("/api/backup/config")
+    @need("Users.Admin")
+    def bk_cfg():
+        d = body(); data = app.config["DATA_DIR"]
+        folder = (d.get("dir") or "").strip(); folder2 = (d.get("dir2") or "").strip()
+        if not folder or not Path(folder).is_absolute(): raise ApiError(400, "Give the full backup folder path, for example D:\\CRC-Backups.")
+        try: keep = int(d.get("keep") or 14); hour = int(d.get("hour") if d.get("hour") not in (None, "") else 2)
+        except (TypeError, ValueError): raise ApiError(400, "Keep and hour must be numbers.")
+        if not 1 <= keep <= 90 or not 0 <= hour <= 23: raise ApiError(400, "Keep 1-90 backups; hour 0-23.")
+        pw = d.get("passphrase") or ""
+        if pw and len(pw) < 12: raise ApiError(400, "Passphrase must be at least 12 characters.")
+        if not pw and not backups.pass_file(data).exists(): raise ApiError(400, "Set a passphrase (12+ characters). Write it down: backups cannot be opened without it.")
+        for f in filter(None, (folder, folder2)):
+            try: Path(f).mkdir(parents=True, exist_ok=True); t = Path(f) / ".crc-write-test"; t.write_text("x"); t.unlink()
+            except OSError as e: raise ApiError(400, f"Cannot write to {f}: {e}")
+        if pw:
+            pf = backups.pass_file(data); pf.write_text(pw)
+            try: pf.chmod(0o600)
+            except OSError: pass
+        with Tx():
+            for k, v in (("BackupDir", folder), ("BackupDir2", folder2), ("BackupKeep", keep), ("BackupHour", hour)): backups._set(conn(), k, v)
+            audit("Setting", "Settings", "Backup", f"dir={folder} keep={keep} hour={hour}")
+        return jsonify(ok=True)
+
+    @app.post("/api/backup/run")
+    @need("Users.Admin")
+    def bk_run():
+        try: name = backups.run_backup(app.config["DATA_DIR"])
+        except RuntimeError as e: raise ApiError(400, str(e))
+        except OSError as e: raise ApiError(500, f"Backup failed: {e}")
+        audit("Backup", "Settings", "Backup", name); return jsonify(ok=True, file=name)
+
     @app.get("/api/dashboard")
     def dashboard():
         u = current(); g.user = u; c = conn()
@@ -1369,6 +1406,7 @@ def create_app(data_dir, today=None):
             out["pendingTime"] = c.execute("SELECT COUNT(*) FROM TimeEntries WHERE ApprovalStatus='Pending'").fetchone()[0]
         if "Proposals.View" in u["perms"]:
             out["openProposals"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status IN ('Draft','Issued')").fetchone()[0]
+        if "Users.Admin" in u["perms"]: out["backupWarning"] = backups.stale(c, app.config["DATA_DIR"])
         out["myPendingHours"] = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND ApprovalStatus='Pending'", (u["emp"],)).fetchone()[0]
         out["licenseAlerts"] = []
         if "LicenseAlerts.View" in u["perms"]:

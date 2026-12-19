@@ -35,7 +35,7 @@ def init_company(data_dir, name, root, admin_user, admin_password, tz="America/L
     c.execute("COMMIT")
     return path
 
-def backup(data_dir, dest, include_files=True, passphrase=None):
+def backup(data_dir, dest, include_files=True, passphrase=None, extras=None):
     """Consistent DB snapshot (SQLite online backup) + separate copy of Projects/Administration with sha256 manifest."""
     data_dir, dest = Path(data_dir), Path(dest)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S"); out = dest / f"backup-{stamp}"
@@ -50,6 +50,10 @@ def backup(data_dir, dest, include_files=True, passphrase=None):
             if Path(root).exists(): shutil.copytree(root, tgt)
             for p in sorted(tgt.rglob("*")):
                 if p.is_file(): manifest["files"][f"{label}/{p.relative_to(tgt).as_posix()}"] = hashlib.sha256(p.read_bytes()).hexdigest()
+    for label, p in (extras or {}).items():      # certificates and config, so a rebuilt host keeps the same trust
+        p = Path(p)
+        if p.is_dir(): shutil.copytree(p, out / label)
+        elif p.is_file(): shutil.copy2(p, out / label)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
     if passphrase:
         enc = dest / f"backup-{stamp}.crcbak"; sec.pack_encrypted(out, enc, passphrase); return enc
@@ -89,7 +93,8 @@ def main(argv=None):
         from cheroot.wsgi import Server
         from cheroot.ssl.builtin import BuiltinSSLAdapter
         from .app import create_app
-        srv = Server((n.host, n.port), create_app(n.data), numthreads=8)
+        from .backups import start_scheduler
+        srv = Server((n.host, n.port), create_app(n.data), numthreads=8); start_scheduler(n.data)
         if n.certs:
             ad = BuiltinSSLAdapter(str(Path(n.certs) / "server.crt"), str(Path(n.certs) / "server.key")); ad.context = sec.ssl_context(n.certs); srv.ssl_adapter = ad
         elif not n.insecure_dev: sys.exit("Refusing to start without TLS. Run 'make-cert' then pass --certs (or --insecure-dev for local testing).")
