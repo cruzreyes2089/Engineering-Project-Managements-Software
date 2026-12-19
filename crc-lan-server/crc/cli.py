@@ -13,9 +13,10 @@ def init_company(data_dir, name, root, admin_user, admin_password, tz="America/L
         has = c0.execute("SELECT name FROM sqlite_master WHERE name='Company'").fetchone()
         if has and c0.execute("SELECT 1 FROM Company").fetchone():
             raise SystemExit("A company already exists in this data directory. Refusing to create another.")
+    root = Path(root); prod, adm = root / "Projects", root / "Administration"
+    check_roots(prod, adm)
     c = dbm.connect(path)
     dbm.create_schema(c); dbm.seed_lookups(c)
-    root = Path(root); prod, adm = root / "Projects", root / "Administration"
     prod.mkdir(parents=True, exist_ok=True); adm.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     c.execute("BEGIN IMMEDIATE")
@@ -34,6 +35,12 @@ def init_company(data_dir, name, root, admin_user, admin_password, tz="America/L
         c.execute("INSERT OR REPLACE INTO CRCBackendInfo VALUES(?,?)", (k, v))
     c.execute("COMMIT")
     return path
+
+def check_roots(prod, restricted):
+    """Production and Restricted storage roots must be different folders and not nested in each other."""
+    a, b = Path(prod).resolve(), Path(restricted).resolve()
+    if a == b: raise SystemExit("Production and Restricted folders must be different.")
+    if a in b.parents or b in a.parents: raise SystemExit("Production and Restricted folders must not be inside one another.")
 
 def backup(data_dir, dest, include_files=True, passphrase=None, extras=None):
     """Consistent DB snapshot (SQLite online backup) + separate copy of Projects/Administration with sha256 manifest."""

@@ -709,3 +709,62 @@ def test_backup_permission_error_is_explained(env, monkeypatch):
     r = adm.post("/api/backup/run"); assert r.status_code == 400
     assert "icacls" in r.get_json()["error"] and "Projects" in r.get_json()["error"]
     assert "icacls" in adm.get("/api/backup").get_json()["lastError"]
+
+
+def test_access_gap_rules(env):
+    from datetime import date as D
+    adm, cid = setup(env)
+    base = {"ClientID": cid, "ProjectSummary": "Wall", "ProjectLocationText": "9 Oak St"}
+    assert adm.post("/api/proposals", {**base, "FeeType": "NTE", "Fee": 0, "HourlyRate": 150}).status_code == 400      # cap required
+    assert adm.post("/api/proposals", {**base, "FeeType": "NTE", "Fee": 5000}).status_code == 400                      # rate required
+    assert adm.post("/api/proposals", {**base, "FeeType": "Bogus", "Fee": 5}).status_code == 400
+    nte = adm.post("/api/proposals", {**base, "FeeType": "NTE", "Fee": 5000, "HourlyRate": 150}); assert nte.status_code == 201
+    pid = nte.get_json()["ProposalID"]
+    row = [x for x in adm.get("/api/proposals").get_json() if x["ProposalID"] == pid][0]; assert row["FeeType"] == "NTE" and row["HourlyRate"] == 150
+    # reject needs a reason
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True, "answers": CL_OK}).status_code == 200
+    assert adm.post(f"/api/proposals/{pid}/reject", {}).status_code == 400
+    # valid-until, automatic expiry, re-issue, admin close
+    assert adm.post(f"/api/proposals/{pid}/issue", {"ValidUntil": "2026-11-01"}).status_code == 400                      # in the past
+    assert adm.post(f"/api/proposals/{pid}/issue", {"ValidUntil": "2026-12-05"}).status_code == 200
+    env.clock.d = D(2026, 12, 6)
+    row = [x for x in adm.get("/api/proposals").get_json() if x["ProposalID"] == pid][0]
+    assert row["Status"] == "Expired" and row["ExpiredDate"] == "2026-12-06"
+    assert adm.post(f"/api/proposals/{pid}/accept").status_code == 409                                                  # expired cannot be accepted
+    assert adm.post(f"/api/proposals/{pid}/issue", {"ValidUntil": "2026-12-20"}).status_code == 200                       # re-issue
+    row = [x for x in adm.get("/api/proposals").get_json() if x["ProposalID"] == pid][0]; assert row["Status"] == "Issued" and row["ValidUntil"] == "2026-12-20"
+    p2 = prop(adm, cid, "2 Oak St").get_json()["ProposalID"]
+    assert adm.post(f"/api/proposals/{p2}/close", {}).status_code == 400
+    assert adm.post(f"/api/proposals/{p2}/close", {"reason": "client went elsewhere"}).status_code == 200
+    r2 = [x for x in adm.get("/api/proposals").get_json() if x["ProposalID"] == p2][0]; assert r2["Status"] == "Closed" and r2["ClosedReason"]
+    assert adm.post(f"/api/proposals/{p2}/accept").status_code == 409
+    # accepted proposal cannot be closed; NTE carries to the project and reports cap use
+    assert adm.post(f"/api/proposals/{pid}/accept").status_code in (200, 201)
+    assert adm.post(f"/api/proposals/{pid}/close", {"reason": "x"}).status_code == 409
+    pj = [x for x in adm.get("/api/projects").get_json() if x["FeeType"] == "NTE"][0]
+    assert pj["ContractAmount"] == 5000 and pj["HourlyRate"] == 150 and pj["CapUsed"] == 0
+    # storage roots
+    import pytest
+    from crc import cli as c4
+    with pytest.raises(SystemExit): c4.check_roots(env.tmp / "a", env.tmp / "a")
+    with pytest.raises(SystemExit): c4.check_roots(env.tmp / "a", env.tmp / "a" / "b")
+    c4.check_roots(env.tmp / "a", env.tmp / "b")
+
+
+def test_reopen_approved_week(env):
+    adm, cid = setup(env)
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    assert adm.upload("26-0001", "Signed Contract", "agreement.pdf").status_code == 201
+    assert adm.post("/api/projects/1/authorize").status_code == 200
+    me = adm.get("/api/me").get_json(); emp = me.get("employeeId") or me.get("emp")
+    adm.post("/api/projects/1/assignments", {"EmployeeID": emp, "AssignmentStart": "2026-12-01"})
+    assert adm.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-02", "Hours": 2}).status_code == 201
+    assert adm.post("/api/timesheet/submit", {"week": "2026-12-02"}).status_code == 200
+    assert adm.post("/api/timesheet/decision", {"week": "2026-12-02", "employee": emp, "decision": "Approved"}).status_code == 200
+    assert len(adm.get("/api/timesheet/approved").get_json()) == 1
+    assert adm.post("/api/timesheet/reopen", {"week": "2026-12-02", "employee": emp}).status_code == 400              # reason required
+    assert adm.post("/api/timesheet/reopen", {"week": "2026-12-02", "employee": emp, "notes": "wrong project"}).status_code == 200
+    assert adm.post("/api/timesheet/reopen", {"week": "2026-12-02", "employee": emp, "notes": "again"}).status_code == 409   # no longer approved
+    e = adm.get("/api/time").get_json()
+    assert [x["ApprovalStatus"] for x in e if x["WorkDate"] == "2026-12-02"] == ["Draft"]
+    assert adm.post("/api/timesheet/submit", {"week": "2026-12-02"}).status_code == 200                               # employee can resubmit

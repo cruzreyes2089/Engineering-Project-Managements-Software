@@ -21,6 +21,7 @@ def fmt_phone(p):
 IDLE_MINUTES = 30
 MAX_FAILS, LOCK_MINUTES = 5, 15
 MIN_PASSWORD = 12
+FEE_TYPES = ("Fixed", "T&M", "NTE")
 
 def create_app(data_dir, today=None):
     """data_dir: server-local directory holding crc.db. Never a network share."""
@@ -330,9 +331,20 @@ def create_app(data_dir, today=None):
             (number, str(ap) if ap else None, str(pp) if pp else None, st, det, utcnow()))
         return st, det
 
+    def expire_proposals():
+        today = business_today().isoformat()
+        ids = [r[0] for r in conn().execute("SELECT ProposalID FROM Proposals WHERE Status='Issued' AND ValidUntil IS NOT NULL AND ValidUntil<?", (today,)).fetchall()]
+        if not ids: return
+        with Tx():
+            for pid in ids:
+                if conn().execute("UPDATE Proposals SET Status='Expired',ExpiredDate=?,RowVersion=COALESCE(RowVersion,1)+1 WHERE ProposalID=? AND Status='Issued'", (today, pid)).rowcount:
+                    conn().execute("INSERT INTO ProposalStatusAudit(ProposalID,ChangedAt,IsAutomatic,OldStatus,NewStatus,ChangedBy,Reason) VALUES(?,?,?,?,?,?,?)",
+                                   (pid, utcnow(), 1, "Issued", "Expired", "system", "Valid-until date passed"))
+
     @app.get("/api/proposals")
     @need("Proposals.View")
     def proposals():
+        expire_proposals()
         rows = conn().execute("""SELECT p.*,COALESCE(NULLIF(c.CompanyName,''),c.LastName) ClientName FROM Proposals p
             LEFT JOIN Clients c ON c.ClientID=p.ClientID ORDER BY p.ProposalNo DESC""").fetchall()
         return jsonify([dict(r) for r in rows])
@@ -342,12 +354,13 @@ def create_app(data_dir, today=None):
     def proposal_create():
         d = body(); req(d, "ClientID", "ProjectSummary", "ProjectLocationText")
         ft = d.get("FeeType", "Fixed")
-        if ft not in ("Fixed", "T&M"): raise ApiError(400, "FeeType must be Fixed or T&M.")
+        if ft not in FEE_TYPES: raise ApiError(400, "FeeType must be Fixed, T&M or NTE (not-to-exceed).")
         try: fee = float(d.get("Fee") or 0); rate = float(d["HourlyRate"]) if d.get("HourlyRate") not in (None, "") else None
         except ValueError: raise ApiError(400, "Fee and hourly rate must be numbers.")
         if fee < 0 or (rate is not None and rate <= 0): raise ApiError(400, "Fee cannot be negative; rate must be positive.")
         if ft == "Fixed" and fee <= 0: raise ApiError(400, "Enter the fixed fee.")
-        if ft == "T&M" and rate is None:
+        if ft == "NTE" and fee <= 0: raise ApiError(400, "Enter the not-to-exceed cap.")
+        if ft in ("T&M", "NTE") and rate is None:
             r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='DefaultTMRate'").fetchone()
             rate = float(r[0]) if r and r[0] else None
             if rate is None: raise ApiError(400, "Enter the T&M hourly rate (or set a default rate in settings).")
@@ -358,7 +371,7 @@ def create_app(data_dir, today=None):
             cur = conn().execute("""INSERT INTO Proposals(ProposalNo,ClientID,ProposalDate,Fee,Status,Notes,ProjectSummary,ProjectLocationText,
                PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                (no, d["ClientID"], today.isoformat(), fee, "Draft", d.get("Notes"), d["ProjectSummary"], d["ProjectLocationText"],
-                d.get("PropertyOwnerName"), d.get("DesignCompanyName"), g.user["id"], utcnow(), ft, rate if ft == "T&M" else None))
+                d.get("PropertyOwnerName"), d.get("DesignCompanyName"), g.user["id"], utcnow(), ft, rate if ft in ("T&M", "NTE") else None))
             conn().execute("INSERT INTO ProposalStatusAudit(ProposalID,ChangedAt,IsAutomatic,NewStatus,ChangedBy,Reason) VALUES(?,?,?,?,?,?)",
                            (cur.lastrowid, utcnow(), 0, "Draft", g.user["name"], "Created"))
             conn().execute("INSERT INTO EngagementFolders VALUES(?,?,?,?,?,?)", (no, None, None, "Pending", None, utcnow()))
@@ -448,13 +461,34 @@ def create_app(data_dir, today=None):
         with Tx():
             p = get_prop(pid)
             if conflict_required() and p["ConflictCleared"] != 1: raise ApiError(409, "Complete the conflict screen (clear) before issuing.")
-            transition(pid, ["Draft"], "Issued", {"IssueDate": utcnow()[:10], "SentBy": g.user["name"]})
+            vu = (body().get("ValidUntil") or "").strip()
+            if vu:
+                try: vud = date.fromisoformat(vu)
+                except ValueError: raise ApiError(400, "Valid until must be a date (YYYY-MM-DD).")
+                if vud < business_today(): raise ApiError(400, "Valid until cannot be in the past.")
+            else:
+                r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ProposalValidDays'").fetchone()
+                vu = (business_today() + timedelta(days=int(r[0]) if r and str(r[0]).isdigit() else 30)).isoformat()
+            transition(pid, ["Draft", "Expired"], "Issued", {"IssueDate": utcnow()[:10], "SentBy": g.user["name"], "ValidUntil": vu})
+        return jsonify(ok=True)
+
+    @app.post("/api/proposals/<int:pid>/close")
+    @need("Users.Admin")
+    def proposal_close(pid):
+        reason = (body().get("reason") or "").strip()
+        if not reason: raise ApiError(400, "A reason is required to close a proposal.")
+        with Tx():
+            p = get_prop(pid)
+            if p["Status"] == "Accepted" or p["ProjectID"]: raise ApiError(409, "An accepted proposal may already govern a project. Use project status instead.")
+            transition(pid, ["Draft", "Issued", "Expired"], "Closed", {"ClosedDate": utcnow()[:10], "ClosedBy": g.user["name"], "ClosedReason": reason}, reason)
+            audit("Close", "Proposals", pid, reason)
         return jsonify(ok=True)
 
     @app.post("/api/proposals/<int:pid>/reject")
     @need("Proposals.Edit")
     def reject(pid):
         d = body()
+        if not (d.get("reason") or "").strip(): raise ApiError(400, "A reason is required to reject a proposal.")
         with Tx():
             get_prop(pid)
             transition(pid, ["Draft", "Issued"], "Rejected", {"RejectedDate": utcnow()[:10], "RejectedBy": g.user["name"], "RejectedReason": d.get("reason")}, d.get("reason"))
@@ -517,7 +551,9 @@ def create_app(data_dir, today=None):
     def projects():
         u = g.user
         base = """SELECT p.ProjectID,p.ProjectNo,p.ProjectName,p.ProjectAddress,p.Status,p.ClientID,p.FolderStatus,p.WorkAuthorized,
-                  p.ContractAmount,p.FeeType,p.Restricted FROM Projects p"""
+                  p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,
+                  CASE WHEN p.FeeType='NTE' AND p.ContractAmount>0 AND p.HourlyRate>0 THEN ROUND(100.0*p.HourlyRate*(SELECT COALESCE(SUM(t.Hours),0) FROM TimeEntries t
+                       WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus IN ('Draft','Pending','Approved'))/p.ContractAmount,0) END CapUsed FROM Projects p"""
         if sees_all_projects(u): rows = conn().execute(base + " ORDER BY p.ProjectNo DESC").fetchall()
         elif visibility_mode() == "All":
             rows = conn().execute(base + """ WHERE p.Restricted=0 OR EXISTS(SELECT 1 FROM ProjectAssignments a WHERE a.ProjectID=p.ProjectID AND a.EmployeeID=?
@@ -929,6 +965,33 @@ def create_app(data_dir, today=None):
             audit(dec + "Week", "TimeEntries", emp, mon.isoformat())
         return jsonify(ok=True)
 
+    @app.get("/api/timesheet/approved")
+    @need("TimeApproval.Edit")
+    def ts_approved():
+        rows = conn().execute("""SELECT w.WeekStart,w.EmployeeID,e.LastName||', '||e.FirstName Employee,w.DecidedAt,
+            (SELECT SUM(Hours) FROM TimeEntries t WHERE t.EmployeeID=w.EmployeeID AND t.WorkDate BETWEEN w.WeekStart AND date(w.WeekStart,'+6 day') AND t.ApprovalStatus='Approved') Hours
+            FROM WeekReviews w JOIN Employees e ON e.EmployeeID=w.EmployeeID WHERE w.Status='Approved' AND w.WeekStart>=date(?, '-56 day')
+            ORDER BY w.WeekStart DESC,e.LastName""", (business_today().isoformat(),)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/timesheet/reopen")
+    @need("TimeApproval.Edit")
+    def ts_reopen():
+        d = body(); mon, sun = week_bounds(d.get("week")); emp = int(d.get("employee") or 0); why = (d.get("notes") or "").strip()
+        if not why: raise ApiError(400, "A reason is required to reopen approved time.")
+        with Tx():
+            if emp == g.user["emp"] and not may_self_approve(): raise ApiError(403, "You cannot reopen your own approved time.")
+            wr = conn().execute("SELECT Status FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
+            if not wr or wr["Status"] != "Approved": raise ApiError(409, "Only an approved week can be reopened.")
+            ents = conn().execute("SELECT TimeEntryID FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Approved'", (emp, mon.isoformat(), sun.isoformat())).fetchall()
+            for e in ents:
+                conn().execute("UPDATE TimeEntries SET ApprovalStatus='Draft',Approved=0,ApprovedByEmployeeID=NULL,ApprovalDate=NULL,SubmittedDate=NULL,ApprovalNotes=?,Billable=0,BillingRate=NULL,RowVersion=RowVersion+1 WHERE TimeEntryID=?", (why, e["TimeEntryID"]))
+                conn().execute("INSERT INTO TimeApprovalAudit(TimeEntryID,ActionDate,ActionByUserID,ActionByEmployeeID,ActionType,PreviousStatus,NewStatus,Notes) VALUES(?,?,?,?,?,?,?,?)",
+                               (e["TimeEntryID"], utcnow(), g.user["id"], g.user["emp"], "Reopened", "Approved", "Draft", why))
+            conn().execute("UPDATE WeekReviews SET Status='Returned',DecidedByUserID=?,DecidedAt=?,Notes=? WHERE WeekStart=? AND EmployeeID=?", (g.user["id"], utcnow(), "Reopened: " + why, mon.isoformat(), emp))
+            audit("ReopenWeek", "TimeEntries", emp, mon.isoformat())
+        return jsonify(ok=True, entries=len(ents))
+
     # ---------- time off ----------
     @app.get("/api/timeoff")
     @need("TimeEntries.View")
@@ -1075,7 +1138,7 @@ def create_app(data_dir, today=None):
             for k in ("ProjectName", "ProjectAddress", "ScopeNotes"):
                 if k in d: sets.append(f"{k}=?"); vals.append((d[k] or "").strip() or None)
             if "FeeType" in d:
-                if d["FeeType"] not in ("Fixed", "T&M"): raise ApiError(400, "FeeType must be Fixed or T&M.")
+                if d["FeeType"] not in FEE_TYPES: raise ApiError(400, "FeeType must be Fixed, T&M or NTE.")
                 sets += ["FeeType=?", "BillingMethod=?"]; vals += [d["FeeType"], d["FeeType"]]
             for k in ("ContractAmount", "HourlyRate"):
                 if k in d:
@@ -1115,18 +1178,19 @@ def create_app(data_dir, today=None):
                     if k in ("ProjectSummary", "ProjectLocationText") and not v: raise ApiError(400, f"{k} is required.")
                     sets.append(f"{k}=?"); vals.append(v)
             ft = d.get("FeeType", p["FeeType"])
-            if ft not in ("Fixed", "T&M"): raise ApiError(400, "FeeType must be Fixed or T&M.")
+            if ft not in FEE_TYPES: raise ApiError(400, "FeeType must be Fixed, T&M or NTE.")
             try:
                 fee = float(d["Fee"]) if "Fee" in d and d["Fee"] not in (None, "") else (p["Fee"] or 0)
                 rate = float(d["HourlyRate"]) if d.get("HourlyRate") not in (None, "") else p["HourlyRate"]
             except ValueError: raise ApiError(400, "Fee and hourly rate must be numbers.")
             if fee < 0 or (rate is not None and rate <= 0): raise ApiError(400, "Fee cannot be negative; rate must be positive.")
             if ft == "Fixed" and fee <= 0: raise ApiError(400, "Enter the fixed fee.")
-            if ft == "T&M" and rate is None: raise ApiError(400, "Enter the T&M hourly rate.")
+            if ft == "NTE" and fee <= 0: raise ApiError(400, "Enter the not-to-exceed cap.")
+            if ft in ("T&M", "NTE") and rate is None: raise ApiError(400, "Enter the hourly rate.")
             if "ClientID" in d:
                 if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone(): raise ApiError(400, "Unknown client.")
                 sets.append("ClientID=?"); vals.append(d["ClientID"])
-            sets += ["FeeType=?", "Fee=?", "HourlyRate=?"]; vals += [ft, fee, rate if ft == "T&M" else None]
+            sets += ["FeeType=?", "Fee=?", "HourlyRate=?"]; vals += [ft, fee, rate if ft in ("T&M", "NTE") else None]
             changed = ("ClientID" in d and int(d["ClientID"]) != p["ClientID"]) or any(k in d and (d[k] or "").strip() != (p[k] or "") for k in ("ProjectSummary", "ProjectLocationText", "PropertyOwnerName", "DesignCompanyName"))
             if changed and p["ConflictCleared"] == 1:
                 sets += ["ConflictCleared=0", "ConflictNote=?"]; vals += ["Details changed after clearance - re-screen required."]
