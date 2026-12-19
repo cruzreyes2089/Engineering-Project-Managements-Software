@@ -347,7 +347,7 @@ def create_app(data_dir, today=None):
     @need("Proposals.View")
     def proposals():
         expire_proposals()
-        rows = conn().execute("""SELECT p.*,COALESCE(NULLIF(c.CompanyName,''),c.LastName) ClientName FROM Proposals p
+        rows = conn().execute("""SELECT p.*,COALESCE(NULLIF(c.CompanyName,''),c.LastName) ClientName,(SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact FROM Proposals p
             LEFT JOIN Clients c ON c.ClientID=p.ClientID ORDER BY p.ProposalNo DESC""").fetchall()
         return jsonify([dict(r) for r in rows])
 
@@ -554,6 +554,8 @@ def create_app(data_dir, today=None):
         u = g.user
         base = """SELECT p.ProjectID,p.ProjectNo,p.ProjectName,p.ProjectAddress,p.Status,p.ClientID,p.FolderStatus,p.WorkAuthorized,
                   p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,
+                  (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
+                  (SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact,
                   CASE WHEN p.FeeType='NTE' AND p.ContractAmount>0 AND p.HourlyRate>0 THEN ROUND(100.0*p.HourlyRate*(SELECT COALESCE(SUM(t.Hours),0) FROM TimeEntries t
                        WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus IN ('Draft','Pending','Approved'))/p.ContractAmount,0) END CapUsed FROM Projects p"""
         if sees_all_projects(u): rows = conn().execute(base + " ORDER BY p.ProjectNo DESC").fetchall()
@@ -1621,11 +1623,31 @@ def create_app(data_dir, today=None):
     @app.get("/api/reports/project-summary")
     @need("Reports.ProjectSummary")
     def rpt_proj():
-        rows = conn().execute("""SELECT p.ProjectNo,p.ProjectName,p.Status,
+        u = g.user; fin = "Reports.ProjectFinancial" in u["perms"]; cond, prm = project_visibility_cond(u)
+        rows = conn().execute(f"""SELECT p.ProjectNo,p.ProjectName,p.Status,p.FeeType,p.ContractAmount,p.HourlyRate,
+          (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
           COALESCE((SELECT SUM(Hours) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) ApprovedHours,
+          COALESCE((SELECT SUM(t.Hours*COALESCE(e.CostRate,0)) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) LaborCost,
+          COALESCE((SELECT SUM(Hours) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus IN ('Draft','Pending')),0) PendingHours,
           COALESCE((SELECT SUM(Amount) FROM Expenses x WHERE x.ProjectID=p.ProjectID),0) Expenses
-          FROM Projects p ORDER BY p.ProjectNo""").fetchall()
-        return jsonify([dict(r) for r in rows])
+          FROM Projects p WHERE {cond} ORDER BY p.ProjectNo DESC""", prm).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r); fee = d["ContractAmount"] or 0; rate = d["HourlyRate"] or 0; cost = d["LaborCost"] + d["Expenses"]; d["TotalCost"] = round(cost, 2)
+            if True:
+                billable = rate * (d["ApprovedHours"] + d["PendingHours"])
+                ft = d["FeeType"]
+                if ft == "Fixed": rev, used = fee, (100.0 * cost / fee if fee else None)
+                elif ft == "NTE": rev, used = min(billable, fee) if fee else billable, (100.0 * billable / fee if fee else None)
+                else: rev, used = billable, None
+                d["Revenue"] = round(rev, 2); d["Margin"] = round(rev - cost, 2); d["BudgetUsedPct"] = None if used is None else round(used, 0)
+                d["Budget"] = "n/a" if used is None else ("Over budget" if used > 100 else "Near limit" if used >= 80 else "Within budget")
+                if ft == "Fixed" and rev - cost < 0: d["Budget"] = "Over budget"
+            if not fin:
+                for k in ("LaborCost", "TotalCost", "Revenue", "Margin", "ContractAmount", "HourlyRate"): d.pop(k, None)
+            out.append(d)
+        return jsonify(rows=out, financial=fin,
+                       note="Management estimate, not accounting. Cost = approved hours x cost rate + expenses. Fixed: budget used = cost / fee. NTE: cap used = hours x rate / cap. T&M: revenue = hours x rate.")
 
     @app.get("/api/backup")
     @need("Users.Admin")

@@ -864,3 +864,14 @@ def test_tasks_leave_audit_search_profit(env):
     s = adm.get("/api/search?q=" + "Smith").get_json(); assert set(s) == {"clients", "projects", "proposals"}
     assert adm.get("/api/search?q=a").get_json() == {"clients": [], "projects": [], "proposals": []}
     assert adm.post("/api/tasks/999/complete").status_code == 404
+
+
+def test_project_summary_budget_and_client(env):
+    adm, cid = setup(env)
+    p = prop(adm, cid, fee=1000).get_json() if "fee" in prop.__code__.co_varnames else prop(adm, cid).get_json()
+    issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    s = adm.get("/api/reports/project-summary").get_json()
+    assert s["financial"] and s["rows"][0]["ClientName"] == "Acme" and s["rows"][0]["Budget"] in ("Within budget", "n/a", "Over budget")
+    assert adm.get("/api/projects").get_json()[0]["ClientName"] == "Acme"
+    adm.post(f"/api/clients/{cid}/contacts", {"LastName": "Lee", "Phone": "8055551234", "IsPrimary": 1})
+    assert "Lee" in adm.get("/api/projects").get_json()[0]["ClientContact"] and "Lee" in adm.get("/api/proposals").get_json()[0]["ClientContact"]
