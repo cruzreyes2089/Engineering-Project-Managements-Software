@@ -11,7 +11,7 @@ async function boot(){const info=await fetch('/api/info').then(r=>r.json()).catc
  if(!info){$('#app').innerHTML='<main><div class=card><b class=bad>Cannot reach the CRC server.</b> Check your network connection or contact the administrator.</div></main>';return}
  if(!info.initialized){$('#app').innerHTML='<main><div class=card><b>This server has no company yet.</b> The owner must create it on the host computer. Workstations cannot create a company.</div></main>';return}
  if(!T){loginView(info.company.Name);return}
- try{ME=await api('GET','/me')}catch(e){return}shell()}
+ try{ME=await api('GET','/me')}catch(e){return}shell((()=>{try{const t=sessionStorage.getItem('tab');return TABS.some(x=>x[0]==t&&x[1]())?t:'Home'}catch(e){return 'Home'}})())}
 function loginView(co){$('#app').innerHTML=`<main style="max-width:360px"><div class=card><h2>${esc(co)}</h2>
 <label>User name<input id=u autofocus></label><label>Password<input id=p type=password></label><label class=chk><input type=checkbox id=sp> Show password</label><p><button class=p id=go>Sign in</button></p></div></main>`;
  $('#sp').onchange=()=>{$('#p').type=$('#sp').checked?'text':'password'};
@@ -25,9 +25,9 @@ function csvDownload(name,hdr,rows){const q=v=>'"'+String(v??'').replace(/"/g,'"
 const TABS=[['Home',()=>true,home],['Clients',()=>can('Clients.View'),clients],['Proposals',()=>can('Proposals.View'),proposals],['Projects',()=>can('Projects.View'),projects],
 ['Time',()=>can('TimeEntries.View'),time],['Approvals',()=>can('TimeApproval.Edit'),approvals],['Expenses',()=>can('Expenses.View'),expenses],['Attendance',()=>can('Attendance.Manage')&&ME.clockUsers>0,attendance],
 ['Reports',()=>can('Reports.EmployeeTime')||can('Reports.ProjectSummary'),reports],['Staff',()=>can('Employees.View')||can('Users.View'),staff]];
-function shell(tab='Home'){$('#app').innerHTML=`<header><b>${esc(ME.company)}</b><nav>${TABS.filter(t=>t[1]()).map(t=>`<button class="${t[0]==tab?'on':''}" data-t="${t[0]}">${t[0]}</button>`).join('')}</nav>
+function shell(tab='Home'){try{sessionStorage.setItem('tab',tab)}catch(e){}$('#app').innerHTML=`<header><b>${esc(ME.company)}</b><nav>${TABS.filter(t=>t[1]()).map(t=>`<button class="${t[0]==tab?'on':''}" data-t="${t[0]}">${t[0]}</button>`).join('')}</nav>
 <span><input id=gs placeholder='Search...' aria-label='Search' size=14 autocomplete=off> ${esc(ME.user)} (${esc(ME.role)}) <button class=s id=lo>Sign out</button></span></header><main id=v></main>`;
- document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>shell(b.dataset.t));globalSearch();$('#lo').onclick=async()=>{await api('POST','/logout').catch(()=>{});T=null;sessionStorage.removeItem('t');boot()};
+ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>shell(b.dataset.t));globalSearch();$('#lo').onclick=async()=>{await api('POST','/logout').catch(()=>{});T=null;sessionStorage.removeItem('t');sessionStorage.removeItem('tab');boot()};
  TABS.find(t=>t[0]==tab)[2]()}
 const tbl=(cols,rows,act)=>`${rows.length>8?'<input class=tsearch placeholder="Search this list..." aria-label="Search this list">':''}<table>${'<tr>'}${cols.map(c=>`<th>${c[1]}</th>`).join('')}${act?'<th></th>':''}</tr>${rows.map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c[0]])}</td>`).join('')}${act?`<td>${act(r)}</td>`:''}</tr>`).join('')}</table>`;
 document.addEventListener('input',e=>{if(e.target.classList&&e.target.classList.contains('tsearch')){const q=e.target.value.toLowerCase();e.target.nextElementSibling.querySelectorAll('tr').forEach((tr,i)=>{if(i)tr.style.display=tr.textContent.toLowerCase().includes(q)?'':'none'})}});
