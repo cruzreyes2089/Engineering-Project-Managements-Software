@@ -697,3 +697,15 @@ def test_backup_config_run_prune_and_warning(env):
     import os; os.environ["CRC_BACKUP_PASSPHRASE"] = "correct horse battery"
     pr, info = c2.verify_backup(__import__("crc.security", fromlist=["x"]).unpack_encrypted(f, env.tmp / "restore", "correct horse battery")); assert not pr
     assert "password" not in (adm.get("/api/backup").get_data(as_text=True)).lower().replace("haspassphrase", "")
+
+
+def test_backup_permission_error_is_explained(env, monkeypatch):
+    from crc import backups, cli as c3
+    adm, cid = setup(env)
+    d = env.tmp / "bk3"
+    assert adm.post("/api/backup/config", {"dir": str(d), "passphrase": "correct horse battery"}).status_code == 200
+    def deny(*a, **k): raise PermissionError(5, "Access is denied", r"C:\Users\x\Projects")
+    monkeypatch.setattr(c3, "backup", deny)
+    r = adm.post("/api/backup/run"); assert r.status_code == 400
+    assert "icacls" in r.get_json()["error"] and "Projects" in r.get_json()["error"]
+    assert "icacls" in adm.get("/api/backup").get_json()["lastError"]

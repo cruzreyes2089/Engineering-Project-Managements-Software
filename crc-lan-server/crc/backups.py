@@ -1,5 +1,5 @@
 """Automatic encrypted backups: nightly job on the host, keep N, optional second copy elsewhere."""
-import shutil, threading, time
+import getpass, shutil, threading, time
 from datetime import datetime
 from pathlib import Path
 from . import cli, db as dbm
@@ -47,6 +47,11 @@ def run_backup(data):
                     for f in old[:-s["keep"]]: f.unlink(missing_ok=True)
                 _set(c, "BackupLastOK", datetime.now().strftime("%Y-%m-%d %H:%M")); _set(c, "BackupLastError", "")
                 c.commit(); return enc.name
+            except PermissionError as e:
+                bad = getattr(e, "filename", None) or "a project folder"
+                msg = (f"Windows denied access to {bad}. The account running the server ({getpass.getuser()}) needs Modify permission on the Projects and Administration folders. "
+                       f"In an Administrator PowerShell run: icacls \"{bad}\" /grant \"{getpass.getuser()}:(OI)(CI)M\" /T")
+                _set(c, "BackupLastError", f"{datetime.now():%Y-%m-%d %H:%M} {msg}"[:600]); c.commit(); raise RuntimeError(msg)
             except Exception as e:
                 _set(c, "BackupLastError", f"{datetime.now():%Y-%m-%d %H:%M} {e}"[:400]); c.commit(); raise
         finally: c.close()
