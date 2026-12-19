@@ -827,3 +827,40 @@ def test_home_dashboard_and_expense_review(env):
     assert adm.post(f"/api/expenses/{eid}/review").status_code == 200 and adm.post("/api/expenses/9999/review").status_code == 404
     assert adm.get("/api/dashboard").get_json()["expensesToReview"] == 0
     row = [x for x in adm.get("/api/expenses").get_json() if x["ExpenseID"] == eid][0]; assert row["FinancialReviewed"] == 1
+
+
+def test_overtime_rules():
+    from crc.overtime import split_week
+    assert split_week([8, 8, 8, 8, 8, 0, 0]) == (40, 0, 0)
+    assert split_week([10, 8, 8, 8, 8, 0, 0], "CA") == (40, 2, 0)                  # daily OT
+    assert split_week([13, 0, 0, 0, 0, 0, 0], "CA") == (8, 4, 1)                   # 8 reg, 4 at 1.5x, 1 at 2x
+    assert split_week([9, 9, 9, 9, 9, 0, 0], "Federal") == (40, 5, 0)
+    assert split_week([9, 9, 9, 9, 9, 0, 0], "CA") == (40, 5, 0)
+    r, o, d = split_week([8, 8, 8, 8, 8, 8, 9], "CA"); assert (r, o, d) == (40, 16, 1)  # 6 days x 8 h: 8 h weekly OT; 7th day: 8 h at 1.5x, 1 h at 2x
+    assert split_week([10, 10, 10, 10, 0, 0, 0], "None") == (40, 0, 0)
+
+
+def test_tasks_leave_audit_search_profit(env):
+    adm, cid = setup(env)
+    me = adm.get("/api/me").get_json(); assert me["clockUsers"] >= 0
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    eng, eg = make_user(env, adm, "eng2", "Engineer")
+    r = adm.post("/api/projects/1/tasks", {"TaskName": "Draft calcs", "AssignedEmployeeID": eg["EmployeeID"], "DueDate": "2026-12-20"})
+    assert r.status_code in (201, 409)
+    if r.status_code == 201:
+        tid = r.get_json()["TaskID"]
+        assert [t["TaskName"] for t in eng.get("/api/dashboard").get_json()["myTasks"]] == ["Draft calcs"]
+        assert adm.post("/api/tasks/%d/cancel" % tid).status_code == 200 and eng.post("/api/tasks/%d/complete" % tid).status_code == 409
+    assert adm.get("/api/projects/1/profitability").get_json()["laborCost"] == 0
+    assert adm.get("/api/search?q=Main").get_json()["projects"] or adm.get("/api/search?q=Main").get_json()["proposals"]
+    assert adm.post("/api/settings/overtime-rule", {"rule": "bad"}).status_code == 400
+    assert adm.post("/api/settings/overtime-rule", {"rule": "Federal"}).status_code == 200
+    assert adm.get("/api/reports/payroll-hours").get_json()["overtimeRule"] == "Federal"
+    assert adm.post("/api/settings/leave-defaults", {"vacation": 100, "sick": 48}).status_code == 200
+    lb = adm.get("/api/leave-balance").get_json(); assert lb["vacation"]["allotted"] == 100 and lb["sick"]["remaining"] == 48
+    d = adm.get("/api/dashboard").get_json(); assert d["myTasks"] == [] and d["leave"]["vacation"]["allotted"] == 100 and "myTimesheetMissing" in d
+    a = adm.get("/api/audit").get_json(); assert any(x["ActionType"] == "Setting" for x in a)
+    assert adm.get("/api/audit?q=LeaveDefaults").get_json()
+    s = adm.get("/api/search?q=" + "Smith").get_json(); assert set(s) == {"clients", "projects", "proposals"}
+    assert adm.get("/api/search?q=a").get_json() == {"clients": [], "projects": [], "proposals": []}
+    assert adm.post("/api/tasks/999/complete").status_code == 404

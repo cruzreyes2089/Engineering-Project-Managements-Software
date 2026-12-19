@@ -6,6 +6,7 @@ from flask import Flask, g, jsonify, request, send_from_directory
 from werkzeug.security import generate_password_hash, check_password_hash
 from . import db as dbm
 from . import backups
+from .overtime import split_week
 from . import folders as fl
 
 class ApiError(Exception):
@@ -212,7 +213,8 @@ def create_app(data_dir, today=None):
     @app.get("/api/me")
     def me():
         u = current(); return jsonify(user=u["name"], role=u["role"], employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
-                                      businessDate=business_today().isoformat(), company=company()["Name"])
+                                      businessDate=business_today().isoformat(), company=company()["Name"],
+                       clockUsers=conn().execute("SELECT COUNT(*) FROM Employees WHERE Status='Active' AND (Exempt=0 OR TimeMethod='Clock')").fetchone()[0])
 
     # ---------- visibility helpers ----------
     def sees_all_projects(u): return bool({"Projects.Edit", "Projects.Admin", "TimeApproval.Edit"} & u["perms"])
@@ -596,7 +598,7 @@ def create_app(data_dir, today=None):
     @need("Employees.View", "Users.View", any_=True)
     def employees():
         cols = "EmployeeID,EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,Status,LicenseType,LicenseNo,LicenseExpiration,TimeMethod,Exempt"
-        if "Employees.Admin" in g.user["perms"]: cols += ",HireDate,BillableRate,CostRate"
+        if "Employees.Admin" in g.user["perms"]: cols += ",HireDate,BillableRate,CostRate,VacationHoursYear,SickHoursYear"
         return jsonify([dict(r) for r in conn().execute(f"SELECT {cols} FROM Employees ORDER BY LastName")])
 
     @app.post("/api/employees")
@@ -1119,6 +1121,26 @@ def create_app(data_dir, today=None):
         by, _ = mgr.link(inv, [p["ProjectNo"]]); rows = by.get(p["ProjectNo"], [])
         return jsonify(projectNo=p["ProjectNo"], totals=mgr.totals(rows), invoices=rows)
 
+    @app.get("/api/projects/<int:pj>/profitability")
+    @need("Reports.ProjectFinancial")
+    def project_profit(pj):
+        p = visible_project(pj); c = conn()
+        hrs, labor = c.execute("""SELECT COALESCE(SUM(t.Hours),0),COALESCE(SUM(t.Hours*COALESCE(e.CostRate,0)),0) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
+              WHERE t.ProjectID=? AND t.ApprovalStatus='Approved'""", (pj,)).fetchone()
+        pend = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE ProjectID=? AND ApprovalStatus IN ('Draft','Pending')", (pj,)).fetchone()[0]
+        exp = c.execute("SELECT COALESCE(SUM(Amount),0) FROM Expenses WHERE ProjectID=?", (pj,)).fetchone()[0]
+        nocost = c.execute("""SELECT COUNT(DISTINCT t.EmployeeID) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
+              WHERE t.ProjectID=? AND t.ApprovalStatus='Approved' AND COALESCE(e.CostRate,0)=0""", (pj,)).fetchone()[0]
+        out = {"projectNo": p["ProjectNo"], "approvedHours": hrs, "pendingHours": pend, "laborCost": round(labor, 2), "expenses": round(exp, 2), "totalCost": round(labor + exp, 2),
+               "employeesWithoutCostRate": nocost, "invoiced": None, "paid": None, "margin": None, "capUsedPct": None,
+               "note": "Management estimate, not accounting. Labor cost = approved hours x employee cost rate. Revenue comes from Manager.io."}
+        if p["FeeType"] == "NTE" and p["ContractAmount"] and p["HourlyRate"]: out["capUsedPct"] = round(100.0 * p["HourlyRate"] * (hrs + pend) / p["ContractAmount"], 0)
+        try:
+            by, _ = mgr.link(mgr_data(), [p["ProjectNo"]]); t = mgr.totals(by.get(p["ProjectNo"], []))
+            out["invoiced"], out["paid"] = t["invoiced"], t["paid"]; out["margin"] = round(t["invoiced"] - out["totalCost"], 2)
+        except ApiError as e: out["managerNote"] = e.msg
+        return jsonify(out)
+
     @app.get("/api/manager/unlinked")
     @need("Reports.ProjectFinancial")
     def manager_unlinked():
@@ -1202,7 +1224,7 @@ def create_app(data_dir, today=None):
     @need("Employees.Edit")
     def employee_edit(eid):
         d = body(); admin = "Employees.Admin" in g.user["perms"]
-        fields = ["FirstName", "LastName", "JobTitle", "Email", "Phone", "LicenseType", "LicenseNo", "LicenseExpiration"] + (["HireDate", "BillableRate", "CostRate"] if admin else [])
+        fields = ["FirstName", "LastName", "JobTitle", "Email", "Phone", "LicenseType", "LicenseNo", "LicenseExpiration"] + (["HireDate", "BillableRate", "CostRate", "VacationHoursYear", "SickHoursYear"] if admin else [])
         with Tx():
             if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=?", (eid,)).fetchone(): raise ApiError(404, "Not found.")
             sets, vals = [], []
@@ -1212,7 +1234,7 @@ def create_app(data_dir, today=None):
                 if k in ("LicenseExpiration", "HireDate") and v:
                     try: date.fromisoformat(v)
                     except ValueError: raise ApiError(400, f"{k} must be a date (YYYY-MM-DD).")
-                if k in ("BillableRate", "CostRate") and v not in (None, ""):
+                if k in ("BillableRate", "CostRate", "VacationHoursYear", "SickHoursYear") and v not in (None, ""):
                     try: v = float(v); assert v >= 0
                     except (ValueError, AssertionError): raise ApiError(400, f"{k} must be a positive number.")
                 if k in ("FirstName", "LastName") and not (v or "").strip(): raise ApiError(400, f"{k} is required.")
@@ -1221,6 +1243,153 @@ def create_app(data_dir, today=None):
             conn().execute(f"UPDATE Employees SET {','.join(sets)} WHERE EmployeeID=?", vals + [eid])
             audit("Edit", "Employees", eid, ",".join(k for k in d if k in fields))
         return jsonify(ok=True)
+
+    # ---------- tasks (optional; shown on the assignee's Home) ----------
+    def task_row(tid):
+        r = conn().execute("SELECT t.*,p.ProjectNo FROM Tasks t LEFT JOIN Projects p ON p.ProjectID=t.ProjectID WHERE t.TaskID=?", (tid,)).fetchone()
+        if not r: raise ApiError(404, "Not found.")
+        return r
+
+    @app.get("/api/projects/<int:pid>/tasks")
+    @need("Tasks.View")
+    def tasks_list(pid):
+        visible_project(pid)
+        rows = conn().execute("""SELECT t.TaskID,t.TaskName,t.Status,t.Priority,t.DueDate,t.CompletedDate,t.Notes,t.AssignedEmployeeID,e.LastName||', '||e.FirstName AssignedName
+              FROM Tasks t LEFT JOIN Employees e ON e.EmployeeID=t.AssignedEmployeeID WHERE t.ProjectID=?
+              ORDER BY CASE t.Status WHEN 'Open' THEN 0 ELSE 1 END, COALESCE(t.DueDate,'9999'), t.TaskID""", (pid,)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @app.post("/api/projects/<int:pid>/tasks")
+    @need("Tasks.Edit")
+    def task_add(pid):
+        d = body(); req(d, "TaskName"); p = visible_project(pid)
+        name = d["TaskName"].strip()
+        if not name or len(name) > 200: raise ApiError(400, "TaskName is required (200 characters max).")
+        if p["Status"] != "Active": raise ApiError(409, "Tasks can only be added to an active project.")
+        emp = d.get("AssignedEmployeeID") or None
+        if emp is not None:
+            if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=? AND Status='Active'", (int(emp),)).fetchone(): raise ApiError(400, "Assigned employee not found or inactive.")
+            emp = int(emp)
+        due = d.get("DueDate") or None
+        if due:
+            try: date.fromisoformat(due)
+            except ValueError: raise ApiError(400, "DueDate must be a date (YYYY-MM-DD).")
+        pri = d.get("Priority") or "Normal"
+        if pri not in ("Low", "Normal", "High"): raise ApiError(400, "Priority must be Low, Normal or High.")
+        with Tx():
+            cur = conn().execute("INSERT INTO Tasks(ProjectID,AssignedEmployeeID,TaskName,Status,Priority,DueDate,Notes) VALUES(?,?,?,?,?,?,?)", (pid, emp, name, "Open", pri, due, d.get("Notes")))
+            audit("Create", "Tasks", cur.lastrowid, name)
+        return jsonify(TaskID=cur.lastrowid), 201
+
+    def task_mine_or_edit(t):
+        if t["AssignedEmployeeID"] != g.user["emp"] and "Tasks.Edit" not in g.user["perms"]: raise ApiError(403, "Not permitted.")
+
+    @app.post("/api/tasks/<int:tid>/complete")
+    def task_complete(tid):
+        g.user = current()
+        with Tx():
+            t = task_row(tid); task_mine_or_edit(t)
+            if t["Status"] != "Open": raise ApiError(409, "Only an open task can be completed.")
+            conn().execute("UPDATE Tasks SET Status='Completed',CompletedDate=? WHERE TaskID=?", (business_today().isoformat(), tid)); audit("Complete", "Tasks", tid, t["TaskName"])
+        return jsonify(ok=True)
+
+    @app.post("/api/tasks/<int:tid>/reopen")
+    def task_reopen(tid):
+        g.user = current()
+        with Tx():
+            t = task_row(tid); task_mine_or_edit(t)
+            if t["Status"] != "Completed": raise ApiError(409, "Only a completed task can be reopened.")
+            conn().execute("UPDATE Tasks SET Status='Open',CompletedDate=NULL WHERE TaskID=?", (tid,)); audit("Reopen", "Tasks", tid, t["TaskName"])
+        return jsonify(ok=True)
+
+    @app.post("/api/tasks/<int:tid>/cancel")
+    @need("Tasks.Edit")
+    def task_cancel(tid):
+        with Tx():
+            t = task_row(tid)
+            if t["Status"] != "Open": raise ApiError(409, "Only an open task can be cancelled.")
+            conn().execute("UPDATE Tasks SET Status='Cancelled' WHERE TaskID=?", (tid,)); audit("Cancel", "Tasks", tid, t["TaskName"])
+        return jsonify(ok=True)
+
+    # ---------- leave balances (annual allotment; approved leave counts as used) ----------
+    def leave_balance(emp, year=None):
+        year = year or business_today().year; y0, y1 = date(year, 1, 1), date(year, 12, 31)
+        row = conn().execute("SELECT VacationHoursYear v,SickHoursYear s FROM Employees WHERE EmployeeID=?", (emp,)).fetchone()
+        def default(k):
+            r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (k,)).fetchone()
+            try: return float(r[0])
+            except (TypeError, ValueError): return 0.0
+        out = {"year": year}
+        for key, col, st in (("vacation", "v", "VacationHoursYear"), ("sick", "s", "SickHoursYear")):
+            allot = row[col] if row and row[col] is not None else default(st)
+            used = pend = 0.0
+            for o in conn().execute("SELECT StartDate,EndDate,HoursPerDay,Status FROM TimeOff WHERE EmployeeID=? AND LeaveType=? AND Status IN ('Approved','Pending') AND StartDate<=? AND EndDate>=?",
+                                    (emp, key.capitalize(), y1.isoformat(), y0.isoformat())):
+                s_, e_ = max(date.fromisoformat(o["StartDate"]), y0), min(date.fromisoformat(o["EndDate"]), y1)
+                hrs = sum(o["HoursPerDay"] for i in range((e_ - s_).days + 1) if (s_ + timedelta(days=i)).weekday() < 5)
+                if o["Status"] == "Approved": used += hrs
+                else: pend += hrs
+            out[key] = {"allotted": allot, "used": used, "pending": pend, "remaining": allot - used - pend}
+        return out
+
+    @app.get("/api/leave-balance")
+    def leave_bal():
+        u = current(); g.user = u; emp = int(request.args.get("employee") or u["emp"])
+        if emp != u["emp"] and not ({"TimeApproval.View", "Employees.View"} & u["perms"]): raise ApiError(403, "Not permitted.")
+        return jsonify(leave_balance(emp))
+
+    @app.get("/api/settings/leave-defaults")
+    @need("Employees.View")
+    def leave_defaults_get():
+        r = lambda k: float(conn().execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (k,)).fetchone()[0])
+        return jsonify(vacation=r("VacationHoursYear"), sick=r("SickHoursYear"))
+
+    @app.post("/api/settings/leave-defaults")
+    @need("Users.Admin")
+    def leave_defaults_set():
+        d = body()
+        try: v, s = float(d["vacation"]), float(d["sick"]); assert v >= 0 and s >= 0
+        except (KeyError, ValueError, TypeError, AssertionError): raise ApiError(400, "Give vacation and sick hours per year (0 or more).")
+        with Tx():
+            for k, x in (("VacationHoursYear", v), ("SickHoursYear", s)):
+                conn().execute("INSERT INTO Settings VALUES(?,?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (k, str(x)))
+            audit("Setting", "Settings", "LeaveDefaults", f"vacation={v} sick={s}")
+        return jsonify(ok=True)
+
+    # ---------- activity log and search ----------
+    @app.get("/api/audit")
+    @need("Users.Admin")
+    def audit_view():
+        q = (request.args.get("q") or "").strip(); lim = min(max(int(request.args.get("limit") or 200), 1), 500)
+        like = f"%{q}%"
+        rows = conn().execute("""SELECT a.AuditID,a.EventDate,COALESCE(u.UserName,'system') UserName,a.ActionType,a.TableName,a.RecordID,a.Details FROM AuditLog a
+              LEFT JOIN Users u ON u.UserID=a.UserID WHERE (?='' OR a.ActionType LIKE ? OR a.TableName LIKE ? OR a.RecordID LIKE ? OR a.Details LIKE ? OR u.UserName LIKE ?)
+              ORDER BY a.AuditID DESC LIMIT ?""", (q, like, like, like, like, like, lim)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    def project_visibility_cond(u):
+        if sees_all_projects(u): return "1=1", []
+        on = business_today().isoformat()
+        mine = """EXISTS(SELECT 1 FROM ProjectAssignments a WHERE a.ProjectID=p.ProjectID AND a.EmployeeID=?
+                 AND (a.AssignmentStart IS NULL OR a.AssignmentStart<=?) AND (a.AssignmentEnd IS NULL OR a.AssignmentEnd>=?))"""
+        return (mine if visibility_mode() != "All" else f"(p.Restricted=0 OR {mine})"), [u["emp"], on, on]
+
+    @app.get("/api/search")
+    def search():
+        u = current(); g.user = u; q = (request.args.get("q") or "").strip()
+        if len(q) < 2: return jsonify(clients=[], projects=[], proposals=[])
+        like = f"%{q}%"; out = {"clients": [], "projects": [], "proposals": []}; c = conn()
+        if "Clients.View" in u["perms"]:
+            out["clients"] = [dict(r) for r in c.execute("""SELECT ClientID,ClientNo,COALESCE(NULLIF(CompanyName,''),LastName) Name,Phone,Email FROM Clients
+                WHERE CompanyName LIKE ? OR FirstName LIKE ? OR LastName LIKE ? OR ClientNo LIKE ? OR Email LIKE ? OR Phone LIKE ? ORDER BY Name LIMIT 8""", (like,) * 6)]
+        if "Projects.View" in u["perms"]:
+            cond, prm = project_visibility_cond(u)
+            out["projects"] = [dict(r) for r in c.execute(f"""SELECT p.ProjectID,p.ProjectNo,p.ProjectName,p.ProjectAddress,p.Status FROM Projects p
+                WHERE (p.ProjectNo LIKE ? OR p.ProjectName LIKE ? OR p.ProjectAddress LIKE ?) AND {cond} ORDER BY p.ProjectNo DESC LIMIT 8""", [like] * 3 + prm)]
+        if "Proposals.View" in u["perms"]:
+            out["proposals"] = [dict(r) for r in c.execute("""SELECT p.ProposalID,p.ProposalNo,p.ProjectSummary,p.ProjectLocationText,p.Status FROM Proposals p
+                WHERE p.ProposalNo LIKE ? OR p.ProjectSummary LIKE ? OR p.ProjectLocationText LIKE ? ORDER BY p.ProposalNo DESC LIMIT 8""", (like,) * 3)]
+        return jsonify(out)
 
     # ---------- expenses ----------
     @app.post("/api/expenses/<int:eid>/review")
@@ -1235,7 +1404,7 @@ def create_app(data_dir, today=None):
     @app.get("/api/expenses")
     @need("Expenses.View")
     def expenses():
-        u = g.user; sel = "SELECT x.*,p.ProjectNo FROM Expenses x LEFT JOIN Projects p ON p.ProjectID=x.ProjectID"
+        u = g.user; sel = "SELECT x.*,p.ProjectNo,(SELECT LastName||', '||FirstName FROM Employees e WHERE e.EmployeeID=x.EmployeeID) Employee FROM Expenses x LEFT JOIN Projects p ON p.ProjectID=x.ProjectID"
         if "Expenses.Admin" in u["perms"]: rows = conn().execute(sel + " ORDER BY ExpenseDate DESC LIMIT 1000").fetchall()
         else: rows = conn().execute(sel + " WHERE x.EmployeeID=? ORDER BY ExpenseDate DESC LIMIT 1000", (u["emp"],)).fetchall()
         return jsonify([dict(r) for r in rows])
@@ -1395,14 +1564,31 @@ def create_app(data_dir, today=None):
             conn().execute("INSERT INTO Settings VALUES('PayPeriodAnchor',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=?", (a.isoformat(), a.isoformat())); audit("Setting", "Settings", "PayPeriodAnchor", a.isoformat())
         return jsonify(ok=True)
 
+    def overtime_rule():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='OvertimeRule'").fetchone()
+        return r[0] if r and r[0] in ("CA", "Federal", "None") else "CA"
+
+    @app.get("/api/settings/overtime-rule")
+    @need("Reports.EmployeeTime")
+    def ot_get(): return jsonify(rule=overtime_rule())
+
+    @app.post("/api/settings/overtime-rule")
+    @need("Users.Admin")
+    def ot_set():
+        v = body().get("rule")
+        if v not in ("CA", "Federal", "None"): raise ApiError(400, "rule must be CA, Federal or None.")
+        with Tx():
+            conn().execute("INSERT INTO Settings VALUES('OvertimeRule',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (v,)); audit("Setting", "Settings", "OvertimeRule", v)
+        return jsonify(ok=True, rule=v)
+
     @app.get("/api/reports/payroll-hours")
     @need("Reports.EmployeeTime")
     def rpt_payroll():
         try: s, e = pay_period(request.args.get("date"))
         except ValueError: raise ApiError(400, "date must be YYYY-MM-DD.")
         days = [(s + timedelta(days=i)).isoformat() for i in range(14)]
-        out = []
-        for emp in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,TimeMethod FROM Employees WHERE Status='Active' ORDER BY LastName"):
+        out = []; rule = overtime_rule()
+        for emp in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,TimeMethod,Exempt FROM Employees WHERE Status='Active' ORDER BY LastName"):
             per = {d: {"approved": 0.0, "pending": 0.0, "leave": 0.0} for d in days}
             for t in conn().execute("SELECT WorkDate,Hours,ApprovalStatus FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus IN ('Approved','Pending','Draft')", (emp["EmployeeID"], days[0], days[-1])):
                 per[t["WorkDate"]]["approved" if t["ApprovalStatus"] == "Approved" else "pending"] += t["Hours"]
@@ -1413,9 +1599,15 @@ def create_app(data_dir, today=None):
                     if o["StartDate"] <= d <= o["EndDate"] and date.fromisoformat(d).weekday() < 5: per[d]["leave"] += o["HoursPerDay"]; lv[o["LeaveType"]] += o["HoursPerDay"]
             ap = sum(v["approved"] for v in per.values()); pe = sum(v["pending"] for v in per.values())
             if ap or pe or any(lv.values()) or unresolved_leave:
+                reg, o15, d20 = ap, 0.0, 0.0
+                if not emp["Exempt"] and rule != "None":
+                    reg = o15 = d20 = 0.0
+                    for wk in (days[:7], days[7:]):
+                        r_, o_, d_ = split_week([per[x]["approved"] for x in wk], rule); reg += r_; o15 += o_; d20 += d_
                 out.append({"EmployeeNo": emp["EmployeeNo"], "Employee": emp["Name"], "days": per, "ApprovedHours": ap, "PendingHours": pe, "Vacation": lv["Vacation"], "Sick": lv["Sick"], "Unpaid": lv["Unpaid"],
-                            "Final": pe == 0 and unresolved_leave == 0})
-        return jsonify(start=s.isoformat(), end=e.isoformat(), days=days, rows=out, note="Hours report only. Not payroll; verify against your payroll provider.")
+                            "Exempt": bool(emp["Exempt"]), "Regular": round(reg, 2), "OT15": round(o15, 2), "DT20": round(d20, 2), "Final": pe == 0 and unresolved_leave == 0})
+        return jsonify(start=s.isoformat(), end=e.isoformat(), days=days, rows=out, overtimeRule=rule,
+                       note="Hours report only. Not payroll; verify against your payroll provider. Overtime (non-exempt only) is computed from approved hours per 7-day workweek starting on the pay-period start day.")
 
     @app.get("/api/reports/time-detail")
     @need("Reports.EmployeeTime")
@@ -1494,6 +1686,17 @@ def create_app(data_dir, today=None):
                     AND (a.AssignmentStart IS NULL OR a.AssignmentStart<=?) AND (a.AssignmentEnd IS NULL OR a.AssignmentEnd>=?))"""
                 cond = mine if visibility_mode() != "All" else f"(p.Restricted=0 OR {mine})"
                 out["activeProjects"] = c.execute(f"SELECT COUNT(*) FROM Projects p WHERE p.Status='Active' AND {cond}", (u["emp"], on, on)).fetchone()[0]
+        out["myTasks"] = [dict(r) for r in c.execute("""SELECT t.TaskID,t.TaskName,t.DueDate,t.Priority,p.ProjectNo FROM Tasks t LEFT JOIN Projects p ON p.ProjectID=t.ProjectID
+              WHERE t.AssignedEmployeeID=? AND t.Status='Open' ORDER BY COALESCE(t.DueDate,'9999'),t.TaskID LIMIT 30""", (u["emp"],))]
+        out["leave"] = leave_balance(u["emp"])
+        today_ = business_today(); lm = today_ - timedelta(days=today_.weekday() + 7); ls = lm + timedelta(days=6); lf = lm + timedelta(days=4)
+        missing = [dict(r) for r in c.execute("""SELECT e.EmployeeID,e.LastName||', '||e.FirstName Name FROM Employees e WHERE e.Status='Active' AND (e.HireDate IS NULL OR e.HireDate<=?)
+              AND (e.Exempt=0 OR e.TimeMethod='Clock' OR EXISTS(SELECT 1 FROM TimeEntries t WHERE t.EmployeeID=e.EmployeeID AND t.WorkDate BETWEEN date(?, '-56 day') AND ?))
+              AND NOT EXISTS(SELECT 1 FROM TimeEntries t WHERE t.EmployeeID=e.EmployeeID AND t.WorkDate BETWEEN ? AND ? AND t.ApprovalStatus IN ('Pending','Approved'))
+              AND NOT EXISTS(SELECT 1 FROM TimeOff o WHERE o.EmployeeID=e.EmployeeID AND o.Status='Approved' AND o.StartDate<=? AND o.EndDate>=?)
+              ORDER BY e.LastName""", (ls.isoformat(), lm.isoformat(), ls.isoformat(), lm.isoformat(), ls.isoformat(), lm.isoformat(), lf.isoformat()))]
+        out["myTimesheetMissing"] = {"week": lm.isoformat()} if any(m["EmployeeID"] == u["emp"] for m in missing) else None
+        if "TimeApproval.Edit" in u["perms"]: out["timesheetsMissing"] = {"week": lm.isoformat(), "employees": [m["Name"] for m in missing]}
         if "Expenses.Admin" in u["perms"]: out["expensesToReview"] = c.execute("SELECT COUNT(*) FROM Expenses WHERE COALESCE(FinancialReviewed,0)=0").fetchone()[0]
         if "Users.Admin" in u["perms"]: out["backupWarning"] = backups.stale(c, app.config["DATA_DIR"])
         out["myPendingHours"] = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND ApprovalStatus='Pending'", (u["emp"],)).fetchone()[0]

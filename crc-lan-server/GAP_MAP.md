@@ -45,3 +45,6 @@ Manager.io read-only link added (invoiced/paid/due per project, unlinked-invoice
 
 ## Editing
 Draft proposals, projects (name, address, fee, rate), employees (title, contact, license) are editable; project status (Active / On Hold / Completed / Closed) blocks new time when not Active; lists over 8 rows get a search box.
+
+- Done: optional tasks, overtime (CA/Federal), leave balances, missing-timesheet reminders, activity log, global search, CSV exports, profitability estimate, Manager auto-start script.
+- Not verified on Windows: setup-manager-autostart.ps1. Not built: pay-period flags, QA/QC "Deferred".

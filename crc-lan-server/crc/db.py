@@ -18,7 +18,7 @@ EXTRA_COLUMNS = {
     "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER"],
     "Expenses": ["CreatedByUserID INTEGER", "Miles REAL"],
     "Users": ["LastLoginAt TEXT"],
-    "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1"],
+    "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1", "VacationHoursYear REAL", "SickHoursYear REAL"],
     "ProjectDocuments": ["EngagementNo TEXT", "StorageArea TEXT", "Sha256 TEXT", "Subfolder TEXT", "AddedByUserID INTEGER", "ChangeOrderID INTEGER"],
 }
 SERVER_DDL = """
@@ -121,6 +121,6 @@ def upgrade(c):
     c.executescript(SERVER_DDL)
     add_missing_columns(c)
     c.executescript(INDEXES)
-    for k, v in (("ProjectVisibility", "All"), ("MileageRate", "0.70"), ("RequireConflict", "1")):
+    for k, v in (("ProjectVisibility", "All"), ("MileageRate", "0.70"), ("RequireConflict", "1"), ("OvertimeRule", "CA"), ("VacationHoursYear", "80"), ("SickHoursYear", "40")):
         c.execute("INSERT OR IGNORE INTO Settings VALUES(?,?)", (k, v))
     c.commit()

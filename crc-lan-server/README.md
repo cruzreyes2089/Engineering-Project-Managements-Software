@@ -113,3 +113,13 @@ Needs the latest `.crcbak` file and its passphrase.
 4. Windows parts (not in the backup): as Administrator run `crc-server.exe integrate` (firewall + start-at-boot as SYSTEM), create the `crcfiles` account, and share the Projects and Administration folders again (see the share steps above).
 5. Start the server, sign in, then: Staff > Shared folder addresses (if the name changed), Staff > Backups (re-enter the passphrase; it is never stored in the backup), Staff > Manager.io link (check).
 6. Employee PCs: nothing if the computer name is unchanged. If it changed, run `windows\setup-client.ps1 -Server NEWNAME` once on each PC to refresh the folder links.
+
+
+## Added in the latest batch
+- **Tasks (optional):** Projects > Tasks. Assigned tasks appear on the employee's Home with a Complete button.
+- **Attendance** tab shows only when at least one active employee is non-exempt or on Clock.
+- **Overtime (non-exempt only)** in the payroll report: Staff > Payroll and leave rules (California default, Federal, or none). Hours report only; verify with payroll. Alternative workweek schedules are not handled.
+- **Home reminders:** missing timesheets (approvers see who; employees see their own) and leave balances (vacation/sick; company default or per employee in Staff > Edit).
+- **Activity log** (Staff, administrators), **global search** (header box), **CSV export** for Projects and Expenses.
+- **Profitability** (Projects > Accounting): management estimate = approved hours x cost rate + expenses vs Manager invoiced; not accounting.
+- **Manager auto-start:** `windows/setup-manager-autostart.ps1 -ExePath <ManagerServer.exe>` in an Administrator PowerShell (also recreates the firewall rule; re-run it if the rule disappears).
