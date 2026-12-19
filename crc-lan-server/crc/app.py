@@ -1443,7 +1443,7 @@ def create_app(data_dir, today=None):
         if pw and len(pw) < 12: raise ApiError(400, "Passphrase must be at least 12 characters.")
         if not pw and not backups.pass_file(data).exists(): raise ApiError(400, "Set a passphrase (12+ characters). Write it down: backups cannot be opened without it.")
         for f in filter(None, (folder, folder2)):
-            try: Path(f).mkdir(parents=True, exist_ok=True); t = Path(f) / ".crc-write-test"; t.write_text("x"); t.unlink()
+            try: backups.ensure_dir(f); t = Path(f) / ".crc-write-test"; t.write_text("x"); t.unlink()
             except OSError as e: raise ApiError(400, f"Cannot write to {f}: {e}")
         if pw:
             pf = backups.pass_file(data); pf.write_text(pw)

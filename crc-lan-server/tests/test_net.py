@@ -709,6 +709,9 @@ def test_backup_permission_error_is_explained(env, monkeypatch):
     r = adm.post("/api/backup/run"); assert r.status_code == 400
     assert "icacls" in r.get_json()["error"] and "Projects" in r.get_json()["error"]
     assert "icacls" in adm.get("/api/backup").get_json()["lastError"]
+    def deny2(*a, **k): raise PermissionError(5, "Access is denied", str(d) + "\\x")            # failing path is the backup folder itself
+    monkeypatch.setattr(c3, "backup", deny2)
+    r = adm.post("/api/backup/run"); assert r.status_code == 400 and "backup folder" in r.get_json()["error"] and "icacls" not in r.get_json()["error"]
 
 
 def test_access_gap_rules(env):
@@ -768,3 +771,38 @@ def test_reopen_approved_week(env):
     e = adm.get("/api/time").get_json()
     assert [x["ApprovalStatus"] for x in e if x["WorkDate"] == "2026-12-02"] == ["Draft"]
     assert adm.post("/api/timesheet/submit", {"week": "2026-12-02"}).status_code == 200                               # employee can resubmit
+
+
+def test_restore_onto_new_host_and_reissue_cert(env, monkeypatch):
+    import json, os
+    from crc import launcher, cli as c5, restore
+    from cryptography import x509
+    # old host: real setup, some data, encrypted backup incl. certs/config
+    homeA = env.tmp / "homeA"; rootA = env.tmp / "rootA"
+    cfgA = launcher.do_setup("Co A", "owner", "Temp-Pass-1234", rootA, home=homeA, hosts=["OLD-PC"], port=8751)
+    from crc.app import create_app
+    a = create_app(cfgA["data"], today=env.clock); adm = Client(a)
+    adm.login("owner", "Temp-Pass-1234"); assert adm.post("/api/password", {"old": "Temp-Pass-1234", "new": PW}).status_code == 200
+    cid = adm.post("/api/clients", {"CompanyName": "Acme", "Phone": "8055551234"}).get_json()["ClientID"]
+    pno = prop(adm, cid).get_json()["ProposalNo"]
+    assert (rootA / "Projects").exists()
+    bk = env.tmp / "bk"; bk.mkdir()
+    f = c5.backup(cfgA["data"], bk, passphrase="correct horse battery", extras={"certs": homeA / "certs", "config.json": homeA / "config.json"})
+    ca_before = (homeA / "certs" / "ca.crt").read_bytes()
+    # new host: restore to a different root
+    homeB = env.tmp / "homeB"; rootB = env.tmp / "rootB"
+    res = restore.restore_backup(f, "correct horse battery", homeB, root=rootB)
+    assert res["counts"]["Proposals"] == 1 and any("reissue-cert" in w for w in res["warnings"])      # name differs from old config hosts
+    assert (homeB / "certs" / "ca.crt").read_bytes() == ca_before and (rootB / "Projects").exists()
+    with __import__("pytest").raises(SystemExit): restore.restore_backup(f, "correct horse battery", homeB, root=rootB)   # already set up
+    with __import__("pytest").raises(Exception): restore.restore_backup(f, "wrong passphrase!!", env.tmp / "homeC", root=env.tmp / "rootC")
+    cfgB = json.loads((homeB / "config.json").read_text())
+    b = create_app(cfgB["data"], today=env.clock); cb = Client(b)
+    cb.login("owner", PW)
+    assert [x["ProposalNo"] for x in cb.get("/api/proposals").get_json()] == [pno]
+    # re-issue: same CA, new server cert that names the new host
+    server_before = (homeB / "certs" / "server.crt").read_bytes()
+    hosts = restore.reissue_cert(cfgB, ["NEW-PC"])
+    assert "NEW-PC" in hosts and (homeB / "certs" / "ca.crt").read_bytes() == ca_before and (homeB / "certs" / "server.crt").read_bytes() != server_before
+    names = x509.load_pem_x509_certificate((homeB / "certs" / "server.crt").read_bytes()).extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+    assert "NEW-PC" in names

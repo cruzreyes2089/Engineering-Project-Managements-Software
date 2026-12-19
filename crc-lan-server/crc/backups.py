@@ -6,6 +6,12 @@ from . import cli, db as dbm
 
 _lock = threading.Lock()
 
+def ensure_dir(p):
+    """mkdir that also works on a network share root (Path.mkdir raises Access denied there even when it exists)."""
+    p = Path(p)
+    if not p.exists(): p.mkdir(parents=True, exist_ok=True)
+    if not p.is_dir(): raise NotADirectoryError(str(p))
+
 def pass_file(data): return Path(data) / "backup.pass"
 
 def _get(c, k, d=""):
@@ -37,20 +43,25 @@ def run_backup(data):
             s = status(c, data)
             if not s["dir"] or not s["hasPassphrase"]: raise RuntimeError("Set a backup folder and passphrase first.")
             try:
-                dest = Path(s["dir"]); dest.mkdir(parents=True, exist_ok=True)
+                dest = Path(s["dir"]); ensure_dir(dest)
                 home = Path(data).parent
                 enc = cli.backup(data, dest, passphrase=pass_file(data).read_text().strip(), extras={"certs": home / "certs", "config.json": home / "config.json"})
                 if s["dir2"]:
-                    d2 = Path(s["dir2"]); d2.mkdir(parents=True, exist_ok=True); shutil.copy2(enc, d2 / enc.name)
+                    d2 = Path(s["dir2"]); ensure_dir(d2); shutil.copy2(enc, d2 / enc.name)
                 for folder in {dest, Path(s["dir2"])} if s["dir2"] else {dest}:
                     old = sorted(folder.glob("backup-*.crcbak"))
                     for f in old[:-s["keep"]]: f.unlink(missing_ok=True)
                 _set(c, "BackupLastOK", datetime.now().strftime("%Y-%m-%d %H:%M")); _set(c, "BackupLastError", "")
                 c.commit(); return enc.name
             except PermissionError as e:
-                bad = getattr(e, "filename", None) or "a project folder"
-                msg = (f"Windows denied access to {bad}. The account running the server ({getpass.getuser()}) needs Modify permission on the Projects and Administration folders. "
-                       f"In an Administrator PowerShell run: icacls \"{bad}\" /grant \"{getpass.getuser()}:(OI)(CI)M\" /T")
+                bad = str(getattr(e, "filename", None) or "a folder"); me = getpass.getuser()
+                targets = [t.rstrip("\\/").lower() for t in (s["dir"], s["dir2"]) if t]
+                if any(bad.lower().rstrip("\\/").startswith(t) for t in targets):
+                    msg = (f"Windows denied writing to the backup folder {bad}. The account running the server ({me}) must be able to create files there. "
+                           f"Use a local folder or drive (for example E:\\CRC-Backups); a network share path to this same PC often fails.")
+                else:
+                    msg = (f"Windows denied access to {bad}. The account running the server ({me}) needs Modify permission on the Projects and Administration folders. "
+                           f"In an Administrator PowerShell run: $u = \"$env:COMPUTERNAME\\{me}\"  then  icacls \"{bad}\" /grant \"${{u}}:(OI)(CI)M\" /T")
                 _set(c, "BackupLastError", f"{datetime.now():%Y-%m-%d %H:%M} {msg}"[:600]); c.commit(); raise RuntimeError(msg)
             except Exception as e:
                 _set(c, "BackupLastError", f"{datetime.now():%Y-%m-%d %H:%M} {e}"[:400]); c.commit(); raise

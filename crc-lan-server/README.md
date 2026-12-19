@@ -101,3 +101,15 @@ Restore: install the program on the new PC, then `crc-server.exe verify-backup <
 - **Proposals:** rejecting needs a reason. Issuing sets a *Valid until* date (default 30 days, editable). When the date passes, an issued proposal becomes **Expired** automatically (audited); it can be re-issued with a new date. An administrator can **Close** a draft, issued or expired proposal with a reason (not an accepted one).
 - **Time:** an approved week can be **reopened** (Approvals > Approved weeks) with a reason; it returns to the employee as a draft to correct and resubmit. Audited.
 - **Storage:** the Production and Administration folders must be different and not inside one another (checked at setup).
+
+
+## Moving the host to a new computer (or recovering after a crash)
+Needs the latest `.crcbak` file and its passphrase.
+1. Install: unzip the program to `C:\CRC-App` on the new PC. Do **not** run the setup wizard.
+2. Restore (Command Prompt in that folder):
+   `crc-server.exe restore "E:\CRC-Backups\backup-YYYYMMDD-HHMMSS.crcbak" --root "C:\CRC Engineering"`
+   It asks for the passphrase, verifies the backup, puts the database, certificates, config and all project files in place, and prints what to do next. It refuses to overwrite an existing setup or non-empty folders.
+3. If it prints a note that the computer name is new: `crc-server.exe reissue-cert` (add `--host OTHERNAME` for extra names). The **same CA** is kept, so PCs that already installed `ca.crt` keep working. Restart the server afterwards.
+4. Windows parts (not in the backup): as Administrator run `crc-server.exe integrate` (firewall + start-at-boot as SYSTEM), create the `crcfiles` account, and share the Projects and Administration folders again (see the share steps above).
+5. Start the server, sign in, then: Staff > Shared folder addresses (if the name changed), Staff > Backups (re-enter the passphrase; it is never stored in the backup), Staff > Manager.io link (check).
+6. Employee PCs: nothing if the computer name is unchanged. If it changed, run `windows\setup-client.ps1 -Server NEWNAME` once on each PC to refresh the folder links.

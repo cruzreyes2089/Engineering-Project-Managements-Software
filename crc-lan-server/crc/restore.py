@@ -1,0 +1,48 @@
+"""Restore a .crcbak onto a (new) host and re-issue the server certificate under the same CA."""
+import json, shutil, socket
+from pathlib import Path
+from . import cli, db as dbm, security as sec
+
+def restore_backup(src, passphrase, home, root=None, force=False):
+    from .launcher import detect_hosts
+    home = Path(home); src = Path(src); tmp = home / "_restore_tmp"
+    if (home / "config.json").exists() and not force:
+        raise SystemExit("This computer is already set up. Restore only onto a fresh install (or use --force, which replaces the data).")
+    home.mkdir(parents=True, exist_ok=True); shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        bdir = sec.unpack_encrypted(src, tmp, passphrase)
+        problems, info = cli.verify_backup(bdir)
+        if problems: raise SystemExit("Backup failed verification, nothing restored: " + "; ".join(problems))
+        old = json.loads((bdir / "config.json").read_text()) if (bdir / "config.json").exists() else {}
+        root = Path(root or old.get("root") or "")
+        if not str(root).strip() or str(root) == ".": raise SystemExit("Say where project folders go: --root D:\\CRC Engineering")
+        prod, adm = root / "Projects", root / "Administration"; cli.check_roots(prod, adm)
+        for t in (prod, adm):
+            if t.exists() and any(t.iterdir()): raise SystemExit(f"{t} is not empty. Choose an empty folder or move its contents first.")
+        data, certs = home / "data", home / "certs"
+        if (data / "crc.db").exists():
+            if not force: raise SystemExit("A database already exists here.")
+            (data / "crc.db").unlink()
+        data.mkdir(parents=True, exist_ok=True); shutil.copy2(bdir / "crc.db", data / "crc.db")
+        for label, tgt in (("Projects", prod), ("Administration", adm)):
+            tgt.mkdir(parents=True, exist_ok=True)
+            if (bdir / label).exists(): shutil.copytree(bdir / label, tgt, dirs_exist_ok=True)
+        if (bdir / "certs").exists(): shutil.copytree(bdir / "certs", certs, dirs_exist_ok=True)
+        c = dbm.connect(data / "crc.db")
+        try: c.execute("UPDATE DocumentStorageSettings SET ProductionRootPath=?,RestrictedRootPath=?", (str(prod), str(adm))); c.commit()
+        finally: c.close()
+        hosts = detect_hosts(); warnings = []
+        if not (certs / "ca.crt").exists(): warnings.append("The backup has no certificates; run: crc-server.exe reissue-cert (every PC must then install the new ca.crt).")
+        elif socket.gethostname() not in old.get("hosts", []):
+            warnings.append(f"This computer's name ({socket.gethostname()}) is new. Run: crc-server.exe reissue-cert  (same CA, so PCs keep trust). Then update Staff > Shared folder addresses.")
+        cfg = {"data": str(data), "certs": str(certs), "port": old.get("port", 8750), "root": str(root), "hosts": hosts}
+        (home / "config.json").write_text(json.dumps(cfg, indent=1))
+        return {"counts": info, "warnings": warnings, "root": str(root)}
+    finally: shutil.rmtree(tmp, ignore_errors=True)
+
+def reissue_cert(cfg, extra_hosts=()):
+    from .launcher import detect_hosts
+    hosts = list(dict.fromkeys(detect_hosts() + list(extra_hosts) + list(cfg.get("hosts", [])) + ["localhost", "127.0.0.1"]))
+    company = "CRC"
+    sec.make_certs(cfg["certs"], hosts, company)      # keeps the existing CA, so installed ca.crt stays trusted
+    cfg["hosts"] = hosts; return hosts

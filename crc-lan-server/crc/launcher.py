@@ -105,6 +105,22 @@ def main(argv=None):
     if argv[0] == "setup":
         if cfg: sys.exit("Already set up.")
         return wizard()
+    if argv[0] == "restore":
+        import argparse
+        from .restore import restore_backup
+        ap = argparse.ArgumentParser(prog="crc-server restore"); ap.add_argument("file"); ap.add_argument("--root"); ap.add_argument("--force", action="store_true")
+        n = ap.parse_args(argv[1:])
+        pw = os.environ.get("CRC_BACKUP_PASSPHRASE") or getpass.getpass("Backup passphrase: ")
+        r = restore_backup(n.file, pw, os.environ.get("CRC_HOME") or default_home(), n.root, n.force)
+        print("Restored.", json.dumps(r["counts"]))
+        for w in r["warnings"]: print("NOTE:", w)
+        print("Next: run 'crc-server.exe integrate' as Administrator, share the folders, then start the server and re-enter the backup passphrase in Staff > Backups.")
+        return
+    if argv[0] == "reissue-cert":
+        if not cfg: sys.exit("Run setup or restore first.")
+        from .restore import reissue_cert
+        hosts = reissue_cert(cfg, [argv[i + 1] for i, a in enumerate(argv) if a == "--host" and i + 1 < len(argv)])
+        config_path(os.environ.get("CRC_HOME")).write_text(json.dumps(cfg, indent=1)); print("New server certificate for:", ", ".join(hosts)); print("Same CA: PCs that already trust ca.crt keep working. Restart the server."); return
     if argv[0] == "integrate":
         if not cfg: sys.exit("Run setup first.")
         for label, ok in windows_integrate(cfg): print(("OK    " if ok else "FAILED ") + label)
