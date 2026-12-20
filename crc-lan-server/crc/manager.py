@@ -2,7 +2,7 @@
 Auth: X-API-KEY header. Lists come back as {"salesInvoices":[...], "totalRecords":n, ...}."""
 import json, re, time, urllib.error, urllib.parse, urllib.request
 
-PNO = re.compile(r"(?<!\d)(\d{2}-\d{4})(?!\d)")
+PNO = re.compile(r"(?<![\dA-Za-z])(\d{2}-\d{4})(?!\d)")
 FIELDS = ["IssueDate", "Reference", "Customer", "Description", "Project", "InvoiceAmount", "BalanceDue", "Status"]
 
 class ManagerError(Exception): pass

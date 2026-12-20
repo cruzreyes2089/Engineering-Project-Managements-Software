@@ -77,6 +77,7 @@ def verify_backup(bdir):
         if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != h: problems.append(f"file mismatch {rel}")
     info = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("Users", "Proposals", "Projects", "TimeEntries")}
     info["sequences"] = dict(c.execute("SELECT Year,LastNumber FROM NumberSequences").fetchall())
+    info["proposalSequences"] = dict(c.execute("SELECT Year,LastNumber FROM ProposalSequences").fetchall())
     return problems, info
 
 def main(argv=None):

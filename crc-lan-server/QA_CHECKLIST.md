@@ -101,17 +101,22 @@ Write each temporary password on paper, sign in once, and set a new password of 
 
 ### C2. Fixed-fee proposal becomes a project
 - **Do:** Proposals, **+ New proposal**. Client "QA Test Client", any title and address, fee type Fixed, fee 5000. Create it. Click **Conflict screen**, tick every box, then **Issue**, then **Accepted**.
-- **Expect:** The status is Accepted. The project appears in Projects with the client's name and Folders "Ready". A folder with the project number exists on the server.
+- **Expect:** The proposal number looks like `P26-0001` and the status is Accepted. The project appears in Projects with its own number (`26-0001`), the proposal number in the Proposal column and the client's name. Folders show "Ready". On the server the project has folders in Projects and Administration, and the proposal has an Administration folder only.
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### C3. Work cannot start without the signed contract
-- **Do:** On that project click **Authorize work**. Then click **Documents**, choose type **Signed Contract**, upload any PDF, and click **Authorize work** again.
+- **Do:** On that project (in the Projects tab) click **Authorize work**. Then click that project's **Documents**, choose type **Signed Contract**, upload any PDF, and click **Authorize work** again.
 - **Expect:** The first try is refused with "Upload the signed contract before authorizing work". The second works and the status becomes Active.
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### C4. Time-and-materials and not-to-exceed proposals
 - **Do:** Create one T&M proposal (leave the flat rate blank) and one NTE proposal with a cap of 1000. Accept both and authorize them.
 - **Expect:** The NTE project shows "cap used %". After hours worth 800 are logged it shows a warning at 80%, and again at 100%.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### C4b. No gaps in project numbers
+- **Do:** Create three proposals. Reject the middle one (with a reason). Accept the other two.
+- **Expect:** The projects are numbered one after the other (for example 26-0003 and 26-0004), with no missing number between them.
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### C5. Reject, reopen and close a proposal

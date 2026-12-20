@@ -108,16 +108,18 @@ def create_app(data_dir, today=None):
             conn().execute("ROLLBACK" if et else "COMMIT")
             return False
 
-    def allocate_number(year):
-        c = conn(); yy = f"{year % 100:02d}"
-        c.execute("INSERT OR IGNORE INTO NumberSequences VALUES(?,0)", (year,))
-        s = Path(dbm_settings("ProductionRootPath")) if dbm_settings("ProductionRootPath") else None
+    def allocate_number(year, kind="project"):
+        """Project numbers are YY-NNNN (no gaps except cancelled projects); proposal numbers are PYY-NNNN, a separate sequence."""
+        c = conn(); yy = f"{year % 100:02d}"; proposal = kind == "proposal"
+        tbl, pre = ("ProposalSequences", "P") if proposal else ("NumberSequences", "")
+        c.execute(f"INSERT OR IGNORE INTO {tbl} VALUES(?,0)", (year,))
+        s = Path(dbm_settings("ProductionRootPath")) if dbm_settings("ProductionRootPath") and not proposal else None
         a = Path(dbm_settings("RestrictedRootPath")) if dbm_settings("RestrictedRootPath") else None
         while True:
-            c.execute("UPDATE NumberSequences SET LastNumber=LastNumber+1 WHERE Year=?", (year,))
-            n = c.execute("SELECT LastNumber FROM NumberSequences WHERE Year=?", (year,)).fetchone()[0]
+            c.execute(f"UPDATE {tbl} SET LastNumber=LastNumber+1 WHERE Year=?", (year,))
+            n = c.execute(f"SELECT LastNumber FROM {tbl} WHERE Year=?", (year,)).fetchone()[0]
             if n > 9999: raise ApiError(409, "Annual number space exhausted.")
-            no = f"{yy}-{n:04d}"
+            no = f"{pre}{yy}-{n:04d}"
             # never hand out a number whose folder already exists on disk without a DB record
             if any(r and fl.find_by_prefix(r / str(year), no) for r in (s, a)): continue
             return no
@@ -322,7 +324,7 @@ def create_app(data_dir, today=None):
     def provision(number, address, want_project):
         """Create/reuse folders outside the DB transaction; state is recorded so failures can be retried."""
         prod, adm = dbm_settings("ProductionRootPath"), dbm_settings("RestrictedRootPath")
-        year = 2000 + int(number[:2])
+        year = 2000 + int(re.match(r"[A-Za-z]*(\d{2})-", number).group(1))
         try:
             ap, _ = fl.ensure(Path(adm), year, number, address, fl.ADMIN_SUBS)
             pp = None
@@ -350,7 +352,7 @@ def create_app(data_dir, today=None):
     @need("Proposals.View")
     def proposals():
         expire_proposals()
-        rows = conn().execute("""SELECT p.*,COALESCE(NULLIF(c.CompanyName,''),c.LastName) ClientName,(SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact FROM Proposals p
+        rows = conn().execute("""SELECT p.*,(SELECT ProjectNo FROM Projects j WHERE j.ProjectID=p.ProjectID) ProjectNo,COALESCE(NULLIF(c.CompanyName,''),c.LastName) ClientName,(SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact FROM Proposals p
             LEFT JOIN Clients c ON c.ClientID=p.ClientID ORDER BY p.ProposalNo DESC""").fetchall()
         return jsonify([dict(r) for r in rows])
 
@@ -368,7 +370,7 @@ def create_app(data_dir, today=None):
         with Tx() as tx:
             if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
             if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone(): raise ApiError(400, "Unknown client.")
-            today = business_today(); no = allocate_number(today.year)
+            today = business_today(); no = allocate_number(today.year, "proposal")
             cur = conn().execute("""INSERT INTO Proposals(ProposalNo,ClientID,ProposalDate,Fee,Status,Notes,ProjectSummary,ProjectLocationText,
                PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                (no, d["ClientID"], today.isoformat(), fee, "Draft", d.get("Notes"), d["ProjectSummary"], d["ProjectLocationText"],
@@ -514,23 +516,25 @@ def create_app(data_dir, today=None):
         with Tx() as tx:
             p = get_prop(pid)
             if p["ProjectID"]:  # already accepted: idempotent, same project
-                return jsonify(ProjectID=p["ProjectID"], ProjectNo=p["ProposalNo"], already=True)
+                return jsonify(ProjectID=p["ProjectID"], ProjectNo=conn().execute("SELECT ProjectNo FROM Projects WHERE ProjectID=?", (p["ProjectID"],)).fetchone()[0], already=True)
             if conflict_required() and p["ConflictCleared"] != 1: raise ApiError(409, "Conflict screen not cleared.")
             if p["Status"] not in ("Issued", "Draft"): raise ApiError(409, f"Cannot accept a {p['Status']} proposal.")
+            # proposals numbered before separate numbering (no "P") keep their number; new ones get the next project number
+            pno = p["ProposalNo"] if not p["ProposalNo"].startswith("P") else allocate_number(business_today().year)
             cur = conn().execute("""INSERT INTO Projects(ProjectNo,ClientID,ProjectName,ProjectAddress,Status,ContractAmount,ScopeNotes,CreatedAt,ProposalID,FeeType,HourlyRate,BillingMethod)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (p["ProposalNo"], p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (pno, p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
                "Pending Authorization", p["Fee"], p["Scope"], utcnow(), pid, p["FeeType"], p["HourlyRate"], p["FeeType"]))
             pj = cur.lastrowid
             conn().execute("UPDATE Proposals SET ProjectID=? WHERE ProposalID=?", (pj, pid))
             transition(pid, ["Issued", "Draft"], "Accepted", {"AcceptedDate": utcnow()[:10], "AcceptedBy": g.user["name"], "AcceptanceNote": d.get("note")})
-            audit("Accept", "Proposals", pid, p["ProposalNo"])
-        st, det = provision(p["ProposalNo"], p["ProjectLocationText"], True)
+            audit("Accept", "Proposals", pid, f"{p['ProposalNo']} -> {pno}")
+        st, det = provision(pno, p["ProjectLocationText"], True)
         conn().execute("UPDATE Projects SET FolderStatus=? WHERE ProjectID=?", (st, pj))
-        row = conn().execute("SELECT ProjectPath,AdminPath FROM EngagementFolders WHERE Number=?", (p["ProposalNo"],)).fetchone()
+        row = conn().execute("SELECT ProjectPath,AdminPath FROM EngagementFolders WHERE Number=?", (pno,)).fetchone()
         if st == "Ready":
             conn().execute("""INSERT OR IGNORE INTO ProjectFolderRegistry(ProjectID,ProductionFolderPath,RestrictedFolderPath,FolderStructureVersion,
               ProvisionStatus,CreatedAt,CreatedBy) VALUES(?,?,?,?,?,?,?)""", (pj, row["ProjectPath"], row["AdminPath"], "1", "Ready", utcnow(), g.user["name"]))
-        return jsonify(ProjectID=pj, ProjectNo=p["ProposalNo"], FolderStatus=st, FolderDetail=det), 201
+        return jsonify(ProjectID=pj, ProjectNo=pno, FolderStatus=st, FolderDetail=det), 201
 
     @app.post("/api/projects/<int:pj>/authorize")
     @need("Projects.Admin")
@@ -564,7 +568,7 @@ def create_app(data_dir, today=None):
     def projects():
         u = g.user
         base = """SELECT p.ProjectID,p.ProjectNo,p.ProjectName,p.ProjectAddress,p.Status,p.ClientID,p.FolderStatus,p.WorkAuthorized,
-                  p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,
+                  p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,(SELECT pr.ProposalNo FROM Proposals pr WHERE pr.ProposalID=p.ProposalID) ProposalNo,
                   (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
                   (SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact,
                   CASE WHEN p.FeeType='NTE' AND p.ContractAmount>0 THEN ROUND(100.0*(SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,(SELECT e.BillableRate FROM Employees e WHERE e.EmployeeID=t.EmployeeID),(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t
@@ -2003,6 +2007,7 @@ def create_app(data_dir, today=None):
         if not fobj or not fobj.filename: raise ApiError(400, "Choose a file.")
         area, sub = DOC_CATS[cat]
         f, pj = engagement(number); area_check(area, pj, True)
+        if cat == "Signed Contract" and pj is None: raise ApiError(409, "Upload the signed contract on the project, after the proposal is accepted.")
         name = fl.safe_suffix(os.path.basename(fobj.filename.replace("\\", "/"))) or "file"
         ext = os.path.splitext(name)[1].lower()
         if ext in BLOCKED_EXT: raise ApiError(400, f"File type {ext} is not allowed.")
@@ -2028,7 +2033,7 @@ def create_app(data_dir, today=None):
                (pj, number, f"{number}-D{conn().execute('SELECT COALESCE(MAX(DocumentID),0)+1 FROM ProjectDocuments').fetchone()[0]:04d}", cat, title, rev,
                 business_today().isoformat(), dest.name, str(dest), request.form.get("notes"), size, utcnow(), g.user["name"], g.user["id"], area, h.hexdigest(), sub, co_id))
             if prev: conn().execute("UPDATE ProjectDocuments SET Status='Superseded',ModifiedAt=?,ModifiedBy=? WHERE DocumentID=?", (utcnow(), g.user["name"], prev["DocumentID"]))
-            if cat == "Signed Contract": conn().execute("UPDATE Proposals SET SignedAgreementAttached=1 WHERE ProposalNo=?", (number,))
+            if cat == "Signed Contract": conn().execute("UPDATE Proposals SET SignedAgreementAttached=1 WHERE ProposalNo=? OR (? IS NOT NULL AND ProjectID=?)", (number, pj, pj))
             conn().execute("INSERT INTO ProjectDocumentAudit(DocumentID,ProjectID,ActionDate,ActionBy,ActionType,Details) VALUES(?,?,?,?,?,?)",
                            (cur.lastrowid, pj, utcnow(), g.user["name"], "Add", f"{cat} rev {rev} sha256={h.hexdigest()[:16]}"))
         return jsonify(DocumentID=cur.lastrowid, Revision=rev, Sha256=h.hexdigest()), 201

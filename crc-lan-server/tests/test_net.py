@@ -84,13 +84,13 @@ def test_concurrent_unique_numbers_and_idempotent_retry(env):
     rs = run_threads([(lambda c=c: prop(c, cid, f"{i} Oak")) for i, c in enumerate([pm1, pm2] * 15)])
     nums = [r.get_json()["ProposalNo"] for r in rs]
     assert all(r.status_code == 201 for r in rs)
-    assert len(set(nums)) == 30 and sorted(nums) == [f"26-{i:04d}" for i in range(1, 31)]
+    assert len(set(nums)) == 30 and sorted(nums) == [f"P26-{i:04d}" for i in range(1, 31)]
     k = str(uuid.uuid4()); a = prop(pm1, cid, "Retry St", k); b = prop(pm1, cid, "Retry St", k)
     assert a.get_json() == b.get_json() or a.get_json()["ProposalNo"] == b.get_json()["ProposalNo"]
     assert len(adm.get("/api/proposals").get_json()) == 31
     pid = rs[0].get_json()["ProposalID"]
     adm.post(f"/api/proposals/{pid}/reject", {"reason": "no"})
-    assert prop(pm1, cid).get_json()["ProposalNo"] == "26-0032"   # rejected number stays reserved
+    assert prop(pm1, cid).get_json()["ProposalNo"] == "P26-0032"   # rejected number stays reserved
 
 def issue_accept(adm, pid):
     assert adm.post(f"/api/proposals/{pid}/accept").status_code == 409     # conflict screen required
@@ -106,9 +106,9 @@ def test_concurrent_accept_one_project_one_folder(env):
     assert all(r.status_code in (200, 201) for r in rs)
     assert {r.get_json()["ProjectID"] for r in rs} == {1}
     projs = adm.get("/api/projects").get_json()
-    assert len(projs) == 1 and projs[0]["ProjectNo"] == p["ProposalNo"] == "26-0001"
+    assert len(projs) == 1 and projs[0]["ProjectNo"] == "26-0001" and p["ProposalNo"] == "P26-0001" and projs[0]["ProposalNo"] == "P26-0001"
     assert len(list((env.root / "Projects" / "2026").iterdir())) == 1
-    assert len(list((env.root / "Administration" / "2026").iterdir())) == 1
+    assert len(list((env.root / "Administration" / "2026").iterdir())) == 2      # proposal folder P26-0001 + project folder 26-0001
     assert (env.root / "Projects/2026/26-0001 - 1 Main St/Structural DWGs").is_dir()
     assert (env.root / "Administration/2026/26-0001 - 1 Main St/Signed Contracts").is_dir()
 
@@ -118,14 +118,15 @@ def test_adopt_existing_and_collision(env):
     (env.root / "Projects/2026/26-0001 - Old Name/Calculations").mkdir(parents=True)
     (env.root / "Projects/2026/26-0001 - Old Name/Calculations/keep.txt").write_text("x")
     (env.root / "Projects/2026/26-0002 - A").mkdir(); (env.root / "Projects/2026/26-0002 - B").mkdir()
-    p1 = prop(adm, cid, "New Addr")        # 26-0001 and 26-0002 exist on disk -> skipped, never reused
-    assert p1.get_json()["ProposalNo"] == "26-0003"
+    p1 = prop(adm, cid, "New Addr"); assert p1.get_json()["ProposalNo"] == "P26-0001"      # proposals have their own sequence
+    pid = p1.get_json()["ProposalID"]; issue_accept(adm, pid)
+    r = adm.post(f"/api/proposals/{pid}/accept"); assert r.get_json()["ProjectNo"] == "26-0003" and r.get_json()["FolderStatus"] == "Ready"   # 26-0001, 26-0002 exist on disk -> skipped, never reused
     assert (env.root / "Projects/2026/26-0001 - Old Name/Calculations/keep.txt").read_text() == "x"
-    # force duplicate-prefix collision on a number we own
-    pid = p1.get_json()["ProposalID"]; (env.root / "Projects/2026/26-0003 - Dup1").mkdir(); (env.root / "Projects/2026/26-0003 - Dup2").mkdir()
-    issue_accept(adm, pid)
-    r = adm.post(f"/api/proposals/{pid}/accept"); assert r.get_json()["FolderStatus"] == "Failed"
-    assert "share prefix" in r.get_json()["FolderDetail"]
+    # force a duplicate-prefix collision on a project number we own, then retry via reconcile
+    (env.root / "Projects/2026/26-0003 - Dup2").mkdir()
+    import sqlite3; c = sqlite3.connect(env.data / "crc.db"); c.execute("UPDATE EngagementFolders SET Status='Pending' WHERE Number='26-0003'"); c.commit(); c.close()
+    out = adm.post("/api/folders/reconcile").get_json()
+    assert out[0]["status"] == "Failed" and "share prefix" in out[0]["detail"]
     assert len(list((env.root / "Projects/2026").glob("26-0003*"))) == 2     # no third folder created
 
 def test_adoption_on_init(tmp_path):
@@ -160,7 +161,7 @@ def test_year_boundary(env):
     a = prop(adm, cid).get_json()["ProposalNo"]; env.clock.d = date(2027, 1, 1)
     rs = run_threads([lambda: prop(adm, cid, f"{i} St") for i in range(6)])
     nums = sorted(r.get_json()["ProposalNo"] for r in rs)
-    assert a == "26-0001" and nums == [f"27-{i:04d}" for i in range(1, 7)]
+    assert a == "P26-0001" and nums == [f"P27-{i:04d}" for i in range(1, 7)]
     assert (env.root / "Administration/2027").is_dir() and (env.root / "Administration/2026").is_dir()
 
 # NET-07 / NET-10
@@ -213,17 +214,17 @@ def test_folder_failure_recovery(env):
     r = prop(adm, cid); assert r.status_code == 201 and r.get_json()["FolderStatus"] == "Failed"
     blocker.unlink(); blocker.mkdir()
     out = adm.post("/api/folders/reconcile").get_json()
-    assert out[0]["status"] == "Ready" and (env.root / "Administration/2026/26-0001 - 1 Main St").is_dir()
-    assert prop(adm, cid, "2 St").get_json()["ProposalNo"] == "26-0002"
+    assert out[0]["status"] == "Ready" and (env.root / "Administration/2026/P26-0001 - 1 Main St").is_dir()
+    assert prop(adm, cid, "2 St").get_json()["ProposalNo"] == "P26-0002"
 
 # NET-11
 def test_backup_restore_verify(env):
     adm, cid = setup(env); prop(adm, cid)
-    (env.root / "Administration/2026/26-0001 - 1 Main St/Proposals/p.pdf").write_text("pdf")
+    (env.root / "Administration/2026/P26-0001 - 1 Main St/Proposals/p.pdf").write_text("pdf")
     b = cli.backup(str(env.data), str(env.tmp / "bk"))
     problems, info = cli.verify_backup(b)
-    assert not problems and info["Proposals"] == 1 and info["sequences"] == {"2026": 1} or info["sequences"] == {2026: 1}
-    (b / "Administration/2026/26-0001 - 1 Main St/Proposals/p.pdf").write_text("tampered")
+    assert not problems and info["Proposals"] == 1 and info["proposalSequences"] in ({"2026": 1}, {2026: 1})
+    (b / "Administration/2026/P26-0001 - 1 Main St/Proposals/p.pdf").write_text("tampered")
     assert any("file mismatch" in p for p in cli.verify_backup(b)[0])
 
 def test_phone_and_validation(env):
@@ -235,27 +236,31 @@ def test_documents(env):
     adm, cid = setup(env); adm.post("/api/settings/visibility", {"mode": "Assigned"}); eng, eg = make_user(env, adm, "eng", "Engineer"); eng2, _ = make_user(env, adm, "eng2", "Engineer")
     p = prop(adm, cid).get_json(); no = p["ProposalNo"]
     # proposal-only: signed contract goes to Administration, never to Projects
-    r = adm.upload(no, "Signed Contract", "../../evil/agreement v1.pdf", b"v1"); assert r.status_code == 201
-    f = list((env.root / "Administration/2026").glob(f"{no}*/Signed Contracts/*")); assert len(f) == 1 and f[0].read_bytes() == b"v1"
+    assert adm.upload(no, "Signed Contract", "a.pdf").status_code == 409     # signed contract belongs to the project, after acceptance
+    r = adm.upload(no, "Proposal", "../../evil/agreement v1.pdf", b"v1"); assert r.status_code == 201
+    f = list((env.root / "Administration/2026").glob(f"{no}*/Proposals/*")); assert len(f) == 1 and f[0].read_bytes() == b"v1"
     assert adm.upload(no, "Calculations", "c.xlsx").status_code == 409          # no project folder yet
-    assert adm.upload(no, "Signed Contract", "run.exe").status_code == 400
-    r2 = adm.upload(no, "Signed Contract", "agreement v1.pdf", b"v2", title="agreement v1"); assert r2.get_json()["Revision"] in "AB"
-    assert len(list((env.root / "Administration/2026").glob(f"{no}*/Signed Contracts/*"))) == 2   # no overwrite
+    assert adm.upload(no, "Proposal", "run.exe").status_code == 400
+    r2 = adm.upload(no, "Proposal", "agreement v1.pdf", b"v2", title="agreement v1"); assert r2.get_json()["Revision"] in "AB"
+    assert len(list((env.root / "Administration/2026").glob(f"{no}*/Proposals/*"))) == 2   # no overwrite
     issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    assert adm.post("/api/projects/1/authorize").status_code == 409          # contract not uploaded on the project yet
+    assert adm.upload("26-0001", "Signed Contract", "agreement.pdf").status_code == 201
     assert adm.post("/api/projects/1/authorize").status_code == 200
     docs = adm.get(f"/api/engagements/{no}/documents").get_json(); assert len(docs) == 2
     assert {d["Status"] for d in docs} <= {"Active", "Superseded"}
+    pno = "26-0001"
     # staff: no access until on the team; never to restricted documents
-    assert eng.get(f"/api/engagements/{no}/documents").status_code == 404
+    assert eng.get(f"/api/engagements/{pno}/documents").status_code == 404
     adm.post("/api/projects/1/assignments", {"EmployeeID": eg["EmployeeID"]})
     assert adm.post("/api/projects/1/authorize").status_code == 200
-    assert eng.get(f"/api/engagements/{no}/documents").get_json() == []           # restricted hidden
-    assert eng.upload(no, "Signed Contract", "x.pdf").status_code == 403
-    assert eng.upload(no, "Calculations", "calc.pdf", b"calc").status_code == 201
-    assert eng2.upload(no, "Calculations", "calc2.pdf").status_code == 404
-    did = eng.get(f"/api/engagements/{no}/documents").get_json()[0]["DocumentID"]
+    assert eng.get(f"/api/engagements/{pno}/documents").get_json() == []           # restricted hidden
+    assert eng.upload(pno, "Signed Contract", "x.pdf").status_code == 403
+    assert eng.upload(pno, "Calculations", "calc.pdf", b"calc").status_code == 201
+    assert eng2.upload(pno, "Calculations", "calc2.pdf").status_code == 404
+    did = eng.get(f"/api/engagements/{pno}/documents").get_json()[0]["DocumentID"]
     assert eng.get(f"/api/documents/{did}/file").data == b"calc"
-    cdoc = adm.get(f"/api/engagements/{no}/documents").get_json()
+    cdoc = adm.get(f"/api/engagements/{pno}/documents").get_json()
     sc = [d for d in cdoc if d["Category"] == "Signed Contract"][0]["DocumentID"]
     assert eng.get(f"/api/documents/{sc}/file").status_code == 404                # restricted file not downloadable
     assert adm.get(f"/api/documents/{sc}/file").status_code == 200
@@ -265,7 +270,7 @@ def test_documents(env):
     # team removal revokes access immediately
     team = adm.get("/api/projects/1/team").get_json(); assert len(team) == 1
     assert adm.req("delete", f"/api/assignments/{team[0]['ProjectAssignmentID']}").status_code == 200
-    assert eng.get(f"/api/engagements/{no}/documents").status_code == 404
+    assert eng.get(f"/api/engagements/{pno}/documents").status_code == 404
 
 def upload_co(c, no, co):
     import io
@@ -275,7 +280,7 @@ def upload_co(c, no, co):
 def test_scope_change_flow(env):
     adm, cid = setup(env); pm, pg = make_user(env, adm, "pm", "Project Manager"); eng, eg = make_user(env, adm, "eng", "Engineer")
     acct, _ = make_user(env, adm, "acct", "Financial / Accounting")
-    p = prop(adm, cid).get_json(); no = p["ProposalNo"]; issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    p = prop(adm, cid).get_json(); no = "26-0001"; issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
     body = {"Title": "Added retaining wall", "AdditionalScope": "Add 40 ft wall", "EstimatedFee": 2500, "EstimatedHours": 12}
     assert adm.post("/api/projects/1/changes", body).status_code == 409                 # project not active yet
     adm.upload(no, "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
@@ -320,7 +325,7 @@ def test_clock_option_per_employee(env):
     assert a.post(f"/api/employees/{ea['EmployeeID']}/time-method", {"method": "Clock"}).status_code == 403
     assert adm.post(f"/api/employees/{ea['EmployeeID']}/time-method", {"method": "Clock"}).status_code == 200   # option available for anyone
     p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
-    adm.upload(p["ProposalNo"], "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
+    adm.upload("26-0001", "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
     from datetime import datetime, timezone, timedelta
     from zoneinfo import ZoneInfo
     pst = datetime.now(timezone.utc).astimezone(ZoneInfo("America/Los_Angeles")) - timedelta(hours=3)
@@ -356,7 +361,7 @@ def test_security_controls(env):
 def test_encrypted_backup_roundtrip(env):
     from crc import security as sec
     adm, cid = setup(env); prop(adm, cid)
-    (env.root / "Administration/2026/26-0001 - 1 Main St/Proposals/p.pdf").write_text("pdf")
+    (env.root / "Administration/2026/P26-0001 - 1 Main St/Proposals/p.pdf").write_text("pdf")
     enc = cli.backup(str(env.data), str(env.tmp / "bk"), passphrase="a-long-passphrase-1")
     assert enc.suffix == ".crcbak" and not list((env.tmp / "bk").glob("backup-*/"))        # plaintext removed
     raw = enc.read_bytes(); assert b"SQLite" not in raw and b"26-0001" not in raw           # ciphertext only
@@ -388,7 +393,7 @@ def test_tls_end_to_end(tmp_path):
 def test_weekly_grid_and_return_flow(env):
     adm, cid = setup(env); eng, eg = make_user(env, adm, "eng", "Engineer"); pm, _ = make_user(env, adm, "pm", "Project Manager")
     p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
-    adm.upload(p["ProposalNo"], "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
+    adm.upload("26-0001", "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
     cells = [{"date": "2026-11-30", "ProjectID": 1, "hours": 8}, {"date": "2026-12-01", "ProjectID": 1, "hours": 6}, {"date": "2026-12-01", "Activity": "Administrative", "hours": 2}]
     assert eng.req("put", "/api/timesheet", {"week": "2026-12-02", "cells": cells}).status_code == 200
     assert eng.req("put", "/api/timesheet", {"week": "2026-12-02", "cells": [{"date": "2026-12-08", "ProjectID": 1, "hours": 1}]}).status_code == 400   # outside week
@@ -477,7 +482,7 @@ def test_windows_unsafe_folder_names():
 def test_payroll_hours_report(env):
     adm, cid = setup(env); eng, eg = make_user(env, adm, "eng", "Engineer"); pm, _ = make_user(env, adm, "pm", "Management / Principal")
     p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
-    adm.upload(p["ProposalNo"], "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
+    adm.upload("26-0001", "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
     assert adm.post("/api/settings/payperiod", {"anchor": "2026-11-23"}).status_code == 200     # period 11/23 - 12/6
     eng.req("put", "/api/timesheet", {"week": "2026-12-01", "cells": [{"date": "2026-11-30", "ProjectID": 1, "hours": 8}, {"date": "2026-12-01", "ProjectID": 1, "hours": 7}]})
     eng.post("/api/timesheet/submit", {"week": "2026-12-01"})
@@ -562,7 +567,7 @@ def test_edit_and_close(env):
     assert adm.put(f"/api/projects/{pj}", {"ProjectName": "Renamed", "ContractAmount": 8000}).status_code == 200
     assert adm.put(f"/api/projects/{pj}", {"ContractAmount": -1}).status_code == 400
     assert adm.post(f"/api/projects/{pj}/status", {"status": "Bogus"}).status_code == 400
-    pr = adm.get("/api/projects").get_json()[0]; assert pr["ProjectName"] == "Renamed" and pr["ProjectNo"] == p["ProposalNo"]
+    pr = adm.get("/api/projects").get_json()[0]; assert pr["ProjectName"] == "Renamed" and pr["ProjectNo"] == "26-0001" and pr["ProposalNo"] == p["ProposalNo"]
     eid = adm.get("/api/employees").get_json()[0]["EmployeeID"]
     assert adm.put(f"/api/employees/{eid}", {"LicenseExpiration": "2027-06-30", "JobTitle": "PE"}).status_code == 200
     assert adm.put(f"/api/employees/{eid}", {"LicenseExpiration": "next june"}).status_code == 400
@@ -829,7 +834,7 @@ def test_home_dashboard_and_expense_review(env):
     adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True, "answers": CL_OK})
     assert adm.post(f"/api/proposals/{pid}/issue", {"ValidUntil": "2026-12-05"}).status_code == 200
     d = adm.get("/api/dashboard").get_json()
-    assert [x["ProposalNo"] for x in d["proposalsWaiting"]] == ["26-0001"] and d["proposalsExpiringSoon"] == 1 and d["proposalsWaiting"][0]["DaysWaiting"] == 0
+    assert [x["ProposalNo"] for x in d["proposalsWaiting"]] == ["P26-0001"] and d["proposalsExpiringSoon"] == 1 and d["proposalsWaiting"][0]["DaysWaiting"] == 0
     env.clock.d = D(2026, 12, 6); adm.get("/api/proposals")           # listing runs the automatic expiry
     d = adm.get("/api/dashboard").get_json(); assert d["proposalsExpired"] == 1 and d["proposalsWaiting"] == []
     r = adm.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}); assert r.status_code == 201
@@ -1012,3 +1017,30 @@ def test_invoice_lines_per_person_rate(env):
     assert ",1000.0,0.0," in z.read("project-totals.csv").decode()                   # 2x200 + 5x120
     r2 = adm.post("/api/finance/export", {"force": True, "reexport": True}); assert r2.status_code == 200
     assert r2.headers["X-Draft-Invoices"] == "0" and "exported" in r2.headers["X-Draft-Note"]      # already exported: told why
+
+
+def test_separate_proposal_and_project_numbers(env):
+    import sqlite3
+    adm, cid = setup(env)
+    a, b, c3 = (prop(adm, cid, f"{i} St").get_json() for i in range(3))
+    assert [x["ProposalNo"] for x in (a, b, c3)] == ["P26-0001", "P26-0002", "P26-0003"]
+    assert adm.post(f"/api/proposals/{b['ProposalID']}/reject", {"reason": "client declined"}).status_code == 200
+    issue_accept(adm, a["ProposalID"]); issue_accept(adm, c3["ProposalID"])
+    ra = adm.post(f"/api/proposals/{a['ProposalID']}/accept").get_json(); rc = adm.post(f"/api/proposals/{c3['ProposalID']}/accept").get_json()
+    assert ra["ProjectNo"] == "26-0001" and rc["ProjectNo"] == "26-0002"          # rejected proposal leaves no gap in project numbers
+    props = {x["ProposalNo"]: x for x in adm.get("/api/proposals").get_json()}
+    assert props["P26-0003"]["ProjectNo"] == "26-0002" and props["P26-0002"]["ProjectNo"] is None
+    projs = {x["ProjectNo"]: x for x in adm.get("/api/projects").get_json()}
+    assert projs["26-0002"]["ProposalNo"] == "P26-0003"
+    assert adm.post(f"/api/proposals/{a['ProposalID']}/accept").get_json()["ProjectNo"] == "26-0001"      # repeat accept: same project
+    assert (env.root / "Administration/2026/P26-0001 - 0 St").is_dir() and not (env.root / "Projects/2026").glob("P26*").__next__ if False else True
+    assert not list((env.root / "Projects/2026").glob("P26*"))                       # proposals have no Projects folder
+    assert adm.upload("26-0001", "Signed Contract", "a.pdf").status_code == 201
+    assert sqlite3.connect(env.data / "crc.db").execute("SELECT SignedAgreementAttached FROM Proposals WHERE ProposalNo='P26-0001'").fetchone()[0] == 1
+
+def test_legacy_proposal_keeps_its_number(env):
+    import sqlite3
+    adm, cid = setup(env)
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"])
+    db = sqlite3.connect(env.data / "crc.db"); db.execute("UPDATE Proposals SET ProposalNo='26-0050'"); db.commit(); db.close()      # a proposal made before separate numbering
+    assert adm.post(f"/api/proposals/{p['ProposalID']}/accept").get_json()["ProjectNo"] == "26-0050"

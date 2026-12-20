@@ -8,7 +8,8 @@ Last updated with the build that adds per-person billing rates and the rewritten
 - One central company on the server PC. Other PCs just open the web address.
 - Yearly numbers `YY-NNNN`, handed out one at a time even when several people work at once. A rejected or expired proposal keeps its number (never reused). Numbers already on disk are never reused.
 - Folders are created by the server. Existing folders are adopted by their number prefix. A failed folder is retried.
-- Proposal and project currently **share one number** (see open decision 1).
+- **Separate numbers:** a proposal is `P26-0003`; a project gets the next project number (`26-0001`) when the proposal is accepted. A rejected or expired proposal therefore leaves no gap in project numbers. A project cancelled before authorization keeps its number and shows as Cancelled. Proposals made before this change keep their old number when accepted.
+- A proposal has an Administration folder only. The project gets its own Projects and Administration folders at acceptance, and the signed contract is uploaded on the project.
 
 **People and permissions**
 - Seven roles (96 permissions) imported from Access, checked on the server for every request. Menu shows Staff / Manager / Admin, with specialized roles underneath.
@@ -70,9 +71,8 @@ Invoices, payments, A/R, billing review, printable invoices and financial report
 - Manager over HTTPS (optional test, not needed).
 
 ## 5. Open decisions
-1. **Proposal and project numbers.** Today they are the same number. Every rejected or expired proposal therefore leaves a gap in the project numbers, which an auditor may question. Recommendation: separate numbers, for example proposals `P26-0003` and projects `26-0001` given only at acceptance, with each project linked to its proposal. Cost: folders and documents are keyed by the number today, so this is a focused change plus new tests.
-2. **Editing roles and permissions.** There is no screen for it yet. Recommendation: not before go-live. A wrong permission can expose fees or lock people out, and the seven roles cover a small firm. If needed later: copy a role, change grouped permissions, administrators only, logged.
-3. **Manager customer name.** Today the CRC client name is used as the Manager customer name. If you want a different name in Manager, add an optional "Manager customer name" per client.
+1. **Editing roles and permissions.** There is no screen for it yet. Recommendation: not before go-live. A wrong permission can expose fees or lock people out, and the seven roles cover a small firm. If needed later: copy a role, change grouped permissions, administrators only, logged.
+2. **Manager customer name.** Today the CRC client name is used as the Manager customer name, so the two lists must use identical names (your test: Manager has `test client`, CRC has `client 2` and `simple Design`). Recommendation: rename the customer in Manager to match CRC rather than keep two names. Add an optional "Manager customer name" per client only if you need different names.
 
 ## 6. Not planned
 Reading Access forms and VBA code. The `.accdb` front-end is a binary file that cannot be read here, so screens were rebuilt from the tables and the standard operating procedures instead of copied. Tell Claude if a specific Access screen is missed.

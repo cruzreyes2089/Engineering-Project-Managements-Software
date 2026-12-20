@@ -9,6 +9,7 @@ Internal practice-management app for CRC Engineering: Flask + SQLite LAN server,
 - Change orders: scope and approval side only.
 - Clock in/out is a per-employee option; weekly time report is the default; non-exempt staff are forced to clock.
 - Staff see all projects by default; a Restricted switch limits a project.
+- Numbers: proposals `PYY-NNNN`; projects `YY-NNNN` assigned at acceptance (no gaps); proposal folder is Administration only.
 - Conflict screen is a configurable checklist; admins can turn it off (Settings.RequireConflict).
 - Do not just agree with the owner. Challenge ideas, stay on task, no going in circles. Responses: concise, bullets/tables, no pleasantries.
 - Develop with Claude Code as commits on the repo.
