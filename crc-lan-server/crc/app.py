@@ -848,7 +848,7 @@ def create_app(data_dir, today=None):
             billable = 1 if d.get("billable", t["Billable"] if t["Billable"] is not None else 1) else 0
             rate = None
             if billable:
-                rate = conn().execute("SELECT BillableRate FROM Employees WHERE EmployeeID=?", (t["EmployeeID"],)).fetchone()[0]
+                rate = emp_rate(t["EmployeeID"])
             cur = conn().execute("""UPDATE TimeEntries SET ApprovalStatus=?,Approved=?,ApprovedByEmployeeID=?,ApprovalDate=?,ApprovalNotes=?,
                 Billable=?,BillingRate=?,RowVersion=RowVersion+1 WHERE TimeEntryID=? AND ApprovalStatus='Pending'""",
                 (dec, 1 if dec == "Approved" else 0, g.user["emp"], utcnow(), d.get("notes"), billable, rate, tid))
@@ -968,7 +968,7 @@ def create_app(data_dir, today=None):
             if dec == "Approved":
                 if conn().execute("SELECT 1 FROM TimeOff WHERE EmployeeID=? AND Status='Pending' AND StartDate<=? AND EndDate>=?", (emp, sun.isoformat(), mon.isoformat())).fetchone():
                     raise ApiError(409, "Decide the pending time-off request for this week first.")
-                rate = conn().execute("SELECT BillableRate FROM Employees WHERE EmployeeID=?", (emp,)).fetchone()[0]
+                rate = emp_rate(emp)
                 nb = set(d.get("nonBillableProjectIds") or [])
                 for e in conn().execute("SELECT TimeEntryID,ProjectID,Activity FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Pending'", (emp, mon.isoformat(), sun.isoformat())).fetchall():
                     bill = 1 if e["ProjectID"] and e["ProjectID"] not in nb else 0
@@ -2308,6 +2308,16 @@ def create_app(data_dir, today=None):
             if not cur.rowcount: raise ApiError(404, "Not found.")
             audit("Restricted", "Projects", pj, str(bool(d.get("restricted"))))
         return jsonify(ok=True)
+
+    def default_rate():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='DefaultTMRate'").fetchone()
+        try: return float(r[0]) if r and r[0] else None
+        except (TypeError, ValueError): return None
+
+    def emp_rate(eid):
+        """Employee's own billable rate, or the company default when none is set."""
+        r = conn().execute("SELECT BillableRate FROM Employees WHERE EmployeeID=?", (eid,)).fetchone()
+        return r[0] if r and r[0] is not None else default_rate()
 
     @app.get("/api/settings/tm-rate")
     @need("Proposals.Edit")

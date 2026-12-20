@@ -185,6 +185,17 @@ def test_time_flow_and_double_approval(env):
     assert row["ApprovalStatus"] == "Approved" and row["Hours"] == 2.5 and "BillingRate" not in row and row["Billable"] == 1
     import sqlite3
     assert sqlite3.connect(env.data / "crc.db").execute("SELECT COUNT(*) FROM TimeApprovalAudit").fetchone()[0] == 1
+    db = sqlite3.connect(env.data / "crc.db")
+    assert db.execute("SELECT BillingRate FROM TimeEntries WHERE TimeEntryID=?", (tid,)).fetchone()[0] == 100      # employee's own rate
+    # blank employee rate = use the company default rate
+    assert adm.put(f"/api/employees/{eg['EmployeeID']}", {"BillableRate": ""}).status_code == 200
+    assert adm.post("/api/settings/tm-rate", {"rate": 150}).status_code == 200
+    env.clock.d = date(2026, 12, 14)
+    t2 = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-10", "Hours": 1}).get_json()["TimeEntryID"]
+    assert eng.post("/api/timesheet/submit", {"week": "2026-12-10"}).status_code == 200
+    assert pm.post("/api/timesheet/decision", {"week": "2026-12-10", "employee": eg["EmployeeID"], "decision": "Approved"}).status_code == 200
+    assert sqlite3.connect(env.data / "crc.db").execute("SELECT BillingRate FROM TimeEntries WHERE TimeEntryID=?", (t2,)).fetchone()[0] == 150
+    env.clock.d = date(2026, 12, 3)
     k = "k1"; a = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-03", "Hours": 1}, k); b = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-03", "Hours": 1}, k)
     assert a.status_code == 201 and a.get_json() == b.get_json()
 
