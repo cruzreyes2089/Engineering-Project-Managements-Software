@@ -241,7 +241,7 @@ def create_app(data_dir, today=None):
     @need("Clients.View")
     def clients():
         q = f"%{request.args.get('q','')}%"
-        rows = conn().execute("""SELECT * FROM Clients WHERE CompanyName LIKE ? OR LastName LIKE ? OR FirstName LIKE ?
+        rows = conn().execute("""SELECT *,(SELECT COUNT(*) FROM Contacts k WHERE k.ClientID=Clients.ClientID) ContactCount FROM Clients WHERE CompanyName LIKE ? OR LastName LIKE ? OR FirstName LIKE ?
                  ORDER BY COALESCE(NULLIF(CompanyName,''),LastName)""", (q, q, q)).fetchall()
         return jsonify([dict(r) for r in rows])
 

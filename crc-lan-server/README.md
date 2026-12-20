@@ -120,6 +120,7 @@ Needs the latest `.crcbak` file and its passphrase.
 - **Attendance** tab shows only when at least one active employee is non-exempt or on Clock.
 - **Overtime (non-exempt only)** in the payroll report: Staff > Payroll and leave rules (California default, Federal, or none). Hours report only; verify with payroll. Alternative workweek schedules are not handled.
 - **Home reminders:** missing timesheets (approvers see who; employees see their own) and leave balances (vacation/sick; company default or per employee in Staff > Edit).
-- **Activity log** (Staff, administrators), **global search** (header box), **CSV export** for Projects and Expenses.
+- **Settings** tab (administrators): company rules, payroll and leave, Manager link and backups, activity log. **Staff** tab: people and logins. Employee cost rate: Staff > Edit.
+- **Activity log** (Settings), **global search** (header box), **CSV export** for Projects and Expenses.
 - **Profitability** (Projects > Accounting): management estimate = approved hours x cost rate + expenses vs Manager invoiced; not accounting.
 - **Manager auto-start:** `windows/setup-manager-autostart.ps1 -ExePath <ManagerServer.exe>` in an Administrator PowerShell (also recreates the firewall rule; re-run it if the rule disappears).
