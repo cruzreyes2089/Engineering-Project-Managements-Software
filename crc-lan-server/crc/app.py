@@ -365,10 +365,6 @@ def create_app(data_dir, today=None):
         if fee < 0 or (rate is not None and rate <= 0): raise ApiError(400, "Fee cannot be negative; rate must be positive.")
         if ft == "Fixed" and fee <= 0: raise ApiError(400, "Enter the fixed fee.")
         if ft == "NTE" and fee <= 0: raise ApiError(400, "Enter the not-to-exceed cap.")
-        if ft in ("T&M", "NTE") and rate is None:
-            r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='DefaultTMRate'").fetchone()
-            rate = float(r[0]) if r and r[0] else None
-            if rate is None: raise ApiError(400, "Enter the T&M hourly rate (or set a default rate in settings).")
         with Tx() as tx:
             if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
             if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone(): raise ApiError(400, "Unknown client.")
@@ -571,7 +567,7 @@ def create_app(data_dir, today=None):
                   p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,
                   (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
                   (SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact,
-                  CASE WHEN p.FeeType='NTE' AND p.ContractAmount>0 AND p.HourlyRate>0 THEN ROUND(100.0*p.HourlyRate*(SELECT COALESCE(SUM(t.Hours),0) FROM TimeEntries t
+                  CASE WHEN p.FeeType='NTE' AND p.ContractAmount>0 THEN ROUND(100.0*(SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,(SELECT e.BillableRate FROM Employees e WHERE e.EmployeeID=t.EmployeeID),(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t
                        WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus IN ('Draft','Pending','Approved'))/p.ContractAmount,0) END CapUsed FROM Projects p"""
         if sees_all_projects(u): rows = conn().execute(base + " ORDER BY p.ProjectNo DESC").fetchall()
         elif visibility_mode() == "All":
@@ -1154,7 +1150,9 @@ def create_app(data_dir, today=None):
         out = {"projectNo": p["ProjectNo"], "approvedHours": hrs, "pendingHours": pend, "laborCost": round(labor, 2), "expenses": round(exp, 2), "totalCost": round(labor + exp, 2),
                "employeesWithoutCostRate": nocost, "invoiced": None, "paid": None, "margin": None, "capUsedPct": None,
                "note": "Management estimate, not accounting. Labor cost = approved hours x employee cost rate. Revenue comes from Manager.io."}
-        if p["FeeType"] == "NTE" and p["ContractAmount"] and p["HourlyRate"]: out["capUsedPct"] = round(100.0 * p["HourlyRate"] * (hrs + pend) / p["ContractAmount"], 0)
+        if p["FeeType"] == "NTE" and p["ContractAmount"]:
+            val = conn().execute("SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,(SELECT e.BillableRate FROM Employees e WHERE e.EmployeeID=t.EmployeeID),(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t JOIN Projects p ON p.ProjectID=t.ProjectID WHERE t.ProjectID=? AND t.ApprovalStatus IN ('Draft','Pending','Approved')", (pj,)).fetchone()[0]
+            out["capUsedPct"] = round(100.0 * val / p["ContractAmount"], 0)
         try:
             by, _ = mgr.link(mgr_data(), [p["ProjectNo"]]); t = mgr.totals(by.get(p["ProjectNo"], []))
             out["invoiced"], out["paid"] = t["invoiced"], t["paid"]; out["margin"] = round(t["invoiced"] - out["totalCost"], 2)
@@ -1229,7 +1227,6 @@ def create_app(data_dir, today=None):
             if fee < 0 or (rate is not None and rate <= 0): raise ApiError(400, "Fee cannot be negative; rate must be positive.")
             if ft == "Fixed" and fee <= 0: raise ApiError(400, "Enter the fixed fee.")
             if ft == "NTE" and fee <= 0: raise ApiError(400, "Enter the not-to-exceed cap.")
-            if ft in ("T&M", "NTE") and rate is None: raise ApiError(400, "Enter the hourly rate.")
             if "ClientID" in d:
                 if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone(): raise ApiError(400, "Unknown client.")
                 sets.append("ClientID=?"); vals.append(d["ClientID"])
@@ -1705,25 +1702,32 @@ def create_app(data_dir, today=None):
                 [[r["ProjectNo"], r["Client"], r["ProjectName"], r["WorkDate"], r["Emp"], r["Activity"], r["Hours"], "Yes" if r["Billable"] else "No", r["FeeType"], (r["HourlyRate"] or r["BillingRate"] or "") if r["Billable"] and r["FeeType"] != "Fixed" else "", amt(r), bid] for r in te])
             tot = {}
             for r in te:
-                t = tot.setdefault(r["ProjectNo"], {"c": r["Client"], "n": r["ProjectName"], "f": r["FeeType"], "fee": r["ContractAmount"], "rate": r["HourlyRate"], "h": 0.0, "bh": 0.0, "a": 0.0, "x": 0.0}); t["h"] += r["Hours"]
+                t = tot.setdefault(r["ProjectNo"], {"c": r["Client"], "n": r["ProjectName"], "f": r["FeeType"], "fee": r["ContractAmount"], "rate": r["HourlyRate"], "h": 0.0, "bh": 0.0, "a": 0.0, "x": 0.0, "L": {}}); t["h"] += r["Hours"]
                 if r["Billable"]: t["bh"] += r["Hours"]
                 t["a"] += amt(r) or 0
+                if r["Billable"] and r["FeeType"] != "Fixed":
+                    ln = t["L"].setdefault((r["Emp"], r["HourlyRate"] or r["BillingRate"] or 0), [0.0]); ln[0] += r["Hours"]
             for r in ex:
                 if r["Billable"] and r["ProjectNo"] in tot: tot[r["ProjectNo"]]["x"] += r["Amount"]
                 elif r["Billable"] and r["ProjectNo"]: tot[r["ProjectNo"]] = {"c": "", "n": "", "f": "", "fee": None, "h": 0.0, "bh": 0.0, "a": 0.0, "x": r["Amount"]}
             totals_csv = csv_bytes(["Project", "Client", "Project name", "Fee type", "Fee / cap", "Hours", "Billable hours", "Billable labor amount (T&M/NTE)", "Billable expenses", "Batch"],
                 [[k, v["c"], v["n"], v["f"], v["fee"], round(v["h"], 2), round(v["bh"], 2), round(v["a"], 2), round(v["x"], 2), bid] for k, v in sorted(tot.items())])
             acct = (conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccount'").fetchone() or [""])[0] or ""
-            inv_rows = []
+            inv_rows = []; maxn = 1; norate = 0
             for k, v in sorted(tot.items()):
                 if v["f"] in ("", "Fixed") or v["a"] <= 0: continue
-                qty, price = (round(v["bh"], 2), v["rate"]) if v["rate"] else (1, round(v["a"], 2))
-                inv_rows.append([business_today().isoformat(), v["c"], f"{k} {v['n']}", acct, f"Engineering services {k} - {v['bh']:.2f} h through {pd['end']}", qty, price, k])
-            inv_csv = csv_bytes(["IssueDate", "Customer", "Description", "Lines.1.Account", "Lines.1.LineDescription", "Lines.1.Qty", "Lines.1.SalesUnitPrice", "Lines.1.Project"], inv_rows)
+                if v["rate"]: lines = [(f"Engineering services {k} - {v['bh']:.2f} h through {pd['end']}", round(v["bh"], 2), v["rate"])]   # one flat rate for everyone
+                else: lines = [(f"{k} {emp} - {ln[0]:.2f} h through {pd['end']}" + ("" if rate else " - NO RATE SET"), round(ln[0], 2), rate) for (emp, rate), ln in sorted(v["L"].items())]
+                norate += sum(1 for x in lines if not x[2]); maxn = max(maxn, len(lines))
+                row = [business_today().isoformat(), v["c"], f"{k} {v['n']}"]
+                for d_, q_, pr_ in lines: row += [acct, d_, q_, pr_, k]
+                inv_rows.append(row)
+            hdr = ["IssueDate", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
+            inv_csv = csv_bytes(hdr, [r + [""] * (len(hdr) - len(r)) for r in inv_rows])
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
             readme = (f"CRC finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
-                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nmanager-draft-invoices.csv: {len(inv_rows)} T&M/NTE draft invoice lines in Manager's Batch Create column names (Fixed-fee projects are billed by finance by milestone). Test with one row first; Customer and Account must match Manager exactly.\r\nproject-hours.csv / project-totals.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
+                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nmanager-draft-invoices.csv: {len(inv_rows)} T&M/NTE draft invoices in Manager's Batch Create column names, one line per person at their own rate (or one line if the project has a flat rate; {norate} line(s) have no rate and say NO RATE SET). Fixed-fee projects are billed by finance by milestone. Test with one row first; Customer and Account must match Manager exactly; Lines.2+ columns are an assumption.\r\nproject-hours.csv / project-totals.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
                       + ("Override used: some payroll rows were not final (see Flags column).\r\n" if force and st["payrollBlockers"] else "")).encode()
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:

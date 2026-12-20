@@ -495,13 +495,13 @@ def test_fee_types(env):
     adm, cid = setup(env)
     base = {"ClientID": cid, "ProjectSummary": "x", "ProjectLocationText": "1 A St"}
     assert adm.post("/api/proposals", {**base}).status_code == 400                                   # fixed needs a fee
-    assert adm.post("/api/proposals", {**base, "FeeType": "T&M"}).status_code == 400                 # T&M needs a rate
+    assert adm.post("/api/proposals", {**base, "FeeType": "T&M"}).status_code == 201                 # rate optional: blank = each person's own rate
     assert adm.post("/api/proposals", {**base, "FeeType": "Hourly"}).status_code == 400
     assert adm.post("/api/settings/tm-rate", {"rate": 180}).status_code == 200
     r = adm.post("/api/proposals", {**base, "FeeType": "T&M"}); assert r.status_code == 201           # default rate applies
     r2 = adm.post("/api/proposals", {**base, "FeeType": "T&M", "HourlyRate": 195, "Fee": 5000}); pid = r2.get_json()["ProposalID"]
     rows = {x["ProposalNo"]: x for x in adm.get("/api/proposals").get_json()}
-    assert rows[r.get_json()["ProposalNo"]]["HourlyRate"] == 180 and rows[r2.get_json()["ProposalNo"]]["FeeType"] == "T&M"
+    assert rows[r.get_json()["ProposalNo"]]["HourlyRate"] is None and rows[r2.get_json()["ProposalNo"]]["FeeType"] == "T&M"
     issue_accept(adm, pid); adm.post(f"/api/proposals/{pid}/accept")
     pr = adm.get("/api/projects").get_json()[0]; assert pr["FeeType"] == "T&M"
 
@@ -554,7 +554,7 @@ def test_edit_and_close(env):
     p = prop(adm, cid).get_json(); pid = p["ProposalID"]
     assert adm.put(f"/api/proposals/{pid}", {"ProjectLocationText": "9 New Rd", "Fee": 7000}).status_code == 200
     assert adm.put(f"/api/proposals/{pid}", {"ProjectSummary": ""}).status_code == 400
-    assert adm.put(f"/api/proposals/{pid}", {"FeeType": "T&M"}).status_code == 400
+    assert adm.put(f"/api/proposals/{pid}", {"FeeType": "T&M"}).status_code == 200
     row = [x for x in adm.get("/api/proposals").get_json() if x["ProposalID"] == pid][0]; assert row["ProjectLocationText"] == "9 New Rd" and row["Fee"] == 7000
     issue_accept(adm, pid); assert adm.put(f"/api/proposals/{pid}", {"Fee": 1}).status_code == 409        # locked once issued
     adm.post(f"/api/proposals/{pid}/accept"); pj = adm.get("/api/projects").get_json()[0]["ProjectID"]
@@ -730,7 +730,7 @@ def test_access_gap_rules(env):
     adm, cid = setup(env)
     base = {"ClientID": cid, "ProjectSummary": "Wall", "ProjectLocationText": "9 Oak St"}
     assert adm.post("/api/proposals", {**base, "FeeType": "NTE", "Fee": 0, "HourlyRate": 150}).status_code == 400      # cap required
-    assert adm.post("/api/proposals", {**base, "FeeType": "NTE", "Fee": 5000}).status_code == 400                      # rate required
+    assert adm.post("/api/proposals", {**base, "FeeType": "NTE", "Fee": 5000}).status_code == 201                      # rate optional
     assert adm.post("/api/proposals", {**base, "FeeType": "Bogus", "Fee": 5}).status_code == 400
     nte = adm.post("/api/proposals", {**base, "FeeType": "NTE", "Fee": 5000, "HourlyRate": 150}); assert nte.status_code == 201
     pid = nte.get_json()["ProposalID"]
@@ -990,3 +990,22 @@ def test_finance_export_includes_project_hours_and_amounts(env):
     assert "450.0" in h and "26-0001" in t and "450.0" in t                # 3 h x project rate 150
     r2 = adm.post("/api/finance/export", {"force": True, "reexport": True})
     assert b"450" not in zipfile.ZipFile(io.BytesIO(r2.data)).read("project-hours.csv")   # already exported, not repeated
+
+
+def test_invoice_lines_per_person_rate(env):
+    import io, zipfile, sqlite3, csv
+    adm, cid = setup(env)
+    p = prop(adm, cid).get_json(); adm.put(f"/api/proposals/{p['ProposalID']}", {})
+    issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    c = sqlite3.connect(env.data / "crc.db")
+    c.execute("UPDATE Projects SET WorkAuthorized=1,Status='Active',FeeType='T&M',HourlyRate=NULL WHERE ProjectID=1")   # no flat rate
+    c.execute("INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Billable,BillingRate,ApprovalStatus,Approved) VALUES(1,1,'2026-11-10',2,'Principal',1,200,'Approved',1)")
+    c.execute("INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Billable,BillingRate,ApprovalStatus,Approved) VALUES(1,1,'2026-11-11',5,'Drafting',1,120,'Approved',1)")
+    c.commit(); c.close()
+    r = adm.post("/api/finance/export", {"force": True}); assert r.status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(r.data)); rows = list(csv.reader(io.StringIO(z.read("manager-draft-invoices.csv").decode("utf-8-sig"))))
+    assert len(rows) == 2 and "Lines.2.SalesUnitPrice" in rows[0]                      # one invoice, two lines
+    h = rows[0]; q1, q2 = rows[1][h.index("Lines.1.Qty")], rows[1][h.index("Lines.2.Qty")]
+    prices = {rows[1][h.index("Lines.1.SalesUnitPrice")], rows[1][h.index("Lines.2.SalesUnitPrice")]}
+    assert prices == {"200.0", "120.0"} and {q1, q2} == {"2.0", "5.0"}
+    assert ",1000.0,0.0," in z.read("project-totals.csv").decode()                   # 2x200 + 5x120
