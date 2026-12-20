@@ -875,3 +875,30 @@ def test_project_summary_budget_and_client(env):
     assert adm.get("/api/projects").get_json()[0]["ClientName"] == "Acme"
     adm.post(f"/api/clients/{cid}/contacts", {"LastName": "Lee", "Phone": "8055551234", "IsPrimary": 1})
     assert "Lee" in adm.get("/api/projects").get_json()[0]["ClientContact"] and "Lee" in adm.get("/api/proposals").get_json()[0]["ClientContact"]
+
+
+def test_expense_edit_delete_proposal_reopen_project_cancel(env):
+    adm, cid = setup(env)
+    eng, eg = make_user(env, adm, "eng3", "Engineer")
+    x = eng.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}).get_json()["ExpenseID"]
+    assert eng.put(f"/api/expenses/{x}", {"Amount": 25, "Vendor": "Cafe"}).status_code == 200
+    assert eng.put(f"/api/expenses/{x}", {"Amount": -1}).status_code == 400
+    other = adm.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 5}).get_json()["ExpenseID"]
+    assert eng.delete(f"/api/expenses/{other}").status_code == 403 and eng.put(f"/api/expenses/{other}", {"Amount": 1}).status_code == 403
+    assert adm.post(f"/api/expenses/{x}/review").status_code == 200
+    assert eng.put(f"/api/expenses/{x}", {"Amount": 1}).status_code == 409 and eng.delete(f"/api/expenses/{x}").status_code == 409   # locked once reviewed
+    assert adm.post(f"/api/expenses/{x}/unreview").status_code == 200 and eng.delete(f"/api/expenses/{x}").status_code == 200
+    assert any(a["ActionType"] == "Delete" for a in adm.get("/api/audit").get_json())
+    # proposal reopen
+    p = prop(adm, cid).get_json(); pid = p["ProposalID"]
+    assert adm.post(f"/api/proposals/{pid}/reject", {"reason": "too high"}).status_code == 200
+    assert adm.post(f"/api/proposals/{pid}/reopen", {}).status_code == 400
+    assert adm.post(f"/api/proposals/{pid}/reopen", {"reason": "client came back"}).status_code == 200
+    assert [r for r in adm.get("/api/proposals").get_json() if r["ProposalID"] == pid][0]["Status"] == "Draft"
+    # project cancel
+    issue_accept(adm, pid); adm.post(f"/api/proposals/{pid}/accept")
+    assert adm.post(f"/api/proposals/{pid}/reopen", {"reason": "x"}).status_code == 409
+    assert adm.post("/api/projects/1/status", {"status": "Closed"}).status_code == 409           # not authorized yet
+    assert adm.post("/api/projects/1/status", {"status": "Cancelled"}).status_code == 400        # reason required
+    assert adm.post("/api/projects/1/status", {"status": "Cancelled", "reason": "client changed mind"}).status_code == 200
+    assert adm.get("/api/projects").get_json()[0]["Status"] == "Cancelled"

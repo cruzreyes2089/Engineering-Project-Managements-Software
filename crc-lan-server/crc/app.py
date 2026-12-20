@@ -486,6 +486,18 @@ def create_app(data_dir, today=None):
             audit("Close", "Proposals", pid, reason)
         return jsonify(ok=True)
 
+    @app.post("/api/proposals/<int:pid>/reopen")
+    @need("Users.Admin")
+    def proposal_reopen(pid):
+        reason = (body().get("reason") or "").strip()
+        if not reason: raise ApiError(400, "A reason is required to reopen a proposal.")
+        with Tx():
+            p = get_prop(pid)
+            if p["ProjectID"]: raise ApiError(409, "This proposal already has a project. Reopen the project from Projects > Status instead.")
+            transition(pid, ["Rejected", "Closed", "Expired"], "Draft", {"RejectedDate": None, "RejectedBy": None, "RejectedReason": None, "ClosedDate": None, "ClosedBy": None, "ClosedReason": None, "ConflictCleared": 0, "ConflictBy": None}, reason)
+            audit("Reopen", "Proposals", pid, reason)
+        return jsonify(ok=True)
+
     @app.post("/api/proposals/<int:pid>/reject")
     @need("Proposals.Edit")
     def reject(pid):
@@ -1151,7 +1163,7 @@ def create_app(data_dir, today=None):
         _, un = mgr.link(inv, nos); return jsonify(invoices=un)
 
     # ---------- edit / status ----------
-    PROJECT_STATUSES = ("Active", "On Hold", "Completed", "Closed")
+    PROJECT_STATUSES = ("Active", "On Hold", "Completed", "Closed", "Cancelled")
 
     @app.put("/api/projects/<int:pj>")
     @need("Projects.Edit")
@@ -1178,13 +1190,14 @@ def create_app(data_dir, today=None):
     @app.post("/api/projects/<int:pj>/status")
     @need("Projects.Admin")
     def project_status(pj):
-        st = body().get("status")
+        d = body(); st = d.get("status"); reason = (d.get("reason") or "").strip()
         if st not in PROJECT_STATUSES: raise ApiError(400, "Status must be one of: " + ", ".join(PROJECT_STATUSES))
+        if st == "Cancelled" and not reason: raise ApiError(400, "A reason is required to cancel a project.")
         with Tx():
             p = visible_project(pj)
-            if not p["WorkAuthorized"]: raise ApiError(409, "Authorize the project first.")
-            conn().execute("UPDATE Projects SET Status=?,CloseDate=? WHERE ProjectID=?", (st, business_today().isoformat() if st in ("Completed", "Closed") else None, pj))
-            audit("Status", "Projects", pj, f"{p['Status']} -> {st}")
+            if not p["WorkAuthorized"] and st != "Cancelled": raise ApiError(409, "Authorize the project first (an unauthorized project can only be cancelled).")
+            conn().execute("UPDATE Projects SET Status=?,CloseDate=?,CancelReason=? WHERE ProjectID=?", (st, business_today().isoformat() if st in ("Completed", "Closed", "Cancelled") else None, reason if st == "Cancelled" else None, pj))
+            audit("Status", "Projects", pj, f"{p['Status']} -> {st}" + (f": {reason}" if reason else ""))
         return jsonify(ok=True)
 
     @app.put("/api/proposals/<int:pid>")
@@ -1401,6 +1414,60 @@ def create_app(data_dir, today=None):
             if not conn().execute("UPDATE Expenses SET FinancialReviewed=1,FinancialReviewedByUserID=?,FinancialReviewDate=? WHERE ExpenseID=?", (g.user["id"], utcnow()[:10], eid)).rowcount:
                 raise ApiError(404, "Not found.")
             audit("Review", "Expenses", eid, "reviewed")
+        return jsonify(ok=True)
+
+    def own_open_expense(eid):
+        x = conn().execute("SELECT * FROM Expenses WHERE ExpenseID=?", (eid,)).fetchone()
+        if not x: raise ApiError(404, "Not found.")
+        if x["EmployeeID"] != g.user["emp"] and "Expenses.Admin" not in g.user["perms"]: raise ApiError(403, "Not permitted.")
+        if x["FinancialReviewed"]: raise ApiError(409, "This expense was already reviewed. An administrator must remove the review first.")
+        return x
+
+    @app.put("/api/expenses/<int:eid>")
+    @need("Expenses.Edit")
+    def expense_edit(eid):
+        d = body()
+        with Tx():
+            x = own_open_expense(eid)
+            if x["Miles"]: raise ApiError(409, "Mileage cannot be edited. Delete it and record it again.")
+            sets, vals, ch = [], [], []
+            for k in ("ExpenseDate", "Category", "Vendor", "Description"):
+                if k in d:
+                    v = (d[k] or "").strip() or None
+                    if k in ("ExpenseDate", "Category") and not v: raise ApiError(400, f"{k} is required.")
+                    if k == "ExpenseDate":
+                        try: date.fromisoformat(v)
+                        except ValueError: raise ApiError(400, "ExpenseDate must be a date (YYYY-MM-DD).")
+                    sets.append(f"{k}=?"); vals.append(v)
+            if "Amount" in d:
+                try: amt = float(d["Amount"]); assert amt > 0
+                except (ValueError, TypeError, AssertionError): raise ApiError(400, "Amount must be a positive number.")
+                sets.append("Amount=?"); vals.append(amt); ch.append(f"amount {x['Amount']} -> {amt}")
+            if "ProjectID" in d:
+                pid = d["ProjectID"] or None
+                if pid: visible_project(int(pid), d.get("ExpenseDate") or x["ExpenseDate"])
+                sets.append("ProjectID=?"); vals.append(int(pid) if pid else None)
+            if "Reimbursable" in d: sets.append("Reimbursable=?"); vals.append(1 if d["Reimbursable"] else 0)
+            if not sets: raise ApiError(400, "Nothing to change.")
+            conn().execute(f"UPDATE Expenses SET {','.join(sets)} WHERE ExpenseID=?", vals + [eid])
+            audit("Edit", "Expenses", eid, "; ".join(ch) or ",".join(d))
+        return jsonify(ok=True)
+
+    @app.delete("/api/expenses/<int:eid>")
+    @need("Expenses.Edit")
+    def expense_delete(eid):
+        with Tx():
+            x = own_open_expense(eid)
+            conn().execute("DELETE FROM Expenses WHERE ExpenseID=?", (eid,))
+            audit("Delete", "Expenses", eid, f"{x['ExpenseDate']} {x['Category']} {x['Amount']} {x['Vendor'] or ''}".strip())
+        return jsonify(ok=True)
+
+    @app.post("/api/expenses/<int:eid>/unreview")
+    @need("Expenses.Admin")
+    def expense_unreview(eid):
+        with Tx():
+            if not conn().execute("UPDATE Expenses SET FinancialReviewed=0,FinancialReviewedByUserID=NULL,FinancialReviewDate=NULL WHERE ExpenseID=?", (eid,)).rowcount: raise ApiError(404, "Not found.")
+            audit("Unreview", "Expenses", eid, "review removed")
         return jsonify(ok=True)
 
     @app.get("/api/expenses")

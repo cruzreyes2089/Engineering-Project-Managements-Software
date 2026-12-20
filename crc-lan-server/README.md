@@ -124,3 +124,6 @@ Needs the latest `.crcbak` file and its passphrase.
 - **Activity log** (Settings), **global search** (header box), **CSV export** for Projects and Expenses.
 - **Profitability** (Projects > Accounting): management estimate = approved hours x cost rate + expenses vs Manager invoiced; not accounting.
 - **Manager auto-start:** `windows/setup-manager-autostart.ps1 -ExePath <ManagerServer.exe>` in an Administrator PowerShell (also recreates the firewall rule; re-run it if the rule disappears).
+- **Expenses:** the owner (or an expense administrator) can edit or delete an expense until it is reviewed; deletes are logged. An administrator can remove a review to unlock it. Mileage: delete and re-enter.
+- **Proposals:** administrators can **Reopen** a Rejected, Closed or Expired proposal as a Draft (reason required; re-screen conflicts, then issue again).
+- **Cancelling a project:** Projects > Status > Cancelled (reason required). Works before or after authorization. Hours and expenses stay on record; new time is blocked. The accepted proposal stays as history.
