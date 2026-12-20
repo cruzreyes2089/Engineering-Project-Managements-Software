@@ -1003,9 +1003,12 @@ def test_invoice_lines_per_person_rate(env):
     c.execute("INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Billable,BillingRate,ApprovalStatus,Approved) VALUES(1,1,'2026-11-11',5,'Drafting',1,120,'Approved',1)")
     c.commit(); c.close()
     r = adm.post("/api/finance/export", {"force": True}); assert r.status_code == 200
+    assert r.headers["X-Draft-Invoices"] == "1" and r.headers["X-Draft-Note"] == ""
     z = zipfile.ZipFile(io.BytesIO(r.data)); rows = list(csv.reader(io.StringIO(z.read("manager-draft-invoices.csv").decode("utf-8-sig"))))
     assert len(rows) == 2 and "Lines.2.SalesUnitPrice" in rows[0]                      # one invoice, two lines
     h = rows[0]; q1, q2 = rows[1][h.index("Lines.1.Qty")], rows[1][h.index("Lines.2.Qty")]
     prices = {rows[1][h.index("Lines.1.SalesUnitPrice")], rows[1][h.index("Lines.2.SalesUnitPrice")]}
     assert prices == {"200.0", "120.0"} and {q1, q2} == {"2.0", "5.0"}
     assert ",1000.0,0.0," in z.read("project-totals.csv").decode()                   # 2x200 + 5x120
+    r2 = adm.post("/api/finance/export", {"force": True, "reexport": True}); assert r2.status_code == 200
+    assert r2.headers["X-Draft-Invoices"] == "0" and "exported" in r2.headers["X-Draft-Note"]      # already exported: told why
