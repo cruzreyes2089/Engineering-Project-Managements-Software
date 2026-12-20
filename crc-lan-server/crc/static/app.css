@@ -23,3 +23,4 @@ dialog.ask::backdrop{background:rgba(0,0,0,.55)}
 dialog.ask input{width:100%;box-sizing:border-box;margin:8px 0}
 
 .sc th{position:sticky;top:0;background:var(--card);z-index:2}
+.card a,#v a{color:#8ec1ff}.card a:visited,#v a:visited{color:#c7a8ff}.card a:hover{color:#fff}
