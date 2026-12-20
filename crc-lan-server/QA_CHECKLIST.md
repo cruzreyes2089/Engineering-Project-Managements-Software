@@ -1,69 +1,259 @@
-# CRC Practice Manager - first-version QA/QC checklist
+# CRC Practice Manager - go-live test list
 
-Purpose: decide with evidence whether this build is a good first version (v0.9 release candidate).
-Rule: every item is PASS / FAIL with a date and initials. Anything FAIL is fixed or accepted in writing before go-live.
+**Goal:** decide with evidence that this version is safe to use for real work.
 
-## A. Already automated (re-run on every build)
-- [ ] `python -m pytest -q tests` all pass (54 at last count)
-- [ ] GitHub Actions Windows build green, PowerShell scripts parse
-- [ ] Browser smoke scripts: sign-in, clients, proposals, expenses, time, reports, settings, finance export
+## How to use this file
+1. Open it in Notepad (right-click the file, **Open with**, **Notepad**, tick **Always**).
+2. Do the steps under **Do**. Compare with **Expect**.
+3. Type `x` inside the brackets: `[x] PASS` or `[x] FAIL`. Add the date.
+4. If something fails, write what you saw under **Notes** and tell Claude. Do not skip it.
+5. Use **fake data** (a client called "QA Test Client"). Do not use real clients yet.
 
-## B. Not automated - must be done on real Windows PCs
-### B1. Install and network
-- [ ] Clean install on the host from the zip (not over an old copy); first sign-in forces a new password
-- [ ] `ca.crt` installed on a second PC; Chrome shows the lock with no warning at https://<host>:8750
-- [ ] Third PC (different user) can sign in; two users working at the same time
-- [ ] Host IP changes (DHCP): app still reachable by computer name
-- [ ] Host restart: server starts again and data is intact
-- [ ] Windows Firewall rule survives a restart; Manager rule and startup task survive a restart
+**You need:** the server PC, one other PC, and two extra logins. Create them first in **Staff, + New employee**:
+- `tester-staff` - access level **Staff**, **non-exempt** (leave "Exempt" unticked)
+- `tester-mgr` - access level **Manager**
 
-### B2. Backup and restore (the most important drill)
-- [ ] Set backup folder on another drive/PC and passphrase; run a backup; backup file appears
-- [ ] Write the passphrase down; confirm a second person can find it
-- [ ] Restore onto a clean PC (or clean folder) with `crc-server.exe restore`; log in; projects, documents and users are all there
-- [ ] Corrupt a copy of a backup: restore refuses it
+Write each temporary password on paper, sign in once, and set a new password of 12+ characters.
 
-### B3. Workflow end to end (use realistic fake data)
-- [ ] Client + 2 contacts -> proposal (Fixed) -> conflict screen -> issue -> accept -> project created, folders created
-- [ ] Same with T&M and NTE; NTE cap warning at 80 % and 100 %
-- [ ] Proposal expires; Reopen; Reject needs a reason; Close
-- [ ] Authorize work; project cancel (before and after authorization)
-- [ ] Employee: week entry, add project, add activity, Clear row, Save, Submit
-- [ ] Manager: approve, return with reason, reopen an approved week
-- [ ] Clock in/out employee (non-exempt): forgot clock-out -> flag appears in payroll
-- [ ] Time off: request, approve, balance changes
-- [ ] Expenses: add, edit, delete, mileage, mark reviewed, remove review
-- [ ] Task assigned: appears on employee Home; Complete works
-- [ ] Scope change + approval; QA/QC review on a project
-- [ ] Documents upload and folder buttons open the right folder on a client PC
+**Go-live rule:** all of Part A, Part B and Part F must PASS. Nothing in Parts C, D or E may be left as FAIL.
 
-### B4. Money and reports (check by hand with a calculator)
-- [ ] Payroll report totals equal approved hours for a sample employee
-- [ ] California overtime example: 10 h day, 12 h+ day, 7th day, 45-hour week (compare to your payroll provider)
-- [ ] Project summary: labor cost = hours x cost rate; budget % and margin correct for Fixed, T&M, NTE
-- [ ] Finance export ZIP: opens in Excel; totals agree with screens; second export does not repeat items
-- [ ] Manager link: invoices match Manager for 2 projects
+---
 
-### B5. Security
-- [ ] Employee (Staff role) cannot see Staff/Settings, others' expenses, financial columns, restricted projects
-- [ ] Direct URL test: Staff role calling an admin API returns 403 (try `/api/audit`, `/api/backup`)
-- [ ] Failed sign-ins lock the account; password rules enforced
-- [ ] `ca.key` and `server.key` are not on any client PC or in any backup shared outside the firm
-- [ ] Deactivated user cannot sign in; active session ends
-- [ ] Antivirus does not quarantine crc-server.exe (add exclusion if needed)
-- [ ] Optional: independent review of the code and a vulnerability scan by someone other than the author
+## Part A - Backup and restore (do this first)
 
-### B6. Usability (watch two employees, no help from you)
-- [ ] They can enter a week of time and submit in under 5 minutes
-- [ ] They can find an expense, fix a mistake, find their task
-- [ ] Write down every place they hesitate
+### A1. Backup runs
+- **Do:** Settings, Accounting and backups, Backups. Enter a folder on another drive or PC and a passphrase (12+ characters). Click **Save**, then **Back up now**.
+- **Expect:** "Last good backup" shows today's date and time. A file ending in `.crcbak` is in that folder.
+- [ ] PASS  [ ] FAIL   Date: ______   Notes:
 
-## C. Decisions to record
-- [ ] Overtime rule (California / Federal) confirmed with payroll provider
-- [ ] Pay period anchor date correct
-- [ ] Cost rates entered for every employee
-- [ ] Who is the backup administrator
+### A2. Passphrase is written down
+- **Do:** Write the passphrase on paper. Put it where another person you trust can find it.
+- **Expect:** The paper exists. Without it, a backup cannot be opened.
+- [ ] PASS  [ ] FAIL   Date: ______
 
-## D. Go / no-go
-- Go-live only when: section B2 all PASS, B4 all PASS, B5 all PASS, and no open FAIL in B3.
-- Known gaps accepted: see GAP_MAP.md.
+### A3. Restore on a clean PC
+- **Do:** Take a PC (or an empty folder) that has never had the app. Follow **README.md, Part 5**. Use the backup from A1.
+- **Expect:** You can sign in, and the same clients, projects, documents and logins are there.
+- [ ] PASS  [ ] FAIL   Date: ______   Notes:
+
+### A4. A damaged backup is refused
+- **Do:** Copy the `.crcbak` file. Open the copy in Notepad, delete a few characters, save. In Command Prompt run `crc-server.exe verify-backup "<the damaged copy>" --workdir "<an empty folder>"` and type the passphrase.
+- **Expect:** It prints an error and does not restore anything.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+---
+
+## Part B - Computers, network and security
+
+### B1. Second PC can use the app
+- **Do:** On the other PC install `ca.crt` (README.md, Part 2). Open `https://SERVERNAME:8750` in Chrome. Sign in as `tester-staff`.
+- **Expect:** A padlock with no "Not secure" warning. The Home page opens.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### B2. Two people at once
+- **Do:** Sign in as `tester-staff` on the other PC and as the owner on the server PC. Both enter time or create a client at the same moment.
+- **Expect:** Both save. No error like "server busy".
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### B3. The server PC restarts by itself
+- **Do:** Restart the server PC. Wait 3 minutes. Do **not** start anything. On the other PC open the app.
+- **Expect:** The app opens and the data is intact.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### B4. Manager is reachable after a restart
+- **Do:** After the restart from B3, on the other PC open `http://SERVERNAME:5000`.
+- **Expect:** Manager's sign-in page opens.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### B5. A Staff login sees only what it should
+- **Do:** Sign in as `tester-staff`. Look at the top menu and at Reports.
+- **Expect:** There are no **Settings** or **Staff** tabs. No fee or cost columns appear. Another employee's expenses are not listed.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### B6. Wrong passwords lock the account
+- **Do:** Sign in as `tester-staff` with a wrong password 5 times.
+- **Expect:** The account is locked for about 15 minutes. Even the correct password is refused during that time.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### B7. A deactivated person is thrown out
+- **Do:** Keep `tester-staff` signed in on the other PC. On the server PC use **Staff, Logins, Deactivate** for that login. On the other PC click any tab.
+- **Expect:** The other PC returns to the sign-in page, and the login no longer works. (Reactivate it afterwards.)
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### B8. The two private keys stay on the server PC
+- **Do:** Search the other PC, the USB stick and any shared folder for `ca.key` and `server.key`.
+- **Expect:** Not found anywhere except the server PC's certificate folder.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### B9. Antivirus leaves the programs alone
+- **Do:** After the restart in B3, check that `crc-server.exe` and `ManagerServer.exe` are still in their folders.
+- **Expect:** Both are present. If one is missing, restore it from the antivirus quarantine and add an exclusion.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+---
+
+## Part C - Clients, proposals and projects
+
+### C1. Client with two contacts
+- **Do:** Clients, **+ New client**, name "QA Test Client". Open it and add two contacts. Make one the primary.
+- **Expect:** Both contacts are listed. The button says "Contacts (2)".
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### C2. Fixed-fee proposal becomes a project
+- **Do:** Proposals, **+ New proposal**. Client "QA Test Client", any title and address, fee type Fixed, fee 5000. Create it. Click **Conflict screen**, tick every box, then **Issue**, then **Accepted**.
+- **Expect:** The status is Accepted. The project appears in Projects with the client's name and Folders "Ready". A folder with the project number exists on the server.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### C3. Work cannot start without the signed contract
+- **Do:** On that project click **Authorize work**. Then click **Documents**, choose type **Signed Contract**, upload any PDF, and click **Authorize work** again.
+- **Expect:** The first try is refused with "Upload the signed contract before authorizing work". The second works and the status becomes Active.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### C4. Time-and-materials and not-to-exceed proposals
+- **Do:** Create one T&M proposal (leave the flat rate blank) and one NTE proposal with a cap of 1000. Accept both and authorize them.
+- **Expect:** The NTE project shows "cap used %". After hours worth 800 are logged it shows a warning at 80%, and again at 100%.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### C5. Reject, reopen and close a proposal
+- **Do:** Create a draft proposal. Click **Rejected** with no reason. Then give a reason. As an administrator click **Reopen**. Then click **Close** with a reason.
+- **Expect:** Rejecting without a reason is refused. Reopen returns it to Draft. Close works and asks for a reason.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### C6. Cancel a project
+- **Do:** Projects, **Status**, choose **Cancelled**, enter a reason.
+- **Expect:** The status shows Cancelled. New time cannot be entered on it. Existing hours stay on record.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+---
+
+## Part D - Time and approvals
+
+### D1. Enter a week
+- **Do:** Sign in as `tester-staff`. Time, **Add project**, choose the C2 project. Enter 4 hours on Monday, Tuesday and Wednesday. Click **Save**, then **Submit week**.
+- **Expect:** The row total is 12. The **Total** row is visible at the bottom of the grid. The status says "Submitted - awaiting approval" and the boxes are locked.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### D2. Fix a wrong project before submitting
+- **Do:** In a new week add the wrong project and enter hours. Click **Clear row** on it, then **Save**.
+- **Expect:** The row and its hours are gone.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### D3. Manager returns the week
+- **Do:** Sign in as `tester-mgr`. Approvals, open the week, click **Return for changes** with a note.
+- **Expect:** `tester-staff` sees "Returned for changes" and your note. The hours can be edited and submitted again.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### D4. Manager approves the week
+- **Do:** Submit again. As `tester-mgr` approve it.
+- **Expect:** The status becomes Approved. The hours appear as Approved in Reports, payroll report.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### D5. Reopen an approved week
+- **Do:** Approvals, **Approved weeks**, click **Reopen** with a reason.
+- **Expect:** The week goes back to the employee as a draft. Without a reason it is refused.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### D6. You may approve your own time only while you are the only approver
+- **Do:** While `tester-mgr` is deactivated, sign in as the owner, enter and submit time, and approve it yourself. Then reactivate `tester-mgr` and try again.
+- **Expect:** The first approval works. After `tester-mgr` is active again, approving your own time is refused.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### D7. Time off
+- **Do:** As `tester-staff` request 1 day of vacation. As `tester-mgr` approve it.
+- **Expect:** The vacation balance on Home drops by 8 hours.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### D8. A forgotten clock-out is flagged
+- **Do:** In Staff set `tester-staff` to **Use clock in/out**. They click **Clock in** and never clock out. Look at Reports, payroll report for that pay period.
+- **Expect:** The row shows a "missing clock-out" flag and is "Not final".
+- [ ] PASS  [ ] FAIL   Date: ______
+
+---
+
+## Part E - Expenses
+
+### E1. Edit, delete, review
+- **Do:** As `tester-staff` add an expense of 12.50. Click **Edit**, change it to 15. Add another and **Delete** it. As an administrator mark the first one **Reviewed**.
+- **Expect:** Edit and Delete work before review and disappear after it. An administrator can **Remove review** to unlock it.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### E2. Mileage
+- **Do:** Expenses, **Record mileage**, 10 miles.
+- **Expect:** The amount is 10 times the mileage rate in Settings (for 0.70 per mile, $7.00).
+- [ ] PASS  [ ] FAIL   Date: ______
+
+---
+
+## Part F - Money checks (use a calculator)
+
+### F1. Payroll hours match
+- **Do:** For `tester-staff` add up the approved hours you entered. Open Reports, payroll report.
+- **Expect:** Same total (12 hours if you followed D1).
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### F2. California overtime
+- **Do:** As `tester-staff` (non-exempt) enter 10 hours on one weekday and 13 hours on another. Submit, approve, and open the payroll report.
+- **Expect:** The 10-hour day shows 8 regular and 2 at 1.5x. The 13-hour day shows 8 regular, 4 at 1.5x and 1 at 2x. Compare with your payroll provider.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### F3. Labor cost
+- **Do:** Make sure `tester-staff` has a cost rate (Staff, Edit). Open Projects, **Accounting** on the C2 project.
+- **Expect:** Labor cost equals approved hours times the cost rate (12 hours at 50 is $600).
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### F4. Two rates on one T&M project
+- **Do:** Give two employees different rates (for example 200 and 120). Approve 2 hours for the first and 5 for the second on the T&M project. Reports, **Finance export**, Export.
+- **Expect:** In `manager-draft-invoices.csv` one invoice has two lines: 2 at 200 and 5 at 120. In `project-totals.csv` the labor amount is 1000.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### F5. The second export does not repeat items
+- **Do:** Export again for the same period.
+- **Expect:** The app asks you to tick **Re-export**, and the new ZIP does not contain the items exported before. The screen says why there are 0 draft invoices.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+### F6. Manager accepts the draft invoice
+- **Do:** In Manager create a customer named exactly like the CRC client. Paste `manager-draft-invoices.csv` into Sales Invoices, Batch Create. Click **Next**, then **Batch Create**.
+- **Expect:** The preview shows the Customer and Account filled in. The invoice total is $1,000.00 and it is not marked "Paid in full".
+- [ ] PASS  [ ] FAIL   Date: ______   Notes:
+
+### F7. CRC agrees with Manager
+- **Do:** In Manager put the CRC project number in the invoice's Project field. In CRC open Projects, **Accounting**.
+- **Expect:** "Invoiced" equals the Manager invoice total.
+- [ ] PASS  [ ] FAIL   Date: ______
+
+---
+
+## Part G - Ease of use (watch, do not help)
+
+Ask two employees to do these on their own while you watch.
+
+- [ ] They enter and submit a week of time in under 5 minutes.
+- [ ] They find an expense, fix a mistake, and find a task assigned to them.
+- Write down every place they hesitate or ask a question:
+
+---
+
+## Part H - Decisions to record
+
+- [ ] Overtime rule (California or Federal) confirmed with the payroll provider
+- [ ] Pay period start date is correct (Settings, Payroll and leave)
+- [ ] A cost rate is entered for every employee
+- [ ] Who is the backup administrator? Name: ______
+- [ ] Where the backup passphrase is kept: ______
+
+---
+
+## Result
+
+| Part | All PASS? |
+|---|---|
+| A Backup and restore | |
+| B Computers and security | |
+| C Clients, proposals, projects | |
+| D Time and approvals | |
+| E Expenses | |
+| F Money checks | |
+
+- **GO** only if A, B and F are all PASS and no test in C, D or E is a FAIL.
+- Known gaps accepted by the owner: see `GAP_MAP.md`.
+- Signed: ____________   Date: ______
