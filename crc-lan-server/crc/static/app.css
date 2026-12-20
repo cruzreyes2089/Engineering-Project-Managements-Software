@@ -24,3 +24,5 @@ dialog.ask input{width:100%;box-sizing:border-box;margin:8px 0}
 
 .sc th{position:sticky;top:0;background:var(--card);z-index:2}
 .card a,#v a{color:#8ec1ff}.card a:visited,#v a:visited{color:#c7a8ff}.card a:hover{color:#fff}
+
+#v a,.card a{color:#e6f1ff!important;text-decoration:underline;font-weight:600}#v a:visited,.card a:visited{color:#e9dcff!important}#v a:hover{color:#fff!important;background:#2f4b73}

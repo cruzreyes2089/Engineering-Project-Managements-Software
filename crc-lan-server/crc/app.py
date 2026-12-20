@@ -1705,7 +1705,7 @@ def create_app(data_dir, today=None):
                 [[r["ProjectNo"], r["Client"], r["ProjectName"], r["WorkDate"], r["Emp"], r["Activity"], r["Hours"], "Yes" if r["Billable"] else "No", r["FeeType"], (r["HourlyRate"] or r["BillingRate"] or "") if r["Billable"] and r["FeeType"] != "Fixed" else "", amt(r), bid] for r in te])
             tot = {}
             for r in te:
-                t = tot.setdefault(r["ProjectNo"], {"c": r["Client"], "n": r["ProjectName"], "f": r["FeeType"], "fee": r["ContractAmount"], "h": 0.0, "bh": 0.0, "a": 0.0, "x": 0.0}); t["h"] += r["Hours"]
+                t = tot.setdefault(r["ProjectNo"], {"c": r["Client"], "n": r["ProjectName"], "f": r["FeeType"], "fee": r["ContractAmount"], "rate": r["HourlyRate"], "h": 0.0, "bh": 0.0, "a": 0.0, "x": 0.0}); t["h"] += r["Hours"]
                 if r["Billable"]: t["bh"] += r["Hours"]
                 t["a"] += amt(r) or 0
             for r in ex:
@@ -1713,14 +1713,21 @@ def create_app(data_dir, today=None):
                 elif r["Billable"] and r["ProjectNo"]: tot[r["ProjectNo"]] = {"c": "", "n": "", "f": "", "fee": None, "h": 0.0, "bh": 0.0, "a": 0.0, "x": r["Amount"]}
             totals_csv = csv_bytes(["Project", "Client", "Project name", "Fee type", "Fee / cap", "Hours", "Billable hours", "Billable labor amount (T&M/NTE)", "Billable expenses", "Batch"],
                 [[k, v["c"], v["n"], v["f"], v["fee"], round(v["h"], 2), round(v["bh"], 2), round(v["a"], 2), round(v["x"], 2), bid] for k, v in sorted(tot.items())])
+            acct = (conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccount'").fetchone() or [""])[0] or ""
+            inv_rows = []
+            for k, v in sorted(tot.items()):
+                if v["f"] in ("", "Fixed") or v["a"] <= 0: continue
+                qty, price = (round(v["bh"], 2), v["rate"]) if v["rate"] else (1, round(v["a"], 2))
+                inv_rows.append([business_today().isoformat(), v["c"], f"{k} {v['n']}", acct, f"Engineering services {k} - {v['bh']:.2f} h through {pd['end']}", qty, price, k])
+            inv_csv = csv_bytes(["IssueDate", "Customer", "Description", "Lines.1.Account", "Lines.1.LineDescription", "Lines.1.Qty", "Lines.1.SalesUnitPrice", "Lines.1.Project"], inv_rows)
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
             readme = (f"CRC finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
-                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nproject-hours.csv / project-totals.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
+                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nmanager-draft-invoices.csv: {len(inv_rows)} T&M/NTE draft invoice lines in Manager's Batch Create column names (Fixed-fee projects are billed by finance by milestone). Test with one row first; Customer and Account must match Manager exactly.\r\nproject-hours.csv / project-totals.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
                       + ("Override used: some payroll rows were not final (see Flags column).\r\n" if force and st["payrollBlockers"] else "")).encode()
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                z.writestr("payroll-hours.csv", payroll); z.writestr("expenses-and-mileage.csv", exp_csv); z.writestr("project-hours.csv", hrs_csv); z.writestr("project-totals.csv", totals_csv); z.writestr("README.txt", readme)
+                z.writestr("payroll-hours.csv", payroll); z.writestr("expenses-and-mileage.csv", exp_csv); z.writestr("project-hours.csv", hrs_csv); z.writestr("project-totals.csv", totals_csv); z.writestr("manager-draft-invoices.csv", inv_csv); z.writestr("README.txt", readme)
             folder = Path(app.config["DATA_DIR"]) / "exports"; folder.mkdir(exist_ok=True); (folder / f"batch-{bid}.zip").write_bytes(buf.getvalue())
             audit("Export", "ExportBatches", bid, f"{pd['start']}..{pd['end']} {len(ex)} expenses")
         r = app.response_class(buf.getvalue(), mimetype="application/zip"); r.headers["Content-Disposition"] = f"attachment; filename=crc-finance-batch-{bid}.zip"; return r
@@ -1732,6 +1739,20 @@ def create_app(data_dir, today=None):
         p = Path(app.config["DATA_DIR"]) / "exports" / f"batch-{bid}.zip"
         if not p.is_file(): raise ApiError(404, "Not found.")
         return send_file(p, as_attachment=True, download_name=f"crc-finance-batch-{bid}.zip")
+
+    @app.get("/api/settings/finance-export")
+    @need("Users.Admin")
+    def fx_get():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccount'").fetchone()
+        return jsonify(account=r[0] if r else "")
+
+    @app.post("/api/settings/finance-export")
+    @need("Users.Admin")
+    def fx_set():
+        v = (body().get("account") or "").strip()[:100]
+        with Tx():
+            conn().execute("INSERT INTO Settings VALUES('ManagerRevenueAccount',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (v,)); audit("Setting", "Settings", "ManagerRevenueAccount", v)
+        return jsonify(ok=True)
 
     @app.get("/api/settings/hsts")
     @need("Users.Admin")

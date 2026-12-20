@@ -913,7 +913,7 @@ def test_finance_export_marks_items_once_and_locks(env):
     s = adm.get("/api/finance/status").get_json(); assert s["expensesReady"] == 1 and s["expensesUnreviewed"] == 1 and not s["periodOpen"]
     assert adm.get("/api/dashboard").get_json()["financeToExport"]["expenses"] == 1
     r = adm.post("/api/finance/export", {}); assert r.status_code == 200
-    z = zipfile.ZipFile(io.BytesIO(r.data)); assert set(z.namelist()) == {"payroll-hours.csv", "expenses-and-mileage.csv", "project-hours.csv", "project-totals.csv", "README.txt"} and b"Meals" in z.read("expenses-and-mileage.csv")
+    z = zipfile.ZipFile(io.BytesIO(r.data)); assert set(z.namelist()) == {"payroll-hours.csv", "expenses-and-mileage.csv", "project-hours.csv", "project-totals.csv", "manager-draft-invoices.csv", "README.txt"} and b"Meals" in z.read("expenses-and-mileage.csv")
     assert adm.post("/api/finance/export", {}).status_code == 409                                  # same period twice needs an explicit re-export
     assert adm.post(f"/api/expenses/{e1}/unreview").status_code == 409                             # exported = locked
     assert adm.put(f"/api/expenses/{e1}", {"Amount": 1}).status_code == 409
@@ -975,6 +975,7 @@ def test_finance_export_includes_project_hours_and_amounts(env):
     c.commit(); c.close()
     r = adm.post("/api/finance/export", {"force": True}); assert r.status_code == 200
     z = zipfile.ZipFile(io.BytesIO(r.data)); h = z.read("project-hours.csv").decode("utf-8-sig"); t = z.read("project-totals.csv").decode("utf-8-sig")
+    mi = z.read("manager-draft-invoices.csv").decode("utf-8-sig"); assert "Lines.1.SalesUnitPrice" in mi and "26-0001" in mi and "150" in mi and ",3.0," in mi
     assert "450.0" in h and "26-0001" in t and "450.0" in t                # 3 h x project rate 150
     r2 = adm.post("/api/finance/export", {"force": True, "reexport": True})
     assert b"450" not in zipfile.ZipFile(io.BytesIO(r2.data)).read("project-hours.csv")   # already exported, not repeated
