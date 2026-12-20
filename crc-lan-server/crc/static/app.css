@@ -21,3 +21,5 @@ label.chk input{width:auto}
 dialog.ask{background:var(--card,#1c222c);color:var(--fg);border:1px solid var(--bd);border-radius:8px;padding:16px;min-width:340px;max-width:90vw}
 dialog.ask::backdrop{background:rgba(0,0,0,.55)}
 dialog.ask input{width:100%;box-sizing:border-box;margin:8px 0}
+
+.sc th{position:sticky;top:0;background:var(--card);z-index:2}
