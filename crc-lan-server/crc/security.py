@@ -45,6 +45,28 @@ def make_certs(out_dir, hosts, company="CRC"):
     _write_secret(out / "server.key", _pem_key(k)); (out / "server.crt").write_bytes(crt.public_bytes(serialization.Encoding.PEM))
     return out
 
+def make_pfx(certs_dir, hosts, out_dir, password):
+    """A second server certificate signed by the existing CA, as a password-protected PFX (for Kestrel apps such as Manager.io).
+    Does not touch server.key/server.crt. The CA key never leaves certs_dir."""
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    c = Path(certs_dir); ca_key = serialization.load_pem_private_key((c / "ca.key").read_bytes(), None); ca = x509.load_pem_x509_certificate((c / "ca.crt").read_bytes())
+    sans = []
+    for h in hosts:
+        try: sans.append(x509.IPAddress(ipaddress.ip_address(h)))
+        except ValueError: sans.append(x509.DNSName(h))
+    if not sans: raise ValueError("Give at least one host name or IP address.")
+    now = dt.datetime.now(dt.timezone.utc); k = _key()
+    crt = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hosts[0])])).issuer_name(ca.subject)
+           .public_key(k.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now - dt.timedelta(minutes=5))
+           .not_valid_after(now + dt.timedelta(days=825)).add_extension(x509.SubjectAlternativeName(sans), False)
+           .add_extension(x509.BasicConstraints(ca=False, path_length=None), True)
+           .add_extension(x509.SubjectKeyIdentifier.from_public_key(k.public_key()), False)
+           .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), False)
+           .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False).sign(ca_key, hashes.SHA256()))
+    out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+    pfx = pkcs12.serialize_key_and_certificates(b"manager", k, crt, [ca], serialization.BestAvailableEncryption(password.encode()))
+    _write_secret(out / "manager.pfx", pfx); return out / "manager.pfx"
+
 def ssl_context(cert_dir):
     c = Path(cert_dir); ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(c / "server.crt", c / "server.key"); return ctx

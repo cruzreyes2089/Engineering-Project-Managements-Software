@@ -121,6 +121,21 @@ def main(argv=None):
         from .restore import reissue_cert
         hosts = reissue_cert(cfg, [argv[i + 1] for i, a in enumerate(argv) if a == "--host" and i + 1 < len(argv)])
         config_path(os.environ.get("CRC_HOME")).write_text(json.dumps(cfg, indent=1)); print("New server certificate for:", ", ".join(hosts)); print("Same CA: PCs that already trust ca.crt keep working. Restart the server."); return
+    if argv[0] == "issue-pfx":      # certificate for Manager.io (or any Kestrel app) signed by this server's CA
+        if not cfg: sys.exit("Run setup or restore first.")
+        import secrets
+        _write_secret = sec._write_secret
+        hosts = list(dict.fromkeys(detect_hosts() + [argv[i + 1] for i, a in enumerate(argv) if a == "--host" and i + 1 < len(argv)] + ["localhost", "127.0.0.1"]))
+        out = Path(cfg["certs"]) / "manager"; pw = secrets.token_urlsafe(18)
+        pfx = sec.make_pfx(cfg["certs"], hosts, out, pw)
+        script = out / "start-manager-https.ps1"
+        _write_secret(script, ("param([Parameter(Mandatory=$true)][string]$ExePath)\r\n"
+            "$env:Kestrel__Endpoints__Http__Url = 'http://*:5000'\r\n$env:Kestrel__Endpoints__Https__Url = 'https://*:5443'\r\n"
+            f"$env:Kestrel__Endpoints__Https__Certificate__Path = '{pfx}'\r\n$env:Kestrel__Endpoints__Https__Certificate__Password = '{pw}'\r\n"
+            "& $ExePath\r\n").encode())
+        print("Manager certificate for:", ", ".join(hosts)); print("Created:", pfx); print("Test launcher:", script)
+        print('Test: close Manager, then run:  powershell -ExecutionPolicy Bypass -File "' + str(script) + '" -ExePath "<path to ManagerServer.exe>"')
+        print("Then open https://<this PC>:5443 . Keep this folder private: the launcher holds the certificate password."); return
     if argv[0] == "integrate":
         if not cfg: sys.exit("Run setup first.")
         for label, ok in windows_integrate(cfg): print(("OK    " if ok else "FAILED ") + label)

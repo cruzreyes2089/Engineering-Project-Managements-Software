@@ -913,7 +913,7 @@ def test_finance_export_marks_items_once_and_locks(env):
     s = adm.get("/api/finance/status").get_json(); assert s["expensesReady"] == 1 and s["expensesUnreviewed"] == 1 and not s["periodOpen"]
     assert adm.get("/api/dashboard").get_json()["financeToExport"]["expenses"] == 1
     r = adm.post("/api/finance/export", {}); assert r.status_code == 200
-    z = zipfile.ZipFile(io.BytesIO(r.data)); assert set(z.namelist()) == {"payroll-hours.csv", "expenses-and-mileage.csv", "README.txt"} and b"Meals" in z.read("expenses-and-mileage.csv")
+    z = zipfile.ZipFile(io.BytesIO(r.data)); assert set(z.namelist()) == {"payroll-hours.csv", "expenses-and-mileage.csv", "project-hours.csv", "project-totals.csv", "README.txt"} and b"Meals" in z.read("expenses-and-mileage.csv")
     assert adm.post("/api/finance/export", {}).status_code == 409                                  # same period twice needs an explicit re-export
     assert adm.post(f"/api/expenses/{e1}/unreview").status_code == 409                             # exported = locked
     assert adm.put(f"/api/expenses/{e1}", {"Amount": 1}).status_code == 409
@@ -945,3 +945,36 @@ def test_pay_period_flags_open_punch_and_mismatch(env):
     row = [r for r in d["rows"] if r["Employee"].startswith(eg.get("LastName", ""))][0] if d["rows"] else None
     assert row and row["Final"] is False
     txt = " ".join(row["Flags"]); assert "Missing clock-out" in txt and "clocked 4.00 h, entered 0.00 h" in txt and "corrected punch" in txt
+
+
+def test_manager_pfx_signed_by_ca(tmp_path):
+    from cryptography.hazmat.primitives.serialization import pkcs12
+    from cryptography import x509
+    from crc import security as sec
+    certs = tmp_path / "certs"; sec.make_certs(certs, ["pc1", "10.0.0.5"], "T")
+    pfx = sec.make_pfx(certs, ["pc1", "10.0.0.5", "localhost"], tmp_path / "m", "pw-test-123456")
+    key, crt, extra = pkcs12.load_key_and_certificates(pfx.read_bytes(), b"pw-test-123456")
+    ca = x509.load_pem_x509_certificate((certs / "ca.crt").read_bytes())
+    assert crt.issuer == ca.subject and "pc1" in crt.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+    assert key is not None and (certs / "server.key").exists()
+
+
+def test_finance_export_includes_project_hours_and_amounts(env):
+    import io, zipfile
+    adm, cid = setup(env)
+    p = prop(adm, cid).get_json()
+    adm.post(f"/api/proposals/{p['ProposalID']}", {}) if False else None
+    adm.put(f"/api/proposals/{p['ProposalID']}", {})
+    # T&M project: issue/accept then authorize, log and approve 3 h
+    import sqlite3
+    issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    c = sqlite3.connect(env.data / "crc.db")
+    c.execute("UPDATE Projects SET WorkAuthorized=1,Status='Active',FeeType='T&M',HourlyRate=150 WHERE ProjectID=1")
+    c.execute("UPDATE Employees SET BillableRate=120 WHERE EmployeeID=1")
+    c.execute("INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Billable,BillingRate,ApprovalStatus,Approved) VALUES(1,1,'2026-11-10',3,'Calcs',1,120,'Approved',1)")
+    c.commit(); c.close()
+    r = adm.post("/api/finance/export", {"force": True}); assert r.status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(r.data)); h = z.read("project-hours.csv").decode("utf-8-sig"); t = z.read("project-totals.csv").decode("utf-8-sig")
+    assert "450.0" in h and "26-0001" in t and "450.0" in t                # 3 h x project rate 150
+    r2 = adm.post("/api/finance/export", {"force": True, "reexport": True})
+    assert b"450" not in zipfile.ZipFile(io.BytesIO(r2.data)).read("project-hours.csv")   # already exported, not repeated

@@ -1658,9 +1658,10 @@ def create_app(data_dir, today=None):
         batch = c.execute("SELECT BatchID,CreatedAt,CreatedBy FROM ExportBatches WHERE Kind='finance' AND PeriodStart=? ORDER BY BatchID DESC LIMIT 1", (pd["start"],)).fetchone()
         ready = c.execute("SELECT COUNT(*),COALESCE(SUM(Amount),0) FROM Expenses WHERE FinancialReviewed=1 AND ExportBatchID IS NULL").fetchone()
         unrev = c.execute("SELECT COUNT(*) FROM Expenses WHERE FinancialReviewed=0").fetchone()[0]
+        th = c.execute("SELECT COUNT(*),COALESCE(SUM(Hours),0) FROM TimeEntries WHERE ApprovalStatus='Approved' AND ProjectID IS NOT NULL AND ExportBatchID IS NULL AND WorkDate<=?", (pd["end"],)).fetchone()
         blockers = [{"employee": r["Employee"], "why": ("Time not approved" if r["PendingHours"] else "Needs review") + ("; " + "; ".join(r["Flags"]) if r["Flags"] else "")} for r in pd["rows"] if not r["Final"]]
         return {"periodStart": pd["start"], "periodEnd": pd["end"], "periodOpen": pd["end"] >= business_today().isoformat(), "payrollExported": dict(batch) if batch else None,
-                "payrollBlockers": blockers, "expensesReady": ready[0], "expensesReadyTotal": round(ready[1], 2), "expensesUnreviewed": unrev}
+                "payrollBlockers": blockers, "expensesReady": ready[0], "expensesReadyTotal": round(ready[1], 2), "expensesUnreviewed": unrev, "projectHoursReady": round(th[1], 2), "projectEntriesReady": th[0]}
 
     @app.get("/api/finance/status")
     @need("Expenses.Admin", "Reports.EmployeeTime")
@@ -1689,18 +1690,37 @@ def create_app(data_dir, today=None):
             ex = conn().execute("""SELECT x.ExpenseID,x.ExpenseDate,(SELECT LastName||', '||FirstName FROM Employees e WHERE e.EmployeeID=x.EmployeeID) Emp,p.ProjectNo,x.Category,x.Vendor,x.Amount,x.Reimbursable,x.Billable,x.Miles,x.Description
                  FROM Expenses x LEFT JOIN Projects p ON p.ProjectID=x.ProjectID WHERE x.FinancialReviewed=1 AND x.ExportBatchID IS NULL ORDER BY x.ExpenseDate,x.ExpenseID""").fetchall()
             total = round(sum(r["Amount"] for r in ex), 2)
+            te = conn().execute("""SELECT t.TimeEntryID,t.WorkDate,p.ProjectNo,p.ProjectName,p.FeeType,p.ContractAmount,p.HourlyRate,(SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) Client,
+                 e.LastName||', '||e.FirstName Emp,t.Activity,t.Hours,t.Billable,t.BillingRate FROM TimeEntries t JOIN Projects p ON p.ProjectID=t.ProjectID JOIN Employees e ON e.EmployeeID=t.EmployeeID
+                 WHERE t.ApprovalStatus='Approved' AND t.ExportBatchID IS NULL AND t.WorkDate<=? ORDER BY p.ProjectNo,t.WorkDate,e.LastName""", (pd["end"],)).fetchall()
             cur = conn().execute("INSERT INTO ExportBatches(Kind,CreatedAt,CreatedBy,PeriodStart,PeriodEnd,Details) VALUES('finance',?,?,?,?,?)",
-                                 (utcnow(), g.user["name"], pd["start"], pd["end"], f"{len(pd['rows'])} payroll rows; {len(ex)} expenses ${total:.2f}" + ("; override" if force else "") + ("; re-export" if redo else "")))
+                                 (utcnow(), g.user["name"], pd["start"], pd["end"], f"{len(pd['rows'])} payroll rows; {len(te)} time entries; {len(ex)} expenses ${total:.2f}" + ("; override" if force else "") + ("; re-export" if redo else "")))
             bid = cur.lastrowid
             if ex: conn().execute(f"UPDATE Expenses SET ExportBatchID=? WHERE ExpenseID IN ({','.join('?'*len(ex))})", [bid] + [r["ExpenseID"] for r in ex])
+            if te: conn().execute(f"UPDATE TimeEntries SET ExportBatchID=? WHERE TimeEntryID IN ({','.join('?'*len(te))})", [bid] + [r["TimeEntryID"] for r in te])
+            def amt(r):
+                if not r["Billable"] or r["FeeType"] == "Fixed": return None
+                rate = r["HourlyRate"] or r["BillingRate"] or 0; return round(r["Hours"] * rate, 2)
+            hrs_csv = csv_bytes(["Project", "Client", "Project name", "Date", "Employee", "Activity", "Hours", "Billable", "Fee type", "Rate used", "Amount (T&M/NTE only)", "Batch"],
+                [[r["ProjectNo"], r["Client"], r["ProjectName"], r["WorkDate"], r["Emp"], r["Activity"], r["Hours"], "Yes" if r["Billable"] else "No", r["FeeType"], (r["HourlyRate"] or r["BillingRate"] or "") if r["Billable"] and r["FeeType"] != "Fixed" else "", amt(r), bid] for r in te])
+            tot = {}
+            for r in te:
+                t = tot.setdefault(r["ProjectNo"], {"c": r["Client"], "n": r["ProjectName"], "f": r["FeeType"], "fee": r["ContractAmount"], "h": 0.0, "bh": 0.0, "a": 0.0, "x": 0.0}); t["h"] += r["Hours"]
+                if r["Billable"]: t["bh"] += r["Hours"]
+                t["a"] += amt(r) or 0
+            for r in ex:
+                if r["Billable"] and r["ProjectNo"] in tot: tot[r["ProjectNo"]]["x"] += r["Amount"]
+                elif r["Billable"] and r["ProjectNo"]: tot[r["ProjectNo"]] = {"c": "", "n": "", "f": "", "fee": None, "h": 0.0, "bh": 0.0, "a": 0.0, "x": r["Amount"]}
+            totals_csv = csv_bytes(["Project", "Client", "Project name", "Fee type", "Fee / cap", "Hours", "Billable hours", "Billable labor amount (T&M/NTE)", "Billable expenses", "Batch"],
+                [[k, v["c"], v["n"], v["f"], v["fee"], round(v["h"], 2), round(v["bh"], 2), round(v["a"], 2), round(v["x"], 2), bid] for k, v in sorted(tot.items())])
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
             readme = (f"CRC finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
-                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
+                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nproject-hours.csv / project-totals.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
                       + ("Override used: some payroll rows were not final (see Flags column).\r\n" if force and st["payrollBlockers"] else "")).encode()
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                z.writestr("payroll-hours.csv", payroll); z.writestr("expenses-and-mileage.csv", exp_csv); z.writestr("README.txt", readme)
+                z.writestr("payroll-hours.csv", payroll); z.writestr("expenses-and-mileage.csv", exp_csv); z.writestr("project-hours.csv", hrs_csv); z.writestr("project-totals.csv", totals_csv); z.writestr("README.txt", readme)
             folder = Path(app.config["DATA_DIR"]) / "exports"; folder.mkdir(exist_ok=True); (folder / f"batch-{bid}.zip").write_bytes(buf.getvalue())
             audit("Export", "ExportBatches", bid, f"{pd['start']}..{pd['end']} {len(ex)} expenses")
         r = app.response_class(buf.getvalue(), mimetype="application/zip"); r.headers["Content-Disposition"] = f"attachment; filename=crc-finance-batch-{bid}.zip"; return r
