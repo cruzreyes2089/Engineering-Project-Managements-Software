@@ -127,3 +127,6 @@ Needs the latest `.crcbak` file and its passphrase.
 - **Expenses:** the owner (or an expense administrator) can edit or delete an expense until it is reviewed; deletes are logged. An administrator can remove a review to unlock it. Mileage: delete and re-enter.
 - **Proposals:** administrators can **Reopen** a Rejected, Closed or Expired proposal as a Draft (reason required; re-screen conflicts, then issue again).
 - **Cancelling a project:** Projects > Status > Cancelled (reason required). Works before or after authorization. Hours and expenses stay on record; new time is blocked. The accepted proposal stays as history.
+- **Pay-period flags** (Reports > payroll): for clock in/out staff, missing clock-out, corrected punches, and clocked vs entered time differing by more than 0.25 h. Flagged rows are "Not final".
+- **Finance export** (Reports, needs expense-admin and time-report rights): one ZIP with payroll hours for a pay period plus every reviewed expense and mileage item not exported before. Exported expenses are locked; exported weeks cannot be reopened; every batch is kept for re-download. Home shows what is waiting. Finance enters the data into Manager.io; this app does no accounting.
+- **HSTS** is now off by default (Settings > Company > Browser security) so Manager on the same computer name works. Turning it off makes browsers forget it.

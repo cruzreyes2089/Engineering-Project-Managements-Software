@@ -133,7 +133,10 @@ def create_app(data_dir, today=None):
             "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         r.headers.setdefault("X-Content-Type-Options", "nosniff"); r.headers["Referrer-Policy"] = "no-referrer"
         r.headers["X-Frame-Options"] = "DENY"; r.headers["Cross-Origin-Resource-Policy"] = "same-origin"
-        if request.is_secure: r.headers["Strict-Transport-Security"] = "max-age=31536000"
+        if request.is_secure:
+            try: on = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ForceHSTS'").fetchone()
+            except Exception: on = None
+            r.headers["Strict-Transport-Security"] = "max-age=31536000" if (on and on[0] == "1") else "max-age=0"   # max-age=0 also makes browsers forget an earlier HSTS
         if request.path.startswith("/api/"): r.headers["Cache-Control"] = "no-store"
         return r
 
@@ -999,6 +1002,9 @@ def create_app(data_dir, today=None):
             if emp == g.user["emp"] and not may_self_approve(): raise ApiError(403, "You cannot reopen your own approved time.")
             wr = conn().execute("SELECT Status FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
             if not wr or wr["Status"] != "Approved": raise ApiError(409, "Only an approved week can be reopened.")
+            ps, pe_ = pay_period(mon.isoformat()); ps2, pe2 = pay_period(sun.isoformat())
+            xb = conn().execute("SELECT BatchID FROM ExportBatches WHERE Kind='finance' AND PeriodStart IN (?,?) ORDER BY BatchID DESC LIMIT 1", (ps.isoformat(), ps2.isoformat())).fetchone()
+            if xb: raise ApiError(409, f"This week was already exported to finance (batch {xb['BatchID']}). Ask finance to adjust it instead of reopening.")
             ents = conn().execute("SELECT TimeEntryID FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Approved'", (emp, mon.isoformat(), sun.isoformat())).fetchall()
             for e in ents:
                 conn().execute("UPDATE TimeEntries SET ApprovalStatus='Draft',Approved=0,ApprovedByEmployeeID=NULL,ApprovalDate=NULL,SubmittedDate=NULL,ApprovalNotes=?,Billable=0,BillingRate=NULL,RowVersion=RowVersion+1 WHERE TimeEntryID=?", (why, e["TimeEntryID"]))
@@ -1466,6 +1472,8 @@ def create_app(data_dir, today=None):
     @need("Expenses.Admin")
     def expense_unreview(eid):
         with Tx():
+            x = conn().execute("SELECT ExportBatchID FROM Expenses WHERE ExpenseID=?", (eid,)).fetchone()
+            if x and x["ExportBatchID"]: raise ApiError(409, f"This expense was exported to finance in batch {x['ExportBatchID']} and is locked.")
             if not conn().execute("UPDATE Expenses SET FinancialReviewed=0,FinancialReviewedByUserID=NULL,FinancialReviewDate=NULL WHERE ExpenseID=?", (eid,)).rowcount: raise ApiError(404, "Not found.")
             audit("Unreview", "Expenses", eid, "review removed")
         return jsonify(ok=True)
@@ -1637,6 +1645,88 @@ def create_app(data_dir, today=None):
         r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='OvertimeRule'").fetchone()
         return r[0] if r and r[0] in ("CA", "Federal", "None") else "CA"
 
+    # ---------- finance export (one package, every item marked once so nothing is missed or counted twice) ----------
+    def csv_bytes(header, rows):
+        import csv, io
+        b = io.StringIO(); w = csv.writer(b); w.writerow(header); w.writerows(rows); return b.getvalue().encode("utf-8-sig")
+
+    def last_period_day():
+        s, _ = pay_period(None); return (s - timedelta(days=1)).isoformat()
+
+    def finance_status(day):
+        c = conn(); pd = payroll_data(day)
+        batch = c.execute("SELECT BatchID,CreatedAt,CreatedBy FROM ExportBatches WHERE Kind='finance' AND PeriodStart=? ORDER BY BatchID DESC LIMIT 1", (pd["start"],)).fetchone()
+        ready = c.execute("SELECT COUNT(*),COALESCE(SUM(Amount),0) FROM Expenses WHERE FinancialReviewed=1 AND ExportBatchID IS NULL").fetchone()
+        unrev = c.execute("SELECT COUNT(*) FROM Expenses WHERE FinancialReviewed=0").fetchone()[0]
+        blockers = [{"employee": r["Employee"], "why": ("Time not approved" if r["PendingHours"] else "Needs review") + ("; " + "; ".join(r["Flags"]) if r["Flags"] else "")} for r in pd["rows"] if not r["Final"]]
+        return {"periodStart": pd["start"], "periodEnd": pd["end"], "periodOpen": pd["end"] >= business_today().isoformat(), "payrollExported": dict(batch) if batch else None,
+                "payrollBlockers": blockers, "expensesReady": ready[0], "expensesReadyTotal": round(ready[1], 2), "expensesUnreviewed": unrev}
+
+    @app.get("/api/finance/status")
+    @need("Expenses.Admin", "Reports.EmployeeTime")
+    def finance_stat():
+        try: day = request.args.get("date") or last_period_day(); date.fromisoformat(day)
+        except ValueError: raise ApiError(400, "date must be YYYY-MM-DD.")
+        out = finance_status(day)
+        out["batches"] = [dict(r) for r in conn().execute("SELECT BatchID,CreatedAt,CreatedBy,PeriodStart,PeriodEnd,Details FROM ExportBatches WHERE Kind='finance' ORDER BY BatchID DESC LIMIT 20")]
+        return jsonify(out)
+
+    @app.post("/api/finance/export")
+    @need("Expenses.Admin", "Reports.EmployeeTime")
+    def finance_export():
+        import zipfile, io
+        d = body(); force = bool(d.get("force")); redo = bool(d.get("reexport"))
+        try: day = d.get("date") or last_period_day(); date.fromisoformat(day)
+        except ValueError: raise ApiError(400, "date must be YYYY-MM-DD.")
+        with Tx():
+            st = finance_status(day)
+            if st["periodOpen"] and not force: raise ApiError(409, "This pay period has not ended yet. Export it after the last day, or tick the override.")
+            if st["payrollBlockers"] and not force: raise ApiError(409, "Payroll hours are not final for: " + ", ".join(b["employee"] for b in st["payrollBlockers"]) + ". Fix them first, or tick the override (items stay flagged).")
+            if st["payrollExported"] and not redo: raise ApiError(409, f"This pay period was already exported in batch {st['payrollExported']['BatchID']}. Use re-export to produce it again.")
+            pd = payroll_data(day)
+            payroll = csv_bytes(["Employee No", "Employee", *pd["days"], "Approved hrs", "Pending hrs", "Vacation", "Sick", "Unpaid", "Regular hrs", "OT 1.5x hrs", "DT 2x hrs", "Final", "Flags"],
+                [[r["EmployeeNo"], r["Employee"], *[round(r["days"][x]["approved"] + r["days"][x]["leave"], 2) for x in pd["days"]], r["ApprovedHours"], r["PendingHours"], r["Vacation"], r["Sick"], r["Unpaid"], r["Regular"], r["OT15"], r["DT20"], "Yes" if r["Final"] else "No", "; ".join(r["Flags"])] for r in pd["rows"]])
+            ex = conn().execute("""SELECT x.ExpenseID,x.ExpenseDate,(SELECT LastName||', '||FirstName FROM Employees e WHERE e.EmployeeID=x.EmployeeID) Emp,p.ProjectNo,x.Category,x.Vendor,x.Amount,x.Reimbursable,x.Billable,x.Miles,x.Description
+                 FROM Expenses x LEFT JOIN Projects p ON p.ProjectID=x.ProjectID WHERE x.FinancialReviewed=1 AND x.ExportBatchID IS NULL ORDER BY x.ExpenseDate,x.ExpenseID""").fetchall()
+            total = round(sum(r["Amount"] for r in ex), 2)
+            cur = conn().execute("INSERT INTO ExportBatches(Kind,CreatedAt,CreatedBy,PeriodStart,PeriodEnd,Details) VALUES('finance',?,?,?,?,?)",
+                                 (utcnow(), g.user["name"], pd["start"], pd["end"], f"{len(pd['rows'])} payroll rows; {len(ex)} expenses ${total:.2f}" + ("; override" if force else "") + ("; re-export" if redo else "")))
+            bid = cur.lastrowid
+            if ex: conn().execute(f"UPDATE Expenses SET ExportBatchID=? WHERE ExpenseID IN ({','.join('?'*len(ex))})", [bid] + [r["ExpenseID"] for r in ex])
+            exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
+                [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
+            readme = (f"CRC finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
+                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
+                      + ("Override used: some payroll rows were not final (see Flags column).\r\n" if force and st["payrollBlockers"] else "")).encode()
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("payroll-hours.csv", payroll); z.writestr("expenses-and-mileage.csv", exp_csv); z.writestr("README.txt", readme)
+            folder = Path(app.config["DATA_DIR"]) / "exports"; folder.mkdir(exist_ok=True); (folder / f"batch-{bid}.zip").write_bytes(buf.getvalue())
+            audit("Export", "ExportBatches", bid, f"{pd['start']}..{pd['end']} {len(ex)} expenses")
+        r = app.response_class(buf.getvalue(), mimetype="application/zip"); r.headers["Content-Disposition"] = f"attachment; filename=crc-finance-batch-{bid}.zip"; return r
+
+    @app.get("/api/finance/batches/<int:bid>/download")
+    @need("Expenses.Admin", "Reports.EmployeeTime")
+    def finance_download(bid):
+        from flask import send_file
+        p = Path(app.config["DATA_DIR"]) / "exports" / f"batch-{bid}.zip"
+        if not p.is_file(): raise ApiError(404, "Not found.")
+        return send_file(p, as_attachment=True, download_name=f"crc-finance-batch-{bid}.zip")
+
+    @app.get("/api/settings/hsts")
+    @need("Users.Admin")
+    def hsts_get():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ForceHSTS'").fetchone()
+        return jsonify(on=bool(r and r[0] == "1"))
+
+    @app.post("/api/settings/hsts")
+    @need("Users.Admin")
+    def hsts_set():
+        on = bool(body().get("on"))
+        with Tx():
+            conn().execute("INSERT INTO Settings VALUES('ForceHSTS',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", ("1" if on else "0",)); audit("Setting", "Settings", "ForceHSTS", str(on))
+        return jsonify(ok=True, on=on)
+
     @app.get("/api/settings/overtime-rule")
     @need("Reports.EmployeeTime")
     def ot_get(): return jsonify(rule=overtime_rule())
@@ -1650,11 +1740,26 @@ def create_app(data_dir, today=None):
             conn().execute("INSERT INTO Settings VALUES('OvertimeRule',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (v,)); audit("Setting", "Settings", "OvertimeRule", v)
         return jsonify(ok=True, rule=v)
 
-    @app.get("/api/reports/payroll-hours")
-    @need("Reports.EmployeeTime")
-    def rpt_payroll():
-        try: s, e = pay_period(request.args.get("date"))
-        except ValueError: raise ApiError(400, "date must be YYYY-MM-DD.")
+    def punch_flags(emp, days, per):
+        """Review flags for a clock in/out employee: open punches, corrected punches, clocked vs entered time."""
+        flags = []; today = business_today().isoformat(); clocked = {}; adjusted = 0
+        for r in conn().execute("SELECT ClockIn,ClockOut,Adjusted FROM AttendanceSessions WHERE EmployeeID=?", (emp,)):
+            d = local_date(r["ClockIn"])
+            if d not in per: continue
+            if r["Adjusted"]: adjusted += 1
+            if not r["ClockOut"]:
+                if d < today: flags.append(f"Missing clock-out on {d[5:]}")
+                continue
+            clocked[d] = clocked.get(d, 0.0) + (datetime.strptime(r["ClockOut"], "%Y-%m-%d %H:%M:%S") - datetime.strptime(r["ClockIn"], "%Y-%m-%d %H:%M:%S")).total_seconds() / 3600
+        for d in days:
+            if d >= today: continue
+            ent = per[d]["approved"] + per[d]["pending"]; ck = clocked.get(d, 0.0)
+            if abs(ck - ent) > 0.25 and (ck or ent): flags.append(f"{d[5:]}: clocked {ck:.2f} h, entered {ent:.2f} h")
+        if adjusted: flags.append(f"{adjusted} corrected punch(es)")
+        return flags
+
+    def payroll_data(day):
+        s, e = pay_period(day)
         days = [(s + timedelta(days=i)).isoformat() for i in range(14)]
         out = []; rule = overtime_rule()
         for emp in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,TimeMethod,Exempt FROM Employees WHERE Status='Active' ORDER BY LastName"):
@@ -1667,16 +1772,23 @@ def create_app(data_dir, today=None):
                 for d in days:
                     if o["StartDate"] <= d <= o["EndDate"] and date.fromisoformat(d).weekday() < 5: per[d]["leave"] += o["HoursPerDay"]; lv[o["LeaveType"]] += o["HoursPerDay"]
             ap = sum(v["approved"] for v in per.values()); pe = sum(v["pending"] for v in per.values())
-            if ap or pe or any(lv.values()) or unresolved_leave:
+            flags = punch_flags(emp["EmployeeID"], days, per) if emp["TimeMethod"] == "Clock" else []
+            if ap or pe or any(lv.values()) or unresolved_leave or flags:
                 reg, o15, d20 = ap, 0.0, 0.0
                 if not emp["Exempt"] and rule != "None":
                     reg = o15 = d20 = 0.0
                     for wk in (days[:7], days[7:]):
                         r_, o_, d_ = split_week([per[x]["approved"] for x in wk], rule); reg += r_; o15 += o_; d20 += d_
                 out.append({"EmployeeNo": emp["EmployeeNo"], "Employee": emp["Name"], "days": per, "ApprovedHours": ap, "PendingHours": pe, "Vacation": lv["Vacation"], "Sick": lv["Sick"], "Unpaid": lv["Unpaid"],
-                            "Exempt": bool(emp["Exempt"]), "Regular": round(reg, 2), "OT15": round(o15, 2), "DT20": round(d20, 2), "Final": pe == 0 and unresolved_leave == 0})
-        return jsonify(start=s.isoformat(), end=e.isoformat(), days=days, rows=out, overtimeRule=rule,
+                            "Exempt": bool(emp["Exempt"]), "Regular": round(reg, 2), "OT15": round(o15, 2), "DT20": round(d20, 2), "Flags": flags, "Final": pe == 0 and unresolved_leave == 0 and not flags})
+        return dict(start=s.isoformat(), end=e.isoformat(), days=days, rows=out, overtimeRule=rule,
                        note="Hours report only. Not payroll; verify against your payroll provider. Overtime (non-exempt only) is computed from approved hours per 7-day workweek starting on the pay-period start day.")
+
+    @app.get("/api/reports/payroll-hours")
+    @need("Reports.EmployeeTime")
+    def rpt_payroll():
+        try: return jsonify(payroll_data(request.args.get("date")))
+        except ValueError: raise ApiError(400, "date must be YYYY-MM-DD.")
 
     @app.get("/api/reports/time-detail")
     @need("Reports.EmployeeTime")
@@ -1786,6 +1898,9 @@ def create_app(data_dir, today=None):
               ORDER BY e.LastName""", (ls.isoformat(), lm.isoformat(), ls.isoformat(), lm.isoformat(), ls.isoformat(), lm.isoformat(), lf.isoformat()))]
         out["myTimesheetMissing"] = {"week": lm.isoformat()} if any(m["EmployeeID"] == u["emp"] for m in missing) else None
         if "TimeApproval.Edit" in u["perms"]: out["timesheetsMissing"] = {"week": lm.isoformat(), "employees": [m["Name"] for m in missing]}
+        if {"Expenses.Admin", "Reports.EmployeeTime"} <= u["perms"]:
+            fs = finance_status(last_period_day())
+            out["financeToExport"] = {"periodStart": fs["periodStart"], "periodEnd": fs["periodEnd"], "payrollDone": bool(fs["payrollExported"]), "blockers": len(fs["payrollBlockers"]), "expenses": fs["expensesReady"], "total": fs["expensesReadyTotal"]}
         if "Expenses.Admin" in u["perms"]: out["expensesToReview"] = c.execute("SELECT COUNT(*) FROM Expenses WHERE COALESCE(FinancialReviewed,0)=0").fetchone()[0]
         if "Users.Admin" in u["perms"]: out["backupWarning"] = backups.stale(c, app.config["DATA_DIR"])
         out["myPendingHours"] = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND ApprovalStatus='Pending'", (u["emp"],)).fetchone()[0]

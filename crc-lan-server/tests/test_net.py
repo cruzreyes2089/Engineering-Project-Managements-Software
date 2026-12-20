@@ -902,3 +902,46 @@ def test_expense_edit_delete_proposal_reopen_project_cancel(env):
     assert adm.post("/api/projects/1/status", {"status": "Cancelled"}).status_code == 400        # reason required
     assert adm.post("/api/projects/1/status", {"status": "Cancelled", "reason": "client changed mind"}).status_code == 200
     assert adm.get("/api/projects").get_json()[0]["Status"] == "Cancelled"
+
+
+def test_finance_export_marks_items_once_and_locks(env):
+    import io, zipfile
+    adm, cid = setup(env)
+    e1 = adm.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}).get_json()["ExpenseID"]
+    e2 = adm.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 30}).get_json()["ExpenseID"]
+    adm.post(f"/api/expenses/{e1}/review")
+    s = adm.get("/api/finance/status").get_json(); assert s["expensesReady"] == 1 and s["expensesUnreviewed"] == 1 and not s["periodOpen"]
+    assert adm.get("/api/dashboard").get_json()["financeToExport"]["expenses"] == 1
+    r = adm.post("/api/finance/export", {}); assert r.status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(r.data)); assert set(z.namelist()) == {"payroll-hours.csv", "expenses-and-mileage.csv", "README.txt"} and b"Meals" in z.read("expenses-and-mileage.csv")
+    assert adm.post("/api/finance/export", {}).status_code == 409                                  # same period twice needs an explicit re-export
+    assert adm.post(f"/api/expenses/{e1}/unreview").status_code == 409                             # exported = locked
+    assert adm.put(f"/api/expenses/{e1}", {"Amount": 1}).status_code == 409
+    adm.post(f"/api/expenses/{e2}/review")
+    r2 = adm.post("/api/finance/export", {"reexport": True}); z2 = zipfile.ZipFile(io.BytesIO(r2.data))
+    body = z2.read("expenses-and-mileage.csv"); assert b"30" in body and b"20.0" not in body        # first expense is not exported again
+    assert adm.get("/api/finance/status").get_json()["expensesReady"] == 0
+    assert adm.get("/api/finance/batches/1/download").status_code == 200 and len(adm.get("/api/finance/status").get_json()["batches"]) == 2
+
+
+def test_hsts_setting_and_pay_period_flags(env):
+    adm, cid = setup(env)
+    assert adm.get("/api/settings/hsts").get_json()["on"] is False
+    assert adm.post("/api/settings/hsts", {"on": True}).status_code == 200 and adm.get("/api/settings/hsts").get_json()["on"] is True
+    d = adm.get("/api/reports/payroll-hours").get_json(); assert "rows" in d
+
+
+def test_pay_period_flags_open_punch_and_mismatch(env):
+    import sqlite3
+    adm, cid = setup(env)
+    eng, eg = make_user(env, adm, "clk", "Engineer")
+    assert adm.post(f"/api/employees/{eg['EmployeeID']}/time-method", {"exempt": False, "method": "Clock"}).status_code == 200
+    c = sqlite3.connect(env.data / "crc.db")
+    c.execute("INSERT INTO AttendanceSessions(EmployeeID,ClockIn,CreatedAt,Adjusted) VALUES(?,?,?,0)", (eg["EmployeeID"], "2026-12-08 17:00:00", "2026-12-08 17:00:00"))      # never clocked out
+    c.execute("INSERT INTO AttendanceSessions(EmployeeID,ClockIn,ClockOut,CreatedAt,Adjusted) VALUES(?,?,?,?,1)", (eg["EmployeeID"], "2026-12-09 16:00:00", "2026-12-09 20:00:00", "x"))   # 4 h, corrected
+    c.commit(); c.close()
+    from datetime import date as D; env.clock.d = D(2026, 12, 21)
+    d = adm.get("/api/reports/payroll-hours?date=2026-12-08").get_json()
+    row = [r for r in d["rows"] if r["Employee"].startswith(eg.get("LastName", ""))][0] if d["rows"] else None
+    assert row and row["Final"] is False
+    txt = " ".join(row["Flags"]); assert "Missing clock-out" in txt and "clocked 4.00 h, entered 0.00 h" in txt and "corrected punch" in txt

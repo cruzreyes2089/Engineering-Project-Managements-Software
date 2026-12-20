@@ -16,12 +16,13 @@ EXTRA_COLUMNS = {
     "Projects": ["CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
                  "WorkAuthorizedAt TEXT", "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'"],
     "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER"],
-    "Expenses": ["CreatedByUserID INTEGER", "Miles REAL"],
+    "Expenses": ["CreatedByUserID INTEGER", "Miles REAL", "ExportBatchID INTEGER"],
     "Users": ["LastLoginAt TEXT"],
     "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1", "VacationHoursYear REAL", "SickHoursYear REAL"],
     "ProjectDocuments": ["EngagementNo TEXT", "StorageArea TEXT", "Sha256 TEXT", "Subfolder TEXT", "AddedByUserID INTEGER", "ChangeOrderID INTEGER"],
 }
 SERVER_DDL = """
+CREATE TABLE IF NOT EXISTS ExportBatches(BatchID INTEGER PRIMARY KEY AUTOINCREMENT, Kind TEXT NOT NULL, CreatedAt TEXT NOT NULL, CreatedBy TEXT, PeriodStart TEXT, PeriodEnd TEXT, Details TEXT);
 CREATE TABLE IF NOT EXISTS Company(Id INTEGER PRIMARY KEY CHECK(Id=1), CompanyUid TEXT NOT NULL, Name TEXT NOT NULL,
   TimeZone TEXT NOT NULL DEFAULT 'America/Los_Angeles', SchemaVersion INTEGER NOT NULL, CreatedAt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS NumberSequences(Year INTEGER PRIMARY KEY, LastNumber INTEGER NOT NULL);
