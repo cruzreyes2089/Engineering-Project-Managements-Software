@@ -626,11 +626,16 @@ def create_app(data_dir, today=None):
         if d["Role"] == "Administrator" and "Users.Admin" not in g.user["perms"]: raise ApiError(403, "Not permitted.")
         temp = secrets.token_urlsafe(12)
         exempt = 0 if d.get("exempt") is False else 1
+        adm = "Employees.Admin" in g.user["perms"]
+        extra_f = ["LicenseType", "LicenseNo", "LicenseExpiration"] + (["VacationHoursYear", "SickHoursYear"] if adm else [])
+        clean_emp(d, extra_f + (["HireDate", "BillableRate", "CostRate"] if adm else []))   # validate before writing anything
         with Tx():
             n = conn().execute("SELECT COALESCE(MAX(EmployeeID),0)+1 FROM Employees").fetchone()[0]
             cur = conn().execute("""INSERT INTO Employees(EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,HireDate,Status,BillableRate,CostRate,Exempt,TimeMethod)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (f"E-{n:04d}", d["FirstName"], d["LastName"], d.get("JobTitle"), d.get("Email"),
-                fmt_phone(d.get("Phone")), d.get("HireDate"), "Active", d.get("BillableRate"), d.get("CostRate"), exempt, "Report" if exempt else "Clock"))
+                fmt_phone(d.get("Phone")), (d.get("HireDate") or None) if adm else None, "Active", (d.get("BillableRate") or None) if adm else None, (d.get("CostRate") or None) if adm else None, exempt, "Report" if exempt else "Clock"))
+            xs, xv = clean_emp(d, extra_f)
+            if xs: conn().execute(f"UPDATE Employees SET {','.join(xs)} WHERE EmployeeID=?", xv + [cur.lastrowid])
             uc = conn().execute("INSERT INTO Users(EmployeeID,UserName,PasswordHash,Role,IsActive,ForcePasswordChange,PasswordChangedDate) VALUES(?,?,?,?,1,1,?)",
                 (cur.lastrowid, d["UserName"], generate_password_hash(temp), d["Role"], utcnow()))
             conn().execute("INSERT INTO UserPasswordAudit(UserID,ActionDate,ActionByUserID,ActionType,Notes) VALUES(?,?,?,?,?)",
@@ -1242,6 +1247,21 @@ def create_app(data_dir, today=None):
             audit("Edit", "Proposals", pid)
         return jsonify(ok=True)
 
+    def clean_emp(d, fields):
+        sets, vals = [], []
+        for k in fields:
+            if k not in d: continue
+            v = d[k]
+            if k in ("LicenseExpiration", "HireDate") and v:
+                try: date.fromisoformat(v)
+                except ValueError: raise ApiError(400, f"{k} must be a date (YYYY-MM-DD).")
+            if k in ("BillableRate", "CostRate", "VacationHoursYear", "SickHoursYear") and v not in (None, ""):
+                try: v = float(v); assert v >= 0
+                except (ValueError, AssertionError): raise ApiError(400, f"{k} must be a positive number.")
+            if k in ("FirstName", "LastName") and not (v or "").strip(): raise ApiError(400, f"{k} is required.")
+            sets.append(f"{k}=?"); vals.append(v.strip() if k in ("FirstName", "LastName") else (v if v not in ("",) else None))
+        return sets, vals
+
     @app.put("/api/employees/<int:eid>")
     @need("Employees.Edit")
     def employee_edit(eid):
@@ -1249,18 +1269,7 @@ def create_app(data_dir, today=None):
         fields = ["FirstName", "LastName", "JobTitle", "Email", "Phone", "LicenseType", "LicenseNo", "LicenseExpiration"] + (["HireDate", "BillableRate", "CostRate", "VacationHoursYear", "SickHoursYear"] if admin else [])
         with Tx():
             if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=?", (eid,)).fetchone(): raise ApiError(404, "Not found.")
-            sets, vals = [], []
-            for k in fields:
-                if k not in d: continue
-                v = d[k]
-                if k in ("LicenseExpiration", "HireDate") and v:
-                    try: date.fromisoformat(v)
-                    except ValueError: raise ApiError(400, f"{k} must be a date (YYYY-MM-DD).")
-                if k in ("BillableRate", "CostRate", "VacationHoursYear", "SickHoursYear") and v not in (None, ""):
-                    try: v = float(v); assert v >= 0
-                    except (ValueError, AssertionError): raise ApiError(400, f"{k} must be a positive number.")
-                if k in ("FirstName", "LastName") and not (v or "").strip(): raise ApiError(400, f"{k} is required.")
-                sets.append(f"{k}=?"); vals.append(v.strip() if k in ("FirstName", "LastName") else (v if v not in ("",) else None))
+            sets, vals = clean_emp(d, fields)
             if not sets: raise ApiError(400, "Nothing to change.")
             conn().execute(f"UPDATE Employees SET {','.join(sets)} WHERE EmployeeID=?", vals + [eid])
             audit("Edit", "Employees", eid, ",".join(k for k in d if k in fields))

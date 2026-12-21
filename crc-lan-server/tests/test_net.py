@@ -1059,3 +1059,16 @@ def test_first_run_restore_wizard(env, monkeypatch, tmp_path):
     shutil.rmtree(home)                                                  # wrong passphrase: stops politely, restores nothing
     answers = iter(["2", str(enc), str(tmp_path / "files2")]); monkeypatch.setattr("getpass.getpass", lambda *a: "wrong-passphrase-12")
     assert launcher.wizard() is None and not (home / "data" / "crc.db").exists()
+
+
+def test_create_employee_with_full_info(env):
+    adm, _ = setup(env)
+    r = adm.post("/api/employees", {"FirstName": "Dee", "LastName": "Draft", "UserName": "deed", "Role": "Engineer", "JobTitle": "Drafter",
+        "Email": "d@x.com", "Phone": "8055551212", "LicenseType": "PE", "LicenseNo": "12", "LicenseExpiration": "2028-01-31",
+        "HireDate": "2026-12-01", "BillableRate": "120", "CostRate": "50", "VacationHoursYear": "80"})
+    assert r.status_code == 201
+    row = [x for x in adm.get("/api/employees").get_json() if x["EmployeeID"] == r.get_json()["EmployeeID"]][0]
+    assert (row["JobTitle"], row["LicenseNo"], row["HireDate"], row["BillableRate"], row["CostRate"], row["VacationHoursYear"]) == ("Drafter", "12", "2026-12-01", 120, 50, 80)
+    bad = adm.post("/api/employees", {"FirstName": "X", "LastName": "Y", "UserName": "xy", "Role": "Engineer", "CostRate": "-5"})
+    assert bad.status_code == 400
+    assert adm.get("/api/users").get_json() and not any(u["UserName"] == "xy" for u in adm.get("/api/users").get_json())  # nothing half-created
