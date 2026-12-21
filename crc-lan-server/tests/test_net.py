@@ -1072,3 +1072,18 @@ def test_create_employee_with_full_info(env):
     bad = adm.post("/api/employees", {"FirstName": "X", "LastName": "Y", "UserName": "xy", "Role": "Engineer", "CostRate": "-5"})
     assert bad.status_code == 400
     assert adm.get("/api/users").get_json() and not any(u["UserName"] == "xy" for u in adm.get("/api/users").get_json())  # nothing half-created
+
+
+def test_restore_onto_existing_folders(env, monkeypatch, tmp_path):
+    from crc import launcher
+    adm, cid = setup(env); prop(adm, cid)
+    enc = cli.backup(str(env.data), str(env.tmp / "bk"), passphrase="a-long-passphrase-1")
+    files = tmp_path / "files"; (files / "Projects" / "26-0001 X").mkdir(parents=True); (files / "Projects" / "26-0001 X" / "keep.txt").write_text("newer than the backup")
+    (files / "Administration").mkdir()
+    home = tmp_path / "home"; monkeypatch.setenv("CRC_HOME", str(home))
+    answers = iter(["2", str(enc), str(files), "y"])
+    monkeypatch.setattr("builtins.input", lambda *a: next(answers)); monkeypatch.setattr("getpass.getpass", lambda *a: "a-long-passphrase-1")
+    assert launcher.wizard()
+    assert (files / "Projects" / "26-0001 X" / "keep.txt").read_text() == "newer than the backup"
+    import sqlite3; cx = sqlite3.connect(home / "data" / "crc.db"); p = cx.execute("SELECT ProductionRootPath FROM DocumentStorageSettings").fetchone()[0]; cx.close()
+    assert p == str(files / "Projects")

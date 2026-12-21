@@ -3,7 +3,7 @@ import json, shutil, socket
 from pathlib import Path
 from . import cli, db as dbm, security as sec
 
-def restore_backup(src, passphrase, home, root=None, force=False):
+def restore_backup(src, passphrase, home, root=None, force=False, use_existing=False):
     from .launcher import detect_hosts
     home = Path(home); src = Path(src); tmp = home / "_restore_tmp"
     if (home / "config.json").exists() and not force:
@@ -18,13 +18,16 @@ def restore_backup(src, passphrase, home, root=None, force=False):
         if not str(root).strip() or str(root) == ".": raise SystemExit("Say where project folders go: --root D:\\CRC Engineering")
         prod, adm = root / "Projects", root / "Administration"; cli.check_roots(prod, adm)
         for t in (prod, adm):
-            if t.exists() and any(t.iterdir()): raise SystemExit(f"{t} is not empty. Choose an empty folder or move its contents first.")
+            if use_existing:
+                if not t.is_dir(): raise SystemExit(f"{t} was not found. Use the folder that holds your existing Projects and Administration folders.")
+            elif t.exists() and any(t.iterdir()): raise SystemExit(f"{t} is not empty. Choose an empty folder, or restore onto your existing folders (--use-existing).")
         data, certs = home / "data", home / "certs"
         if (data / "crc.db").exists():
             if not force: raise SystemExit("A database already exists here.")
             (data / "crc.db").unlink()
         data.mkdir(parents=True, exist_ok=True); shutil.copy2(bdir / "crc.db", data / "crc.db")
         for label, tgt in (("Projects", prod), ("Administration", adm)):
+            if use_existing: continue                       # keep the files exactly as they are on disk
             tgt.mkdir(parents=True, exist_ok=True)
             if (bdir / label).exists(): shutil.copytree(bdir / label, tgt, dirs_exist_ok=True)
         if (bdir / "certs").exists(): shutil.copytree(bdir / "certs", certs, dirs_exist_ok=True)

@@ -89,6 +89,7 @@ You need the newest `.crcbak` backup file and its passphrase.
 
 1. On the new PC, unzip the program into any folder and double-click `crc-server.exe`.
 2. When asked, type **2** (Restore from a backup file). Paste the path of the `.crcbak` file, type the passphrase and choose an empty folder for the files.
+   **If your project folders survived the crash** (for example on another drive), give that same folder when asked for the files folder. When it says the folder already holds files, answer **Y**. Your files stay exactly as they are, and only the database is restored from the backup.
 3. If it says the computer name is new, answer Yes to the new certificate.
 4. Close the black window. Double-click **Install or update CRC.bat** in the `windows` folder (start at sign-in and firewall).
 5. (Advanced, instead of 1-3: open Command Prompt in the folder that contains `crc-server.exe` and run `crc-server.exe restore "<backup>" --root "<folder>"`.)

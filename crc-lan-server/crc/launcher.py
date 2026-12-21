@@ -65,7 +65,13 @@ def restore_wizard():
     print("  Pick a folder that is empty or does not exist yet (it will be created).")
     root = input(f"Folder for your files - press Enter to use {default_root}: ").strip().strip('"') or default_root
     print(f"  Files will go to: {root}\\Projects and {root}\\Administration")
-    try: r = restore_backup(src, pw, default_home(), root)
+    keep = False
+    pr, ad = Path(root) / "Projects", Path(root) / "Administration"
+    if any(p.is_dir() and any(p.iterdir()) for p in (pr, ad)):
+        print(f"\nThat folder already holds files ({pr} / {ad}).")
+        keep = input("Keep these files exactly as they are and only restore the database from the backup? [Y/n]: ").strip().lower() not in ("n", "no")
+        if not keep: print("  Choose an empty folder instead. Nothing was changed."); return None
+    try: r = restore_backup(src, pw, default_home(), root, use_existing=keep)
     except SystemExit as e: print("\nRESTORE STOPPED:", e); return None
     except Exception as e: print("\nRESTORE FAILED: could not open the backup (wrong passphrase or damaged file).", f"[{type(e).__name__}]"); return None
     cfg = load_config(os.environ.get("CRC_HOME"))
@@ -142,10 +148,10 @@ def main(argv=None):
     if argv[0] == "restore":
         import argparse
         from .restore import restore_backup
-        ap = argparse.ArgumentParser(prog="crc-server restore"); ap.add_argument("file"); ap.add_argument("--root"); ap.add_argument("--force", action="store_true")
+        ap = argparse.ArgumentParser(prog="crc-server restore"); ap.add_argument("file"); ap.add_argument("--root"); ap.add_argument("--force", action="store_true"); ap.add_argument("--use-existing", action="store_true", help="Keep the files already in the Projects and Administration folders; restore only the database")
         n = ap.parse_args(argv[1:])
         pw = os.environ.get("CRC_BACKUP_PASSPHRASE") or getpass.getpass("Backup passphrase: ")
-        r = restore_backup(n.file, pw, os.environ.get("CRC_HOME") or default_home(), n.root, n.force)
+        r = restore_backup(n.file, pw, os.environ.get("CRC_HOME") or default_home(), n.root, n.force, n.use_existing)
         print("Restored.", json.dumps(r["counts"]))
         for w in r["warnings"]: print("NOTE:", w)
         print("Next: run 'crc-server.exe integrate' as Administrator, share the folders, then start the server and re-enter the backup passphrase in Staff > Backups.")
