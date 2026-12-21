@@ -59,7 +59,12 @@ def restore_wizard():
         print("  That file was not found. Check the path and try again.")
     pw = getpass.getpass("Backup passphrase (nothing shows while you type): ")
     default_root = "D:\\CRC Engineering" if platform.system() == "Windows" and Path("D:\\").exists() else str(Path.home() / "CRC Engineering")
-    root = input(f"Empty folder for Projects/Administration files [{default_root}]: ").strip().strip('"') or default_root
+    print("\nWhere should the project and administration files go?")
+    print("  The backup holds your documents. They will be unpacked into two new folders,")
+    print("  'Projects' and 'Administration', inside the folder you choose here.")
+    print("  Pick a folder that is empty or does not exist yet (it will be created).")
+    root = input(f"Folder for your files - press Enter to use {default_root}: ").strip().strip('"') or default_root
+    print(f"  Files will go to: {root}\\Projects and {root}\\Administration")
     try: r = restore_backup(src, pw, default_home(), root)
     except SystemExit as e: print("\nRESTORE STOPPED:", e); return None
     except Exception as e: print("\nRESTORE FAILED: could not open the backup (wrong passphrase or damaged file).", f"[{type(e).__name__}]"); return None
