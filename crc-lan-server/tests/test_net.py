@@ -1055,7 +1055,7 @@ def test_first_run_restore_wizard(env, monkeypatch, tmp_path):
     monkeypatch.setattr("builtins.input", lambda *a: next(answers)); monkeypatch.setattr("getpass.getpass", lambda *a: "a-long-passphrase-1")
     cfg = launcher.wizard()
     assert cfg and (home / "data" / "crc.db").exists() and (tmp_path / "files" / "Administration").is_dir()
-    import sqlite3; assert sqlite3.connect(home / "data" / "crc.db").execute("SELECT COUNT(*) FROM Proposals").fetchone()[0] == 1
+    import sqlite3; cx = sqlite3.connect(home / "data" / "crc.db"); n = cx.execute("SELECT COUNT(*) FROM Proposals").fetchone()[0]; cx.close(); assert n == 1
     shutil.rmtree(home)                                                  # wrong passphrase: stops politely, restores nothing
     answers = iter(["2", str(enc), str(tmp_path / "files2")]); monkeypatch.setattr("getpass.getpass", lambda *a: "wrong-passphrase-12")
     assert launcher.wizard() is None and not (home / "data" / "crc.db").exists()
