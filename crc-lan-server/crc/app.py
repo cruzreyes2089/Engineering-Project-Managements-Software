@@ -373,7 +373,7 @@ def create_app(data_dir, today=None):
         prod, adm = dbm_settings("ProductionRootPath"), dbm_settings("RestrictedRootPath")
         year = 2000 + int(re.match(r"[A-Za-z]*(\d{2})-", number).group(1))
         try:
-            ap, _ = fl.ensure(Path(adm), year, number, address, fl.ADMIN_SUBS)
+            ap, _ = fl.ensure(Path(adm), year, number, address, fl.ADMIN_SUBS if want_project else ["Proposals"])   # a proposal folder holds only the proposal; contracts, change orders and invoices belong to the project
             pp = None
             if want_project: pp, _ = fl.ensure(Path(prod), year, number, address, fl.PROJECT_SUBS)
             st, det = "Ready", None
