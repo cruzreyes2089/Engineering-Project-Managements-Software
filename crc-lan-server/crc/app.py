@@ -247,13 +247,16 @@ def create_app(data_dir, today=None):
     def clients():
         q = f"%{request.args.get('q','')}%"
         rows = conn().execute("""SELECT *,(SELECT COUNT(*) FROM Contacts k WHERE k.ClientID=Clients.ClientID) ContactCount,
+                 (SELECT COUNT(*) FROM Projects j WHERE j.ClientID=Clients.ClientID AND j.Status IN ('Active','On Hold','Pending Authorization')) OpenProjects,
+                 (SELECT COUNT(*) FROM Proposals q WHERE q.ClientID=Clients.ClientID) ProposalCount,
+                 (SELECT COUNT(*) FROM Projects j WHERE j.ClientID=Clients.ClientID) ProjectCount,
                  (SELECT GROUP_CONCAT(TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,'')||' '||COALESCE(k.Firm,'')||' '||COALESCE(k.Role,'')||' '||COALESCE(k.Email,'')||' '||COALESCE(k.Phone,'')),' | ') FROM Contacts k WHERE k.ClientID=Clients.ClientID) ContactText
                  FROM Clients WHERE CompanyName LIKE ? OR LastName LIKE ? OR FirstName LIKE ? OR Email LIKE ? OR Phone LIKE ?
                  OR EXISTS(SELECT 1 FROM Contacts k WHERE k.ClientID=Clients.ClientID AND (k.FirstName LIKE ? OR k.LastName LIKE ? OR k.Firm LIKE ? OR k.Email LIKE ? OR k.Phone LIKE ?))
                  ORDER BY COALESCE(NULLIF(CompanyName,''),LastName)""", (q,) * 10).fetchall()
         return jsonify([dict(r) for r in rows])
 
-    CONTACT_ROLES = ("Primary", "Owner's rep", "Architect", "Designer", "Engineer", "Contractor", "Developer", "Property manager", "Attorney", "Accounting", "Other")
+    CONTACT_ROLES = ("Primary", "Owner's rep", "Architect", "Designer", "Engineer", "Contractor", "Developer", "Property manager", "Attorney", "Accounting")
 
     def clean_role(v):
         v = " ".join(str(v or "").split())
@@ -304,6 +307,17 @@ def create_app(data_dir, today=None):
             cur = conn().execute(f"UPDATE Clients SET {','.join(k+'=?' for k in sets)} WHERE ClientID=?", (*sets.values(), cid))
             if not cur.rowcount: raise ApiError(404, "Not found.")
             audit("Update", "Clients", cid)
+        return jsonify(ok=True)
+
+    @app.delete("/api/clients/<int:cid>")
+    @need("Users.Admin")
+    def client_delete(cid):
+        with Tx():
+            if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (cid,)).fetchone(): raise ApiError(404, "Not found.")
+            n = conn().execute("SELECT (SELECT COUNT(*) FROM Proposals WHERE ClientID=?)+(SELECT COUNT(*) FROM Projects WHERE ClientID=?)", (cid, cid)).fetchone()[0]
+            if n: raise ApiError(409, "This client has history (proposals or projects). Deactivate it instead.")
+            conn().execute("DELETE FROM Contacts WHERE ClientID=?", (cid,))
+            conn().execute("DELETE FROM Clients WHERE ClientID=?", (cid,)); audit("Delete", "Clients", cid)
         return jsonify(ok=True)
 
     @app.get("/api/contact-roles")
@@ -386,7 +400,7 @@ def create_app(data_dir, today=None):
     def proposals():
         expire_proposals()
         rows = conn().execute("""SELECT p.*,(SELECT ProjectNo FROM Projects j WHERE j.ProjectID=p.ProjectID) ProjectNo,COALESCE(NULLIF(c.CompanyName,''),c.LastName) ClientName,(SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact FROM Proposals p
-            LEFT JOIN Clients c ON c.ClientID=p.ClientID ORDER BY p.ProposalNo DESC""").fetchall()
+            LEFT JOIN Clients c ON c.ClientID=p.ClientID ORDER BY p.ProposalID DESC""").fetchall()
         return jsonify([dict(r) for r in rows])
 
     @app.post("/api/proposals")
@@ -402,7 +416,9 @@ def create_app(data_dir, today=None):
         if ft == "NTE" and fee <= 0: raise ApiError(400, "Enter the not-to-exceed cap.")
         with Tx() as tx:
             if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
-            if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone(): raise ApiError(400, "Unknown client.")
+            cl_ = conn().execute("SELECT Status FROM Clients WHERE ClientID=?", (d["ClientID"],)).fetchone()
+            if not cl_: raise ApiError(400, "Unknown client.")
+            if cl_["Status"] == "Inactive": raise ApiError(409, "This client is inactive. Reactivate it on the Clients tab first.")
             today = business_today(); no = allocate_number(today.year, "proposal")
             cur = conn().execute("""INSERT INTO Proposals(ProposalNo,ClientID,ProposalDate,Fee,Status,Notes,ProjectSummary,ProjectLocationText,
                PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -532,6 +548,20 @@ def create_app(data_dir, today=None):
             audit("Reopen", "Proposals", pid, reason)
         return jsonify(ok=True)
 
+    @app.post("/api/proposals/<int:pid>/revise")
+    @need("Proposals.Edit")
+    def proposal_revise(pid):
+        """The client changed the scope after the proposal was issued: take it back to Draft so it can be edited and issued again."""
+        reason = (body().get("reason") or "").strip()
+        if not reason: raise ApiError(400, "Say what changed (for example: client reduced the scope).")
+        with Tx():
+            p = get_prop(pid)
+            if p["ProjectID"]: raise ApiError(409, "This proposal was already accepted. Use a scope change on the project.")
+            transition(pid, ["Issued"], "Draft", {"ConflictCleared": p["ConflictCleared"]}, "Revised: " + reason)
+            conn().execute("UPDATE Proposals SET Notes=TRIM(COALESCE(Notes,'')||CHAR(10)||?) WHERE ProposalID=?", (f"{business_today().isoformat()} revised: {reason}", pid))
+            audit("Revise", "Proposals", pid, reason)
+        return jsonify(ok=True)
+
     @app.post("/api/proposals/<int:pid>/reject")
     @need("Proposals.Edit")
     def reject(pid):
@@ -576,7 +606,7 @@ def create_app(data_dir, today=None):
             p = conn().execute("""SELECT p.ProjectNo FROM Projects p WHERE p.ProjectID=?""", (pj,)).fetchone()
             if not p: raise ApiError(404, "Not found.")
             if not conn().execute("SELECT 1 FROM ProjectDocuments WHERE EngagementNo=? AND Category='Signed Contract' AND Status='Active'", (p["ProjectNo"],)).fetchone():
-                raise ApiError(409, "Upload the signed contract before authorizing work.")
+                raise ApiError(409, "Upload the signed contract first. Below, choose type Signed Contract, drop or choose the file, and click Upload. Then click Authorize work again.")
             cur = conn().execute("""UPDATE Projects SET WorkAuthorized=1,WorkAuthorizedBy=?,WorkAuthorizedAt=?,Status='Active',
                  StartDate=COALESCE(StartDate,?) WHERE ProjectID=? AND WorkAuthorized=0""", (g.user["name"], utcnow(), utcnow()[:10], pj))
             if cur.rowcount: audit("Authorize", "Projects", pj)
@@ -709,6 +739,7 @@ def create_app(data_dir, today=None):
     def activate(uid):
         with Tx():
             if not conn().execute("UPDATE Users SET IsActive=1 WHERE UserID=?", (uid,)).rowcount: raise ApiError(404, "Not found.")
+            conn().execute("UPDATE Employees SET Status='Active' WHERE EmployeeID=(SELECT EmployeeID FROM Users WHERE UserID=?)", (uid,))
             audit("Activate", "Users", uid)
         return jsonify(ok=True)
 
@@ -721,6 +752,25 @@ def create_app(data_dir, today=None):
             cur = conn().execute("UPDATE Users SET IsActive=0 WHERE UserID=?", (uid,))
             if not cur.rowcount: raise ApiError(404, "Not found.")
             conn().execute("DELETE FROM Sessions WHERE UserID=?", (uid,)); audit("Deactivate", "Users", uid)
+            conn().execute("UPDATE Employees SET Status='Inactive' WHERE EmployeeID=(SELECT EmployeeID FROM Users WHERE UserID=?)", (uid,))   # also leaves approval and assignment lists
+        return jsonify(ok=True)
+
+    @app.delete("/api/employees/<int:eid>")
+    @need("Users.Admin")
+    def employee_delete(eid):
+        with Tx():
+            if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=?", (eid,)).fetchone(): raise ApiError(404, "Not found.")
+            if eid == g.user["emp"]: raise ApiError(409, "You cannot delete yourself.")
+            u = conn().execute("SELECT UserID FROM Users WHERE EmployeeID=?", (eid,)).fetchone()
+            if u and last_admin(u["UserID"]): raise ApiError(409, "This is the only active Administrator.")
+            used = 0
+            for (tbl_,) in conn().execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('Employees','Users')").fetchall():
+                for col in [r[1] for r in conn().execute(f'PRAGMA table_info("{tbl_}")') if r[1].lower().endswith("employeeid")]:
+                    used += conn().execute(f'SELECT COUNT(*) FROM "{tbl_}" WHERE "{col}"=?', (eid,)).fetchone()[0]
+            if used: raise ApiError(409, "This person has history (time, expenses, assignments or reviews). Deactivate them instead.")
+            if u:
+                for t_, c_ in (("Sessions", "UserID"), ("UserPasswordAudit", "UserID"), ("Users", "UserID")): conn().execute(f"DELETE FROM {t_} WHERE {c_}=?", (u["UserID"],))
+            conn().execute("DELETE FROM Employees WHERE EmployeeID=?", (eid,)); audit("Delete", "Employees", eid)
         return jsonify(ok=True)
 
     @app.post("/api/users/<int:uid>/reset-password")
@@ -2063,7 +2113,7 @@ def create_app(data_dir, today=None):
         if not fobj or not fobj.filename: raise ApiError(400, "Choose a file.")
         area, sub = DOC_CATS[cat]
         f, pj = engagement(number); area_check(area, pj, True)
-        if cat == "Signed Contract" and pj is None: raise ApiError(409, "Upload the signed contract on the project, after the proposal is accepted.")
+        if cat == "Signed Contract" and pj is None: raise ApiError(409, "The signed contract is uploaded on the PROJECT, not the proposal. Click Accepted on the proposal first, then open Projects, Documents.")
         name = fl.safe_suffix(os.path.basename(fobj.filename.replace("\\", "/"))) or "file"
         ext = os.path.splitext(name)[1].lower()
         if ext in BLOCKED_EXT: raise ApiError(400, f"File type {ext} is not allowed.")

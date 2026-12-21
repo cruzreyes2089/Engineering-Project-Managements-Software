@@ -110,8 +110,8 @@ Write each temporary password on paper, sign in once, and set a new password of 
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### C3. Work cannot start without the signed contract
-- **Do:** On that project (in the Projects tab) click **Authorize work**. Then click that project's **Documents**, choose type **Signed Contract**, upload any PDF, and click **Authorize work** again.
-- **Expect:** The first try is refused with "Upload the signed contract before authorizing work". The second works and the status becomes Active.
+- **Do:** On that project (in the Projects tab) click **Authorize work**. A red message appears at the top and the project's Documents panel opens with type **Signed Contract** selected. Drag a PDF into the dashed box (or choose it), click **Upload**, then click **Authorize work** again.
+- **Expect:** The first try is refused (the message says where to upload). The second works and the status becomes Active. The signed contract is uploaded on the **project**, never on the proposal.
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### C4. Time-and-materials and not-to-exceed proposals

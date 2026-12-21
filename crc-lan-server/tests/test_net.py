@@ -1136,3 +1136,44 @@ def test_old_contact_title_becomes_role(env):
     cx.execute("INSERT INTO Contacts(ClientID,LastName,Title) VALUES(?,?,?)", (cid, "Old", "Project manager")); cx.commit()
     dbm.upgrade(cx); cx.close()
     assert adm.get(f"/api/clients/{cid}/contacts").get_json()[0]["Role"] == "Project manager"
+
+
+def test_client_deactivate_delete_and_staff_delete(env):
+    adm, cid = setup(env)
+    # client with history cannot be deleted; deactivated client cannot get new proposals
+    prop(adm, cid)
+    assert adm.delete(f"/api/clients/{cid}").status_code == 409
+    assert adm.put(f"/api/clients/{cid}", {"Status": "Inactive"}).status_code == 200
+    r = adm.post("/api/proposals", {"ClientID": cid, "ProjectSummary": "x", "ProjectLocationText": "y", "FeeType": "Fixed", "Fee": 100})
+    assert r.status_code == 409 and "inactive" in r.get_json()["error"]
+    assert adm.put(f"/api/clients/{cid}", {"Status": "Active"}).status_code == 200
+    # a client with no history can be deleted (contacts go with it); staff cannot
+    c2 = adm.post("/api/clients", {"CompanyName": "Typo Co", "contacts": [{"LastName": "A"}]}).get_json()["ClientID"]
+    assert Client(env.app).login("nobody", "x" * 12).status_code in (401, 429)
+    assert adm.delete(f"/api/clients/{c2}").status_code == 200
+    assert adm.get(f"/api/clients/{c2}/contacts").get_json() == []
+    # staff: new person without history can be deleted; a person with time cannot; deactivating a login deactivates the employee
+    e = adm.post("/api/employees", {"FirstName": "Tmp", "LastName": "Person", "UserName": "tmpp", "Role": "Engineer"}).get_json()
+    emps = lambda: {x["EmployeeID"]: x for x in adm.get("/api/employees").get_json()}
+    assert adm.post(f"/api/users/{e['UserID']}/deactivate").status_code == 200
+    assert emps()[e["EmployeeID"]]["Status"] == "Inactive"
+    assert adm.post(f"/api/users/{e['UserID']}/activate").status_code == 200 and emps()[e["EmployeeID"]]["Status"] == "Active"
+    assert adm.delete(f"/api/employees/{e['EmployeeID']}").status_code == 200 and e["EmployeeID"] not in emps()
+    me = adm.get("/api/me").get_json()["employeeId"]
+    assert adm.delete(f"/api/employees/{me}").status_code == 409                     # cannot delete yourself
+
+
+def test_revise_issued_proposal(env):
+    adm, cid = setup(env)
+    pid = prop(adm, cid).get_json()["ProposalID"]
+    assert adm.post(f"/api/proposals/{pid}/conflict", {"cleared": True, "answers": CL_OK}).status_code == 200
+    assert adm.post(f"/api/proposals/{pid}/revise", {"reason": "x"}).status_code == 409          # still a draft
+    assert adm.post(f"/api/proposals/{pid}/issue").status_code == 200
+    assert adm.post(f"/api/proposals/{pid}/revise", {}).status_code == 400                       # reason required
+    assert adm.post(f"/api/proposals/{pid}/revise", {"reason": "client reduced the scope"}).status_code == 200
+    row = [p for p in adm.get("/api/proposals").get_json() if p["ProposalID"] == pid][0]
+    assert row["Status"] == "Draft" and "client reduced the scope" in row["Notes"]
+    assert adm.put(f"/api/proposals/{pid}", {"Fee": 4000}).status_code == 200                   # editable again
+    assert adm.post(f"/api/proposals/{pid}/issue").status_code == 200                           # can be issued again
+    assert adm.post(f"/api/proposals/{pid}/accept").status_code in (200, 201)
+    assert adm.post(f"/api/proposals/{pid}/revise", {"reason": "late change"}).status_code == 409   # accepted: use a scope change
