@@ -55,7 +55,7 @@ Write each temporary password on paper, sign in once, and set a new password of 
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### B2. Two people at once
-- **Do:** Sign in as `tester-staff` on the other PC and as the owner on the server PC. Both enter time or create a client at the same moment.
+- **Do:** Sign in as `tester-staff` on the other PC and as the owner on the server PC. Both enter a time entry at the same moment. (Staff cannot add clients. Only the owner or a manager can.)
 - **Expect:** Both save. No error like "server busy".
 - [ ] PASS  [ ] FAIL   Date: ______
 
