@@ -2,7 +2,7 @@
 
 Last updated with the build that adds per-person billing rates and the rewritten README and QA list.
 
-## Staff: Access level is now in the employee Edit panel; Install or update CRC.bat and first-run restore added (not yet verified on Windows)
+## Staff: login and personal info are one list (one row per person, Access level in Edit); Install or update CRC.bat and first-run restore added (not yet verified on Windows)
 
 ## 1. Built and tested by the automated test suite (55 tests) and a browser check
 

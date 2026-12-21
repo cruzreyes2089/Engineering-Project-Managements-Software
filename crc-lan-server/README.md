@@ -136,7 +136,7 @@ Billing rates: each person bills at their own rate. A project can have one flat 
 | Manager works only on the server PC | Close Manager, then start it with `ManagerServer.exe --urls "http://*:5000"` or run `Setup Manager auto-start.bat`. |
 | Manager's `.exe` disappears | Your antivirus removed it. Restore it from quarantine, add an exclusion, and report a false positive to the antivirus company. |
 | Manager Batch Create shows nothing | The file only had a header row. Re-export after approving billable hours on a T&M or NTE project. The export screen says why it was empty. |
-| You forgot your password | Another administrator uses **Staff, Logins, Reset password**. |
+| You forgot your password | Another administrator uses **Staff, then Reset password on that person's row**. |
 | Backup warning on Home | Part 4. |
 
 ---

@@ -80,7 +80,7 @@ Write each temporary password on paper, sign in once, and set a new password of 
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### B7. A deactivated person is thrown out
-- **Do:** Keep `tester-staff` signed in on the other PC. On the server PC use **Staff, Logins, Deactivate** for that login. On the other PC click any tab.
+- **Do:** Keep `tester-staff` signed in on the other PC. On the server PC use **Staff, then Deactivate on that person's row** for that login. On the other PC click any tab.
 - **Expect:** The other PC returns to the sign-in page, and the login no longer works. (Reactivate it afterwards.)
 - [ ] PASS  [ ] FAIL   Date: ______
 
