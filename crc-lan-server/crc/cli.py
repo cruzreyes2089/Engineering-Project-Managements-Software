@@ -78,6 +78,7 @@ def verify_backup(bdir):
     info = {t: c.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("Users", "Proposals", "Projects", "TimeEntries")}
     info["sequences"] = dict(c.execute("SELECT Year,LastNumber FROM NumberSequences").fetchall())
     info["proposalSequences"] = dict(c.execute("SELECT Year,LastNumber FROM ProposalSequences").fetchall())
+    c.close()
     return problems, info
 
 def main(argv=None):
