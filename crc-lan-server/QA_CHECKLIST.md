@@ -32,7 +32,7 @@ Write each temporary password on paper, sign in once, and set a new password of 
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### A3. Restore on a clean PC
-- **Do:** Use a PC you trust, because the restored copy contains your private keys. No install is needed. Copy the program ZIP and the `.crcbak` file to it and unzip the ZIP into `C:\CRC-test\app`. Open Command Prompt in that folder and run:
+- **Do:** Use a PC you trust, because the restored copy contains your private keys. No install is needed. Copy the program ZIP and the `.crcbak` file to it and unzip the ZIP into `C:\CRC-test\app`. Open Command Prompt **in the folder that contains `crc-server.exe`** (not the backup's folder): in File Explorer click that folder's address bar, type `cmd`, press Enter. Run:
   `set CRC_HOME=C:\CRC-test\home`
   `crc-server.exe restore "D:\path\to\backup.crcbak" --root "C:\CRC-test\files"`
   Type the passphrase. Then run `crc-server.exe` in the same window (click **Cancel** on a firewall prompt) and open `https://localhost:8750` (a certificate warning is normal here: **Advanced**, **Proceed**). Do not run `integrate` and do not install `ca.crt`.
@@ -41,7 +41,7 @@ Write each temporary password on paper, sign in once, and set a new password of 
 - [ ] PASS  [ ] FAIL   Date: ______   Notes:
 
 ### A4. A damaged backup is refused
-- **Do:** Copy the `.crcbak` file. Open the copy in Notepad, delete a few characters, save. In Command Prompt run `crc-server.exe verify-backup "<the damaged copy>" --workdir "<an empty folder>"` and type the passphrase.
+- **Do:** Copy the `.crcbak` file. Open the copy in Notepad, delete a few characters, save. In Command Prompt (opened in the folder that contains `crc-server.exe`) run `crc-server.exe verify-backup "<the damaged copy>" --workdir "<an empty folder>"` and type the passphrase.
 - **Expect:** It prints an error and does not restore anything.
 - [ ] PASS  [ ] FAIL   Date: ______
 

@@ -49,8 +49,34 @@ def windows_integrate(cfg):
         out.append((label, subprocess.run(c, capture_output=True).returncode == 0))
     return out
 
+def restore_wizard():
+    """Restore a company from an encrypted backup onto this (new) server PC. Returns cfg, or None if it stopped."""
+    from .restore import restore_backup, reissue_cert
+    print("\n== Restore from a backup ==")
+    while True:
+        src = input("Full path of the backup file (ends in .crcbak). You can drag the file into this window: ").strip().strip('"')
+        if Path(src).is_file(): break
+        print("  That file was not found. Check the path and try again.")
+    pw = getpass.getpass("Backup passphrase (nothing shows while you type): ")
+    default_root = "D:\\CRC Engineering" if platform.system() == "Windows" and Path("D:\\").exists() else str(Path.home() / "CRC Engineering")
+    root = input(f"Empty folder for Projects/Administration files [{default_root}]: ").strip().strip('"') or default_root
+    try: r = restore_backup(src, pw, default_home(), root)
+    except SystemExit as e: print("\nRESTORE STOPPED:", e); return None
+    except Exception as e: print("\nRESTORE FAILED: could not open the backup (wrong passphrase or damaged file).", f"[{type(e).__name__}]"); return None
+    cfg = load_config(os.environ.get("CRC_HOME"))
+    print("\nRestored.", json.dumps(r["counts"]))
+    for w in r["warnings"]: print("NOTE:", w)
+    if any("reissue-cert" in w for w in r["warnings"]) and (Path(cfg["certs"]) / "ca.crt").exists():
+        if input("This PC has a new name. Create a certificate for it now (same CA, other PCs keep trusting it)? [Y/n]: ").strip().lower() != "n":
+            hosts = reissue_cert(cfg); config_path(os.environ.get("CRC_HOME")).write_text(json.dumps(cfg, indent=1)); print("Certificate created for:", ", ".join(hosts))
+    print("\nNEXT: start the server, sign in, and in Settings > Accounting and backups type the backup passphrase again (it is never stored in the backup).")
+    return cfg
+
 def wizard():
     print("== CRC Practice Manager: first-time setup (do this on the SERVER computer only) ==")
+    print("  1) New company")
+    print("  2) Restore from a backup file (new PC or after a crash)")
+    if input("Type 1 or 2 [1]: ").strip() == "2": return restore_wizard()
     company = input("Company name: ").strip()
     owner = input("Owner user name (e.g. owner): ").strip() or "owner"
     print("\nChoose a temporary password for the owner (12 or more characters; you change it at first sign-in).")
@@ -70,7 +96,7 @@ def wizard():
     if platform.system() == "Windows":
         if is_admin():
             for label, ok in windows_integrate(cfg): print(("OK    " if ok else "FAILED ") + label)
-        else: print("Not running as Administrator: right-click the program > Run as administrator and run 'crc-server integrate' to add the firewall rule and auto-start.")
+        else: print("To start automatically and open the firewall: double-click 'Install or update CRC.bat' in the windows folder.")
     print(f"\nNEXT: 1) copy {cfg['certs']}\\ca.crt to each employee PC and install it (double-click > Install Certificate > Local Machine > Trusted Root Certification Authorities)."
           f"\n      2) turn on BitLocker for this drive.  3) employees browse to https://{hosts[0]}:{cfg['port']}")
     return cfg
@@ -84,7 +110,7 @@ def banner(cfg):
     print(f" Certificate for other PCs: {cfg['certs']}\\ca.crt")
     if platform.system() == "Windows" and not is_admin():
         print("\n Note: not running as Administrator. That is fine for using the app on this computer.\n"
-              " Other PCs may be blocked by the firewall until you run 'crc-server.exe integrate' as Administrator once.")
+              " Other PCs may be blocked by the firewall until you double-click 'Install or update CRC.bat' (in the windows folder) once.")
     print("=" * 70 + "\n")
 
 def serve(cfg):
@@ -100,7 +126,10 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     cfg = load_config(os.environ.get("CRC_HOME"))
     if not argv or argv[0] in ("run",):
-        if not cfg: cfg = wizard(); input("\nPress Enter to start the server (close this window to stop it)...")
+        if not cfg:
+            cfg = wizard()
+            if not cfg: input("\nPress Enter to close..."); return 1
+            input("\nPress Enter to start the server (close this window to stop it)...")
         return serve(cfg)
     if argv[0] == "setup":
         if cfg: sys.exit("Already set up.")

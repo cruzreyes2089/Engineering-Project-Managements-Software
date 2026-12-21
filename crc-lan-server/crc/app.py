@@ -647,7 +647,7 @@ def create_app(data_dir, today=None):
     @app.get("/api/users")
     @need("Users.View")
     def users_list():
-        rows = conn().execute("""SELECT u.UserID,u.UserName,u.Role,u.IsActive,u.LastLoginAt,u.ForcePasswordChange,e.FirstName,e.LastName
+        rows = conn().execute("""SELECT u.UserID,u.EmployeeID,u.UserName,u.Role,u.IsActive,u.LastLoginAt,u.ForcePasswordChange,e.FirstName,e.LastName
                                  FROM Users u LEFT JOIN Employees e ON e.EmployeeID=u.EmployeeID ORDER BY e.LastName,u.UserName""").fetchall()
         return jsonify([dict(r) for r in rows])
 

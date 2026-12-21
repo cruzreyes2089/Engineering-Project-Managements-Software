@@ -29,7 +29,7 @@ Accounting stays in Manager.io. This app has no invoices, payments or financial 
 
 Do it once, as Administrator, so the app starts by itself after a restart:
 
-7. Close the black window. Right-click `crc-server.exe`, choose **Run as administrator**, and in a Command Prompt in that folder run `crc-server.exe integrate`.
+7. Close the black window. Open the `windows` folder next to `crc-server.exe` and double-click **Install or update CRC.bat** (answer Yes). It copies the program to `C:\CRC-App`, makes CRC start at sign-in and opens the firewall. Run it again after every new build.
 
 Expected result: after restarting the PC, `https://localhost:8750` opens without you starting anything.
 
@@ -87,12 +87,11 @@ You need the newest `.crcbak` backup file and its passphrase.
 
 **Practice run (no install, easy to remove):** run steps 1 to 3 below with `set CRC_HOME=C:\CRC-test\home` typed first and `--root "C:\CRC-test\files"`. Then start `crc-server.exe`, check, press Ctrl+C and delete the `C:\CRC-test` folder. Skip steps 4 to 7 for a practice run. The restored copy holds your private keys, so use a PC you trust.
 
-1. On the new PC, unzip the program into `C:\CRC-App`. **Do not** run the setup questions.
-2. Open Command Prompt in that folder and run:
-   `crc-server.exe restore "E:\CRC-Backups\backup-YYYYMMDD-HHMMSS.crcbak" --root "C:\CRC Engineering"`
-3. Type the passphrase when asked.
-4. If it says the computer name is new, run `crc-server.exe reissue-cert`.
-5. Run `crc-server.exe integrate` as Administrator (start at boot and firewall).
+1. On the new PC, unzip the program into any folder and double-click `crc-server.exe`.
+2. When asked, type **2** (Restore from a backup file). Paste the path of the `.crcbak` file, type the passphrase and choose an empty folder for the files.
+3. If it says the computer name is new, answer Yes to the new certificate.
+4. Close the black window. Double-click **Install or update CRC.bat** in the `windows` folder (start at sign-in and firewall).
+5. (Advanced, instead of 1-3: open Command Prompt in the folder that contains `crc-server.exe` and run `crc-server.exe restore "<backup>" --root "<folder>"`.)
 6. Start `crc-server.exe`, sign in, and check that your projects and documents are there.
 7. In **Settings**, enter the backup passphrase again. It is never stored in the backup.
 

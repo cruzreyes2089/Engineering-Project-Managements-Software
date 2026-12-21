@@ -548,7 +548,7 @@ def test_wizard_password_retry(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("CRC_HOME", str(tmp_path / "home"))
     pws = iter(["short", "long-enough-pass-1", "different-pass-123", "long-enough-pass-1", "long-enough-pass-1"])
     monkeypatch.setattr("getpass.getpass", lambda p="": next(pws))
-    ans = iter(["Co", "owner", str(tmp_path / "R"), ""])
+    ans = iter(["1", "Co", "owner", str(tmp_path / "R"), ""])
     monkeypatch.setattr("builtins.input", lambda p="": next(ans))
     monkeypatch.setattr(launcher, "is_admin", lambda: False)
     cfg = launcher.wizard(); out = capsys.readouterr().out
@@ -1044,3 +1044,18 @@ def test_legacy_proposal_keeps_its_number(env):
     p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"])
     db = sqlite3.connect(env.data / "crc.db"); db.execute("UPDATE Proposals SET ProposalNo='26-0050'"); db.commit(); db.close()      # a proposal made before separate numbering
     assert adm.post(f"/api/proposals/{p['ProposalID']}/accept").get_json()["ProjectNo"] == "26-0050"
+
+
+def test_first_run_restore_wizard(env, monkeypatch, tmp_path):
+    from crc import launcher
+    adm, cid = setup(env); prop(adm, cid)
+    enc = cli.backup(str(env.data), str(env.tmp / "bk"), passphrase="a-long-passphrase-1")
+    home = tmp_path / "home"; monkeypatch.setenv("CRC_HOME", str(home))
+    answers = iter(["2", f'"{enc}"', str(tmp_path / "files")])          # quotes are tolerated (drag and drop adds them)
+    monkeypatch.setattr("builtins.input", lambda *a: next(answers)); monkeypatch.setattr("getpass.getpass", lambda *a: "a-long-passphrase-1")
+    cfg = launcher.wizard()
+    assert cfg and (home / "data" / "crc.db").exists() and (tmp_path / "files" / "Administration").is_dir()
+    import sqlite3; assert sqlite3.connect(home / "data" / "crc.db").execute("SELECT COUNT(*) FROM Proposals").fetchone()[0] == 1
+    shutil.rmtree(home)                                                  # wrong passphrase: stops politely, restores nothing
+    answers = iter(["2", str(enc), str(tmp_path / "files2")]); monkeypatch.setattr("getpass.getpass", lambda *a: "wrong-passphrase-12")
+    assert launcher.wizard() is None and not (home / "data" / "crc.db").exists()
