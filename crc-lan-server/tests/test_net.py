@@ -1117,7 +1117,10 @@ def test_client_with_contacts_firm_role_and_search(env):
     assert {k["Firm"] for k in ks} == {None, "Smith Architects", "Firm Only LLC"}
     found = lambda q: [c["CompanyName"] for c in adm.get("/api/clients?q=" + q).get_json()]
     assert found("Smith Architects") == ["Jane Smith"] and found("Archer") == ["Jane Smith"] and found("nomatch") == []
-    bad = adm.post("/api/clients", {"CompanyName": "Bad Co", "contacts": [{"Role": "Wizard", "LastName": "X"}]})
+    c2 = adm.post("/api/clients", {"CompanyName": "Role Co", "contacts": [{"LastName": "A", "Role": "architect"}, {"LastName": "B", "Role": "  Land  surveyor "}]}).get_json()["ClientID"]
+    assert {k["Role"] for k in adm.get(f"/api/clients/{c2}/contacts").get_json()} == {"Architect", "Land surveyor"}   # known roles are normalised, custom ones kept
+    assert "Land surveyor" in adm.get("/api/contact-roles").get_json() and adm.get("/api/contact-roles").get_json()[0] == "Primary"
+    bad = adm.post("/api/clients", {"CompanyName": "Bad Co", "contacts": [{"Role": "x" * 41, "LastName": "X"}]})
     assert bad.status_code == 400 and found("Bad Co") == []                                         # nothing half-created
     assert adm.post("/api/clients", {"CompanyName": "Bad2", "contacts": [{"Email": "a@b.c"}]}).status_code == 400   # needs last name or firm
     assert adm.post(f"/api/clients/{cid}/contacts", {"Role": "Architect"}).status_code == 400

@@ -253,13 +253,17 @@ def create_app(data_dir, today=None):
                  ORDER BY COALESCE(NULLIF(CompanyName,''),LastName)""", (q,) * 10).fetchall()
         return jsonify([dict(r) for r in rows])
 
-    CONTACT_ROLES = ("Primary", "Owner's rep", "Architect", "Contractor", "Accounting", "Other")
+    CONTACT_ROLES = ("Primary", "Owner's rep", "Architect", "Designer", "Engineer", "Contractor", "Developer", "Property manager", "Attorney", "Accounting", "Other")
+
+    def clean_role(v):
+        v = " ".join(str(v or "").split())
+        if len(v) > 40: raise ApiError(400, "Role is too long (40 characters max).")
+        return next((r for r in CONTACT_ROLES if r.lower() == v.lower()), v) or None      # "architect" becomes "Architect"; custom roles are kept as typed
 
     def contact_vals(d):
         last, first, firm = (d.get("LastName") or "").strip(), (d.get("FirstName") or "").strip(), (d.get("Firm") or "").strip()
         if not (last or firm): raise ApiError(400, "A contact needs a last name or a firm.")
-        role = (d.get("Role") or "").strip() or None
-        if role and role not in CONTACT_ROLES: raise ApiError(400, "Unknown contact role.")
+        role = clean_role(d.get("Role"))
         return (first or None, last, d.get("Title"), d.get("Email"), fmt_phone(d.get("Phone")), 1 if d.get("IsPrimary") else 0, firm or None, role)
 
     def add_contact(cid, d):
@@ -302,6 +306,12 @@ def create_app(data_dir, today=None):
             audit("Update", "Clients", cid)
         return jsonify(ok=True)
 
+    @app.get("/api/contact-roles")
+    @need("Contacts.View")
+    def contact_roles():
+        used = [r[0] for r in conn().execute("SELECT DISTINCT Role FROM Contacts WHERE Role IS NOT NULL AND Role<>'' ORDER BY Role")]
+        return jsonify(list(CONTACT_ROLES) + [r for r in used if r not in CONTACT_ROLES])       # defaults first, then roles your team has typed before
+
     @app.get("/api/clients/<int:cid>/contacts")
     @need("Contacts.View")
     def contacts(cid):
@@ -322,7 +332,7 @@ def create_app(data_dir, today=None):
         d = body(); allowed = ["FirstName", "LastName", "Title", "Email", "Phone", "IsPrimary", "Firm", "Role"]
         sets = {k: (fmt_phone(d[k]) if k == "Phone" else (1 if d[k] else 0) if k == "IsPrimary" else d[k]) for k in allowed if k in d}
         if not sets: raise ApiError(400, "Nothing to update.")
-        if sets.get("Role") and sets["Role"] not in CONTACT_ROLES: raise ApiError(400, "Unknown contact role.")
+        if "Role" in sets: sets["Role"] = clean_role(sets["Role"])
         with Tx():
             row = conn().execute("SELECT ClientID,LastName,Firm FROM Contacts WHERE ContactID=?", (kid,)).fetchone()
             if not row: raise ApiError(404, "Not found.")
