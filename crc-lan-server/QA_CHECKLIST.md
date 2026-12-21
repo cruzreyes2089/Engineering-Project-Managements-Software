@@ -100,8 +100,8 @@ Write each temporary password on paper, sign in once, and set a new password of 
 ## Part C - Clients, proposals and projects
 
 ### C1. Client with two contacts
-- **Do:** Clients, **+ New client**, name "QA Test Client". Open it and add two contacts. Make one the primary.
-- **Expect:** Both contacts are listed. The button says "Contacts (2)".
+- **Do:** Clients, **+ New client**, name "QA Test Client". In the Contacts block enter one person (first row = primary) and click **+ Add another contact**. Enter a second row with Firm "Test Architects" and Role Architect. Click **Add client**. Then type "architects" in the Search box.
+- **Expect:** The button says "Contacts (2)" right away. Only this client stays in the list while the search says "architects". Open Contacts and add one more: the count becomes 3 without a refresh.
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### C2. Fixed-fee proposal becomes a project

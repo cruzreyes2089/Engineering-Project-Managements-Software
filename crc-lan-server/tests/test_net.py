@@ -1102,3 +1102,24 @@ def test_admin_can_unlock_locked_user(env):
     assert c.login("lockme", "wrong-password-1").status_code == 429
     assert adm.post(f"/api/users/{uid}/reset-password").status_code == 200       # a reset also lifts the lock
     assert c.login("lockme", "wrong-password-1").status_code == 401
+
+
+def test_client_with_contacts_firm_role_and_search(env):
+    adm, _ = setup(env)
+    r = adm.post("/api/clients", {"CompanyName": "Jane Smith", "contacts": [
+        {"FirstName": "Jane", "LastName": "Smith"},
+        {"FirstName": "Bob", "LastName": "Archer", "Firm": "Smith Architects", "Role": "Architect"},
+        {"Firm": "Firm Only LLC", "Role": "Contractor"}, {}]})
+    assert r.status_code == 201
+    cid = r.get_json()["ClientID"]
+    ks = adm.get(f"/api/clients/{cid}/contacts").get_json()
+    assert len(ks) == 3 and [k for k in ks if k["IsPrimary"]][0]["LastName"] == "Smith"             # first contact became primary
+    assert {k["Firm"] for k in ks} == {None, "Smith Architects", "Firm Only LLC"}
+    found = lambda q: [c["CompanyName"] for c in adm.get("/api/clients?q=" + q).get_json()]
+    assert found("Smith Architects") == ["Jane Smith"] and found("Archer") == ["Jane Smith"] and found("nomatch") == []
+    bad = adm.post("/api/clients", {"CompanyName": "Bad Co", "contacts": [{"Role": "Wizard", "LastName": "X"}]})
+    assert bad.status_code == 400 and found("Bad Co") == []                                         # nothing half-created
+    assert adm.post("/api/clients", {"CompanyName": "Bad2", "contacts": [{"Email": "a@b.c"}]}).status_code == 400   # needs last name or firm
+    assert adm.post(f"/api/clients/{cid}/contacts", {"Role": "Architect"}).status_code == 400
+    k = adm.post(f"/api/clients/{cid}/contacts", {"Firm": "Another Firm", "Role": "Architect"}); assert k.status_code == 201
+    assert adm.put(f"/api/contacts/{k.get_json()['ContactID']}", {"Firm": ""}).status_code == 400  # would leave no name at all

@@ -246,15 +246,35 @@ def create_app(data_dir, today=None):
     @need("Clients.View")
     def clients():
         q = f"%{request.args.get('q','')}%"
-        rows = conn().execute("""SELECT *,(SELECT COUNT(*) FROM Contacts k WHERE k.ClientID=Clients.ClientID) ContactCount FROM Clients WHERE CompanyName LIKE ? OR LastName LIKE ? OR FirstName LIKE ?
-                 ORDER BY COALESCE(NULLIF(CompanyName,''),LastName)""", (q, q, q)).fetchall()
+        rows = conn().execute("""SELECT *,(SELECT COUNT(*) FROM Contacts k WHERE k.ClientID=Clients.ClientID) ContactCount,
+                 (SELECT GROUP_CONCAT(TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,'')||' '||COALESCE(k.Firm,'')||' '||COALESCE(k.Role,'')||' '||COALESCE(k.Email,'')||' '||COALESCE(k.Phone,'')),' | ') FROM Contacts k WHERE k.ClientID=Clients.ClientID) ContactText
+                 FROM Clients WHERE CompanyName LIKE ? OR LastName LIKE ? OR FirstName LIKE ? OR Email LIKE ? OR Phone LIKE ?
+                 OR EXISTS(SELECT 1 FROM Contacts k WHERE k.ClientID=Clients.ClientID AND (k.FirstName LIKE ? OR k.LastName LIKE ? OR k.Firm LIKE ? OR k.Email LIKE ? OR k.Phone LIKE ?))
+                 ORDER BY COALESCE(NULLIF(CompanyName,''),LastName)""", (q,) * 10).fetchall()
         return jsonify([dict(r) for r in rows])
+
+    CONTACT_ROLES = ("Primary", "Owner's rep", "Architect", "Contractor", "Accounting", "Other")
+
+    def contact_vals(d):
+        last, first, firm = (d.get("LastName") or "").strip(), (d.get("FirstName") or "").strip(), (d.get("Firm") or "").strip()
+        if not (last or firm): raise ApiError(400, "A contact needs a last name or a firm.")
+        role = (d.get("Role") or "").strip() or None
+        if role and role not in CONTACT_ROLES: raise ApiError(400, "Unknown contact role.")
+        return (first or None, last, d.get("Title"), d.get("Email"), fmt_phone(d.get("Phone")), 1 if d.get("IsPrimary") else 0, firm or None, role)
+
+    def add_contact(cid, d):
+        v = contact_vals(d)
+        if v[5]: conn().execute("UPDATE Contacts SET IsPrimary=0 WHERE ClientID=?", (cid,))
+        cur = conn().execute("INSERT INTO Contacts(ClientID,FirstName,LastName,Title,Email,Phone,IsPrimary,Firm,Role) VALUES(?,?,?,?,?,?,?,?,?)", (cid, *v))
+        audit("Create", "Contacts", cur.lastrowid); return cur.lastrowid
 
     @app.post("/api/clients")
     @need("Clients.Edit")
     def client_create():
         d = body()
         if not (d.get("CompanyName") or d.get("LastName")): raise ApiError(400, "Required: CompanyName or LastName")
+        kids = [k for k in (d.get("contacts") or []) if any(str(k.get(x) or "").strip() for x in ("FirstName", "LastName", "Firm", "Email", "Phone"))]
+        for k in kids: contact_vals(k)                                   # validate before writing anything
         with Tx() as tx:
             if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
             n = conn().execute("SELECT COALESCE(MAX(ClientID),0)+1 FROM Clients").fetchone()[0]
@@ -264,6 +284,8 @@ def create_app(data_dir, today=None):
                 d.get("Email"), fmt_phone(d.get("Phone")), d.get("Address1"), d.get("Address2"), d.get("City"), d.get("State"),
                 d.get("Zip"), "Active", d.get("Notes"), utcnow()))
             audit("Create", "Clients", cur.lastrowid)
+            for i, k in enumerate(kids):
+                add_contact(cur.lastrowid, {**k, "IsPrimary": k.get("IsPrimary") or (i == 0 and not any(x.get("IsPrimary") for x in kids))})
             b, s = tx.done({"ClientID": cur.lastrowid, "ClientNo": f"C-{n:05d}"}, 201)
         return jsonify(b), s
 
@@ -288,24 +310,25 @@ def create_app(data_dir, today=None):
     @app.post("/api/clients/<int:cid>/contacts")
     @need("Contacts.Edit")
     def contact_create(cid):
-        d = body(); req(d, "LastName")
+        d = body()
         with Tx():
-            if d.get("IsPrimary"): conn().execute("UPDATE Contacts SET IsPrimary=0 WHERE ClientID=?", (cid,))
-            cur = conn().execute("INSERT INTO Contacts(ClientID,FirstName,LastName,Title,Email,Phone,IsPrimary) VALUES(?,?,?,?,?,?,?)",
-                (cid, d.get("FirstName"), d["LastName"], d.get("Title"), d.get("Email"), fmt_phone(d.get("Phone")), 1 if d.get("IsPrimary") else 0))
-            audit("Create", "Contacts", cur.lastrowid)
-        return jsonify(ContactID=cur.lastrowid), 201
+            if not conn().execute("SELECT 1 FROM Clients WHERE ClientID=?", (cid,)).fetchone(): raise ApiError(404, "Not found.")
+            kid = add_contact(cid, d)
+        return jsonify(ContactID=kid), 201
 
     @app.put("/api/contacts/<int:kid>")
     @need("Contacts.Edit")
     def contact_update(kid):
-        d = body(); allowed = ["FirstName", "LastName", "Title", "Email", "Phone", "IsPrimary"]
+        d = body(); allowed = ["FirstName", "LastName", "Title", "Email", "Phone", "IsPrimary", "Firm", "Role"]
         sets = {k: (fmt_phone(d[k]) if k == "Phone" else (1 if d[k] else 0) if k == "IsPrimary" else d[k]) for k in allowed if k in d}
-        if "LastName" in sets and not (sets["LastName"] or "").strip(): raise ApiError(400, "LastName is required.")
         if not sets: raise ApiError(400, "Nothing to update.")
+        if sets.get("Role") and sets["Role"] not in CONTACT_ROLES: raise ApiError(400, "Unknown contact role.")
         with Tx():
-            row = conn().execute("SELECT ClientID FROM Contacts WHERE ContactID=?", (kid,)).fetchone()
+            row = conn().execute("SELECT ClientID,LastName,Firm FROM Contacts WHERE ContactID=?", (kid,)).fetchone()
             if not row: raise ApiError(404, "Not found.")
+            if not (str(sets.get("LastName", row["LastName"]) or "").strip() or str(sets.get("Firm", row["Firm"]) or "").strip()): raise ApiError(400, "A contact needs a last name or a firm.")
+            for k in ("Firm", "Role", "FirstName"):
+                if k in sets and not (sets[k] or "").strip(): sets[k] = None
             if sets.get("IsPrimary"): conn().execute("UPDATE Contacts SET IsPrimary=0 WHERE ClientID=?", (row[0],))
             conn().execute(f"UPDATE Contacts SET {','.join(k+'=?' for k in sets)} WHERE ContactID=?", (*sets.values(), kid)); audit("Update", "Contacts", kid)
         return jsonify(ok=True)
@@ -1744,7 +1767,9 @@ def create_app(data_dir, today=None):
                 if v["rate"]: lines = [(f"Engineering services {k} - {v['bh']:.2f} h through {pd['end']}", round(v["bh"], 2), v["rate"])]   # one flat rate for everyone
                 else: lines = [(f"{k} {emp} - {ln[0]:.2f} h through {pd['end']}" + ("" if rate else " - NO RATE SET"), round(ln[0], 2), rate) for (emp, rate), ln in sorted(v["L"].items())]
                 norate += sum(1 for x in lines if not x[2]); maxn = max(maxn, len(lines))
-                row = [business_today().isoformat(), v["c"], f"{k} {v['n']}"]
+                arch = conn().execute("""SELECT GROUP_CONCAT(COALESCE(NULLIF(c.Firm,''),TRIM(COALESCE(c.FirstName,'')||' '||c.LastName)),', ') FROM Contacts c JOIN Projects p ON p.ClientID=c.ClientID
+                                          WHERE p.ProjectNo=? AND c.Role='Architect'""", (k,)).fetchone()[0]
+                row = [business_today().isoformat(), v["c"], f"{k} {v['n']}" + (f" (Architect: {arch})" if arch else "")]
                 for d_, q_, pr_ in lines: row += [acct, d_, q_, pr_, k]
                 inv_rows.append(row)
             hdr = ["IssueDate", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
