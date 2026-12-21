@@ -77,6 +77,7 @@ Write each temporary password on paper, sign in once, and set a new password of 
 ### B6. Wrong passwords lock the account
 - **Do:** Sign in as `tester-staff` with a wrong password 5 times.
 - **Expect:** The account is locked for about 15 minutes. Even the correct password is refused during that time.
+- **Then unlock:** as the owner open **Staff**. That person's Sign-in column says **LOCKED**. Click **Unlock** (or **Reset password**, which also unlocks). The correct password now works. If you do nothing, the lock ends by itself after 15 minutes.
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### B7. A deactivated person is thrown out

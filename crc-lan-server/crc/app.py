@@ -652,8 +652,9 @@ def create_app(data_dir, today=None):
     @app.get("/api/users")
     @need("Users.View")
     def users_list():
-        rows = conn().execute("""SELECT u.UserID,u.EmployeeID,u.UserName,u.Role,u.IsActive,u.LastLoginAt,u.ForcePasswordChange,e.FirstName,e.LastName
-                                 FROM Users u LEFT JOIN Employees e ON e.EmployeeID=u.EmployeeID ORDER BY e.LastName,u.UserName""").fetchall()
+        rows = conn().execute("""SELECT u.UserID,u.EmployeeID,u.UserName,u.Role,u.IsActive,u.LastLoginAt,u.ForcePasswordChange,e.FirstName,e.LastName,
+                                 (SELECT 1 FROM LoginAttempts l WHERE l.UserKey=LOWER(u.UserName) AND l.LockedUntil>?) Locked
+                                 FROM Users u LEFT JOIN Employees e ON e.EmployeeID=u.EmployeeID ORDER BY e.LastName,u.UserName""", (utcnow(),)).fetchall()
         return jsonify([dict(r) for r in rows])
 
     @app.post("/api/users/<int:uid>/username")
@@ -697,8 +698,19 @@ def create_app(data_dir, today=None):
             cur = conn().execute("UPDATE Users SET PasswordHash=?,ForcePasswordChange=1 WHERE UserID=?", (generate_password_hash(temp), uid))
             if not cur.rowcount: raise ApiError(404, "Not found.")
             conn().execute("DELETE FROM Sessions WHERE UserID=?", (uid,))
+            conn().execute("DELETE FROM LoginAttempts WHERE UserKey=(SELECT LOWER(UserName) FROM Users WHERE UserID=?)", (uid,))   # a reset also lifts a lockout
             conn().execute("INSERT INTO UserPasswordAudit(UserID,ActionDate,ActionByUserID,ActionType,Notes) VALUES(?,?,?,?,?)", (uid, utcnow(), g.user["id"], "Reset", ""))
         return jsonify(temporaryPassword=temp)
+
+    @app.post("/api/users/<int:uid>/unlock")
+    @need("Users.ResetPassword")
+    def unlock_user(uid):
+        with Tx():
+            u = conn().execute("SELECT UserName FROM Users WHERE UserID=?", (uid,)).fetchone()
+            if not u: raise ApiError(404, "Not found.")
+            conn().execute("DELETE FROM LoginAttempts WHERE UserKey=?", (u["UserName"].lower(),))
+            audit("Unlock", "Users", uid)
+        return jsonify(ok=True)
 
     @app.post("/api/users/<int:uid>/role")
     @need("Users.Admin")

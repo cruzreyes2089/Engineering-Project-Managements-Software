@@ -1087,3 +1087,18 @@ def test_restore_onto_existing_folders(env, monkeypatch, tmp_path):
     assert (files / "Projects" / "26-0001 X" / "keep.txt").read_text() == "newer than the backup"
     import sqlite3; cx = sqlite3.connect(home / "data" / "crc.db"); p = cx.execute("SELECT ProductionRootPath FROM DocumentStorageSettings").fetchone()[0]; cx.close()
     assert p == str(files / "Projects")
+
+
+def test_admin_can_unlock_locked_user(env):
+    adm, cid = setup(env)
+    uid = adm.post("/api/employees", {"FirstName": "L", "LastName": "K", "UserName": "lockme", "Role": "Engineer"}).get_json()["UserID"]
+    c = Client(env.app)
+    for _ in range(5): assert c.login("lockme", "wrong-password-1").status_code == 401
+    assert c.login("lockme", "wrong-password-1").status_code == 429
+    assert [u for u in adm.get("/api/users").get_json() if u["UserID"] == uid][0]["Locked"] == 1
+    assert adm.post(f"/api/users/{uid}/unlock").status_code == 200
+    assert c.login("lockme", "wrong-password-1").status_code == 401            # not locked any more
+    for _ in range(4): c.login("lockme", "wrong-password-1")
+    assert c.login("lockme", "wrong-password-1").status_code == 429
+    assert adm.post(f"/api/users/{uid}/reset-password").status_code == 200       # a reset also lifts the lock
+    assert c.login("lockme", "wrong-password-1").status_code == 401
