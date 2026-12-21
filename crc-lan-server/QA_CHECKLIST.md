@@ -32,8 +32,12 @@ Write each temporary password on paper, sign in once, and set a new password of 
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### A3. Restore on a clean PC
-- **Do:** Take a PC (or an empty folder) that has never had the app. Follow **README.md, Part 5**. Use the backup from A1.
-- **Expect:** You can sign in, and the same clients, projects, documents and logins are there.
+- **Do:** Use a PC you trust, because the restored copy contains your private keys. No install is needed. Copy the program ZIP and the `.crcbak` file to it and unzip the ZIP into `C:\CRC-test\app`. Open Command Prompt in that folder and run:
+  `set CRC_HOME=C:\CRC-test\home`
+  `crc-server.exe restore "D:\path\to\backup.crcbak" --root "C:\CRC-test\files"`
+  Type the passphrase. Then run `crc-server.exe` in the same window (click **Cancel** on a firewall prompt) and open `https://localhost:8750` (a certificate warning is normal here: **Advanced**, **Proceed**). Do not run `integrate` and do not install `ca.crt`.
+- **Expect:** "Restored." with counts, then you can sign in with your normal login and see the same clients, projects, documents and logins.
+- **Clean up:** press Ctrl+C in the server window, delete the whole `C:\CRC-test` folder, and empty the Recycle Bin.
 - [ ] PASS  [ ] FAIL   Date: ______   Notes:
 
 ### A4. A damaged backup is refused

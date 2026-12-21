@@ -85,6 +85,8 @@ The app then backs up every night. Home shows a red warning if the last good bac
 
 You need the newest `.crcbak` backup file and its passphrase.
 
+**Practice run (no install, easy to remove):** run steps 1 to 3 below with `set CRC_HOME=C:\CRC-test\home` typed first and `--root "C:\CRC-test\files"`. Then start `crc-server.exe`, check, press Ctrl+C and delete the `C:\CRC-test` folder. Skip steps 4 to 7 for a practice run. The restored copy holds your private keys, so use a PC you trust.
+
 1. On the new PC, unzip the program into `C:\CRC-App`. **Do not** run the setup questions.
 2. Open Command Prompt in that folder and run:
    `crc-server.exe restore "E:\CRC-Backups\backup-YYYYMMDD-HHMMSS.crcbak" --root "C:\CRC Engineering"`
