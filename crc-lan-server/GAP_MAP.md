@@ -11,7 +11,7 @@ Last updated with the build that adds per-person billing rates and the rewritten
 - Yearly numbers `YY-NNNN`, handed out one at a time even when several people work at once. A rejected or expired proposal keeps its number (never reused). Numbers already on disk are never reused.
 - Folders are created by the server. Existing folders are adopted by their number prefix. A failed folder is retried.
 - **Separate numbers:** a proposal is `P26-0003`; a project gets the next project number (`26-0001`) when the proposal is accepted. A rejected or expired proposal therefore leaves no gap in project numbers. A project cancelled before authorization keeps its number and shows as Cancelled. Proposals made before this change keep their old number when accepted.
-- A proposal has one Administration folder (`P26-0001 - address`). At acceptance its files move into the project's Administration folder (`26-0001 - address`) and the old folder is removed, so Administration holds one folder per job, named by project number. The project also gets a Projects folder. The signed contract is uploaded on the project. If a file is open during the move it stays behind and Reconcile moves it later. Not verified on real Windows yet.
+- A proposal has one Administration folder named by its own number (`P26-0001 - address`) and the job keeps using it: signed contract, change orders and invoices go there. At acceptance the project gets its own number (no gaps) and a Projects folder named by the project number. The Projects tab shows both numbers.
 
 **People and permissions**
 - Seven roles (96 permissions) imported from Access, checked on the server for every request. Menu shows Staff / Manager / Admin, with specialized roles underneath.

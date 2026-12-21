@@ -106,7 +106,7 @@ Write each temporary password on paper, sign in once, and set a new password of 
 
 ### C2. Fixed-fee proposal becomes a project
 - **Do:** Proposals, **+ New proposal**. Client "QA Test Client", any title and address, fee type Fixed, fee 5000. Create it. Click **Conflict screen**, tick every box, then **Issue**, then **Accepted**.
-- **Expect:** The proposal number looks like `P26-0001` and the status is Accepted. The project appears in Projects with its own number (`26-0001`), the proposal number in the Proposal column and the client's name. Folders show "Ready". On the server, before acceptance the proposal has one Administration folder (`P26-0001 - ...`). After acceptance that folder is gone: its files are in `Administration\2026\26-0001 - ...\Proposals` and the project also has `Projects\2026\26-0001 - ...`. Tip: close any Explorer window open on the proposal folder before clicking Accepted. If a file is still open, the app tells you, and the project's **Folders** button, then **Retry / repair folders**, moves it later.
+- **Expect:** The proposal number looks like `P26-0001` and the status is Accepted. The project appears in Projects with its own number (`26-0001`), the proposal number in the Proposal column and the client's name. Folders show "Ready". On the server the proposal has one Administration folder (`P26-0001 - ...`) that stays for the whole job. After acceptance the project also has `Projects\2026\26-0001 - ...`. The signed contract goes into `Administration\2026\P26-0001 - ...\Signed Contracts`. The Projects tab shows the proposal number beside the project number.
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### C3. Work cannot start without the signed contract

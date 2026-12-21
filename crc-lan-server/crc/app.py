@@ -368,12 +368,18 @@ def create_app(data_dir, today=None):
         return jsonify(ok=True)
 
     # ---------- proposals ----------
-    def provision(number, address, want_project):
+    def provision(number, address, want_project, admin_from=None):
         """Create/reuse folders outside the DB transaction; state is recorded so failures can be retried."""
         prod, adm = dbm_settings("ProductionRootPath"), dbm_settings("RestrictedRootPath")
         year = 2000 + int(re.match(r"[A-Za-z]*(\d{2})-", number).group(1))
         try:
-            ap, _ = fl.ensure(Path(adm), year, number, address, fl.ADMIN_SUBS if want_project else ["Proposals"])   # a proposal folder holds only the proposal; contracts, change orders and invoices belong to the project
+            ap = None
+            if admin_from:   # the job keeps ONE Administration folder, the one created for the proposal (named by the P-number)
+                src = conn().execute("SELECT AdminPath FROM EngagementFolders WHERE Number=?", (admin_from,)).fetchone()
+                if src and src["AdminPath"] and Path(src["AdminPath"]).is_dir():
+                    ap = Path(src["AdminPath"])
+                    for sub in fl.ADMIN_SUBS: (ap / sub).mkdir(exist_ok=True)
+            if ap is None: ap, _ = fl.ensure(Path(adm), year, number, address, fl.ADMIN_SUBS)
             pp = None
             if want_project: pp, _ = fl.ensure(Path(prod), year, number, address, fl.PROJECT_SUBS)
             st, det = "Ready", None
@@ -591,47 +597,13 @@ def create_app(data_dir, today=None):
             conn().execute("UPDATE Proposals SET ProjectID=? WHERE ProposalID=?", (pj, pid))
             transition(pid, ["Issued", "Draft"], "Accepted", {"AcceptedDate": utcnow()[:10], "AcceptedBy": g.user["name"], "AcceptanceNote": d.get("note")})
             audit("Accept", "Proposals", pid, f"{p['ProposalNo']} -> {pno}")
-        st, det = provision(pno, p["ProjectLocationText"], True)
-        left = 0
-        if st == "Ready" and pno != p["ProposalNo"]:
-            with Tx(): left = adopt_proposal_files(p["ProposalNo"], pno, pj)
+        st, det = provision(pno, p["ProjectLocationText"], True, p["ProposalNo"] if pno != p["ProposalNo"] else None)
         conn().execute("UPDATE Projects SET FolderStatus=? WHERE ProjectID=?", (st, pj))
         row = conn().execute("SELECT ProjectPath,AdminPath FROM EngagementFolders WHERE Number=?", (pno,)).fetchone()
         if st == "Ready":
             conn().execute("""INSERT OR IGNORE INTO ProjectFolderRegistry(ProjectID,ProductionFolderPath,RestrictedFolderPath,FolderStructureVersion,
               ProvisionStatus,CreatedAt,CreatedBy) VALUES(?,?,?,?,?,?,?)""", (pj, row["ProjectPath"], row["AdminPath"], "1", "Ready", utcnow(), g.user["name"]))
-        return jsonify(ProjectID=pj, ProjectNo=pno, FolderStatus=st, FolderDetail=det, FilesLeftBehind=left), 201
-
-    def adopt_proposal_files(old_no, new_no, pj):
-        """At acceptance the proposal's Administration folder is folded into the project's (same project number),
-        so Administration holds ONE folder per job, named by the project number. Done file by file, so a file that
-        is open in another program is simply left behind and reported, never lost."""
-        o = conn().execute("SELECT AdminPath FROM EngagementFolders WHERE Number=?", (old_no,)).fetchone()
-        n = conn().execute("SELECT AdminPath FROM EngagementFolders WHERE Number=?", (new_no,)).fetchone()
-        if not o or not o["AdminPath"] or not n or not n["AdminPath"]: return 0
-        src, dst = Path(o["AdminPath"]), Path(n["AdminPath"])
-        if not src.is_dir() or os.path.normcase(str(src)) == os.path.normcase(str(dst)): return 0
-        left, moved = 0, {}
-        for f in sorted(x for x in src.rglob("*") if x.is_file()):
-            tgt = dst / f.relative_to(src)
-            try:
-                tgt.parent.mkdir(parents=True, exist_ok=True)
-                if tgt.exists(): tgt = tgt.with_name(f"{tgt.stem} (from {old_no}){tgt.suffix}")
-                shutil.move(str(f), str(tgt))
-            except OSError: left += 1; continue
-            moved[os.path.normcase(os.path.normpath(str(f)))] = str(tgt)
-        for d_ in sorted((x for x in src.rglob("*") if x.is_dir()), reverse=True):
-            try: d_.rmdir()
-            except OSError: pass
-        try: src.rmdir()
-        except OSError: pass
-        for r_ in conn().execute("SELECT DocumentID,FilePath FROM ProjectDocuments WHERE EngagementNo=?", (old_no,)).fetchall():
-            new_fp = moved.get(os.path.normcase(os.path.normpath(r_["FilePath"] or "")))
-            if new_fp: conn().execute("UPDATE ProjectDocuments SET FilePath=? WHERE DocumentID=?", (new_fp, r_["DocumentID"]))
-        if not left:
-            conn().execute("UPDATE ProjectDocuments SET EngagementNo=?,ProjectID=? WHERE EngagementNo=?", (new_no, pj, old_no))
-            conn().execute("UPDATE EngagementFolders SET AdminPath=?,UpdatedAt=? WHERE Number=?", (str(dst), utcnow(), old_no))
-        return left
+        return jsonify(ProjectID=pj, ProjectNo=pno, FolderStatus=st, FolderDetail=det), 201
 
     @app.post("/api/projects/<int:pj>/authorize")
     @need("Projects.Admin")
@@ -654,14 +626,10 @@ def create_app(data_dir, today=None):
             rows = conn().execute("SELECT Number FROM EngagementFolders WHERE Status<>'Ready'").fetchall()
         for r in rows:
             n = r["Number"]
-            pj = conn().execute("SELECT ProjectID,ProjectAddress FROM Projects WHERE ProjectNo=?", (n,)).fetchone()
+            pj = conn().execute("SELECT ProjectID,ProjectAddress,(SELECT ProposalNo FROM Proposals q WHERE q.ProposalID=Projects.ProposalID) PNo FROM Projects WHERE ProjectNo=?", (n,)).fetchone()
             pr = conn().execute("SELECT ProjectLocationText FROM Proposals WHERE ProposalNo=?", (n,)).fetchone()
-            st, det = provision(n, (pj["ProjectAddress"] if pj else pr["ProjectLocationText"]), bool(pj))
+            st, det = provision(n, (pj["ProjectAddress"] if pj else pr["ProjectLocationText"]), bool(pj), (pj["PNo"] if pj and pj["PNo"] != n else None))
             out.append({"number": n, "status": st, "detail": det})
-        with Tx():   # retry proposal files that could not be moved at acceptance (for example, a folder window was open)
-            for r in conn().execute("SELECT p.ProposalNo,j.ProjectNo,j.ProjectID FROM Proposals p JOIN Projects j ON j.ProjectID=p.ProjectID WHERE p.ProposalNo<>j.ProjectNo").fetchall():
-                left = adopt_proposal_files(r["ProposalNo"], r["ProjectNo"], r["ProjectID"])
-                if left: out.append({"number": r["ProjectNo"], "status": "Partial", "detail": f"{left} proposal file(s) still in use"})
         return jsonify(out)
 
     @app.get("/api/projects")
@@ -2137,7 +2105,9 @@ def create_app(data_dir, today=None):
         f, pj = engagement(number)
         if pj: visible_project(pj)
         elif "Documents.RestrictedView" not in g.user["perms"]: raise ApiError(404, "Not found.")
-        rows = conn().execute("SELECT DocumentID,Category,Title,Revision,FileName,Status,Notes,FileSizeBytes,AddedAt,AddedBy,StorageArea FROM ProjectDocuments WHERE EngagementNo=? ORDER BY Category,Title,DocumentID", (number,)).fetchall()
+        pno_ = conn().execute("SELECT q.ProposalNo FROM Projects j JOIN Proposals q ON q.ProposalID=j.ProposalID WHERE j.ProjectNo=?", (number,)).fetchone()
+        nums = [number] + ([pno_[0]] if pno_ and pno_[0] != number else [])            # a project also shows its proposal's documents
+        rows = conn().execute("SELECT DocumentID,Category,Title,Revision,FileName,Status,Notes,FileSizeBytes,AddedAt,AddedBy,StorageArea FROM ProjectDocuments WHERE EngagementNo IN (%s) ORDER BY Category,Title,DocumentID" % ",".join("?" * len(nums)), tuple(nums)).fetchall()
         out = [dict(r) for r in rows]
         if "Documents.RestrictedView" not in g.user["perms"]: out = [r for r in out if r["StorageArea"] != "Administration"]
         return jsonify(out)

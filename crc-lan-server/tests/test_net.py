@@ -109,9 +109,9 @@ def test_concurrent_accept_one_project_one_folder(env):
     projs = adm.get("/api/projects").get_json()
     assert len(projs) == 1 and projs[0]["ProjectNo"] == "26-0001" and p["ProposalNo"] == "P26-0001" and projs[0]["ProposalNo"] == "P26-0001"
     assert len(list((env.root / "Projects" / "2026").iterdir())) == 1
-    assert [x.name for x in (env.root / "Administration" / "2026").iterdir()] == ["26-0001 - 1 Main St"]   # the proposal folder was folded into the project's: ONE admin folder per job
+    assert [x.name for x in (env.root / "Administration" / "2026").iterdir()] == ["P26-0001 - 1 Main St"]   # ONE admin folder per job: the proposal's, kept for the whole job
     assert (env.root / "Projects/2026/26-0001 - 1 Main St/Structural DWGs").is_dir()
-    assert (env.root / "Administration/2026/26-0001 - 1 Main St/Signed Contracts").is_dir()
+    assert (env.root / "Administration/2026/P26-0001 - 1 Main St/Signed Contracts").is_dir()
 
 # NET-04
 def test_adopt_existing_and_collision(env):
@@ -249,13 +249,14 @@ def test_documents(env):
     assert adm.upload("26-0001", "Signed Contract", "agreement.pdf").status_code == 201
     assert adm.post("/api/projects/1/authorize").status_code == 200
     pno = "26-0001"
-    docs = adm.get(f"/api/engagements/{pno}/documents").get_json(); assert len(docs) == 3        # 2 proposal files followed the job to the project + the contract
+    docs = adm.get(f"/api/engagements/{pno}/documents").get_json(); assert len(docs) == 3        # the project shows its proposal's 2 files + the contract
     assert {d["Status"] for d in docs} <= {"Active", "Superseded"}
-    assert adm.get(f"/api/engagements/{no}/documents").get_json() == []                         # nothing left under the old proposal number
+    assert len(adm.get(f"/api/engagements/{no}/documents").get_json()) == 2                      # the proposal number still lists its own files
     moved = [d for d in docs if d["Category"] == "Proposal"]
     assert all(adm.get(f"/api/documents/{d['DocumentID']}/file").status_code == 200 for d in moved)   # downloads still work from the new location
-    assert len(list((env.root / "Administration/2026/26-0001 - 1 Main St/Proposals").glob("*"))) == 2
-    assert not list((env.root / "Administration/2026").glob("P26-*"))                           # old proposal folder is gone
+    base = env.root / "Administration/2026" / [x.name for x in (env.root / "Administration/2026").iterdir()][0]
+    assert base.name.startswith("P26-0001") and len(list((base / "Proposals").glob("*"))) == 2 and len(list((base / "Signed Contracts").glob("*"))) == 1
+    assert len(list((env.root / "Administration/2026").iterdir())) == 1                          # one Administration folder for the whole job
     # staff: no access until on the team; never to restricted documents
     assert eng.get(f"/api/engagements/{pno}/documents").status_code == 404
     adm.post("/api/projects/1/assignments", {"EmployeeID": eg["EmployeeID"]})
@@ -1183,20 +1184,3 @@ def test_revise_issued_proposal(env):
     assert adm.post(f"/api/proposals/{pid}/issue").status_code == 200                           # can be issued again
     assert adm.post(f"/api/proposals/{pid}/accept").status_code in (200, 201)
     assert adm.post(f"/api/proposals/{pid}/revise", {"reason": "late change"}).status_code == 409   # accepted: use a scope change
-
-
-def test_accept_with_locked_proposal_file(env, monkeypatch):
-    import shutil as sh
-    adm, cid = setup(env)
-    p = prop(adm, cid).get_json(); no = p["ProposalNo"]
-    assert adm.upload(no, "Proposal", "ok.pdf", b"1").status_code == 201 and adm.upload(no, "Proposal", "locked.pdf", b"2").status_code == 201
-    real = sh.move
-    monkeypatch.setattr("crc.app.shutil.move", lambda s, d, *a, **k: (_ for _ in ()).throw(OSError("in use")) if "locked" in os.path.basename(str(s)) else real(s, d, *a, **k))
-    issue_accept(adm, p["ProposalID"]); r = adm.post(f"/api/proposals/{p['ProposalID']}/accept")
-    assert r.status_code == 201 and r.get_json()["FilesLeftBehind"] == 1
-    assert (env.root / "Administration/2026/26-0001 - 1 Main St/Proposals/ok.pdf").exists()          # the free file moved
-    assert list((env.root / "Administration/2026").glob("P26-0001*/Proposals/locked.pdf"))            # the locked one is still there, not lost
-    monkeypatch.setattr("crc.app.shutil.move", real)                                                  # the file is released
-    rs = adm.post("/api/folders/reconcile"); assert rs.status_code == 200
-    assert (env.root / "Administration/2026/26-0001 - 1 Main St/Proposals/locked.pdf").exists() and not list((env.root / "Administration/2026").glob("P26-*"))
-    assert {d["FileName"] for d in adm.get("/api/engagements/26-0001/documents").get_json()} == {"ok.pdf", "locked.pdf"}
