@@ -1126,3 +1126,13 @@ def test_client_with_contacts_firm_role_and_search(env):
     assert adm.post(f"/api/clients/{cid}/contacts", {"Role": "Architect"}).status_code == 400
     k = adm.post(f"/api/clients/{cid}/contacts", {"Firm": "Another Firm", "Role": "Architect"}); assert k.status_code == 201
     assert adm.put(f"/api/contacts/{k.get_json()['ContactID']}", {"Firm": ""}).status_code == 400  # would leave no name at all
+
+
+def test_old_contact_title_becomes_role(env):
+    adm, _ = setup(env)
+    cid = adm.post("/api/clients", {"CompanyName": "Old Co"}).get_json()["ClientID"]
+    import sqlite3; from crc import db as dbm
+    cx = sqlite3.connect(env.data / "crc.db"); cx.row_factory = sqlite3.Row
+    cx.execute("INSERT INTO Contacts(ClientID,LastName,Title) VALUES(?,?,?)", (cid, "Old", "Project manager")); cx.commit()
+    dbm.upgrade(cx); cx.close()
+    assert adm.get(f"/api/clients/{cid}/contacts").get_json()[0]["Role"] == "Project manager"

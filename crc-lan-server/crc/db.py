@@ -124,6 +124,8 @@ def upgrade(c):
     c.executescript(SERVER_DDL)
     add_missing_columns(c)
     c.executescript(INDEXES)
+    # contacts no longer show a separate Title: keep any old title by using it as the Role (safe to repeat)
+    c.execute("UPDATE Contacts SET Role=SUBSTR(TRIM(Title),1,40) WHERE (Role IS NULL OR TRIM(Role)='') AND Title IS NOT NULL AND TRIM(Title)<>''")
     for k, v in (("ProjectVisibility", "All"), ("MileageRate", "0.70"), ("RequireConflict", "1"), ("OvertimeRule", "CA"), ("VacationHoursYear", "80"), ("SickHoursYear", "40")):
         c.execute("INSERT OR IGNORE INTO Settings VALUES(?,?)", (k, v))
     c.commit()
