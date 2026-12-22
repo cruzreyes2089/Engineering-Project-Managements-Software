@@ -278,3 +278,13 @@ Ask two employees to do these on their own while you watch.
 - **Time (D7):** Time off panel shows vacation/sick left. Settings > "Leave counted" = full year or accrues evenly.
 - **Reports:** Status column per employee; Export CSV warns when anything is not approved.
 - **Attendance (D8):** Correct opens one form; Cancel aborts.
+
+## Retest after the Dec 22 build
+- **Pop-ups:** the Close button sits inside the pop-up, top right.
+- **Staff:** one Open button per row; every action is in the pop-up. Add employee: new-employee message shows the temporary password as plain text.
+- **Time method:** change your own "Does not record time"; the Time tab disappears or returns at once, no refresh.
+- **Reports:** five tabs (Finance export, Hours, Project summary, Workload, Manager invoices); wide tables scroll inside their card.
+- **Approvals:** "Expenses and mileage to review" with an Approve button. Expenses page keeps Edit, Delete and Remove review.
+- **Mileage:** Edit changes date, project and miles before review (original rate kept).
+- **Attendance:** switch an employee to clock in/out; weeks entered before the switch still submit.
+- **Top tabs** stay visible while scrolling.

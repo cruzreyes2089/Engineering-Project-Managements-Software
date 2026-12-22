@@ -829,7 +829,11 @@ def create_app(data_dir, today=None):
         if not exempt and method != "Clock": raise ApiError(409, "Non-exempt (overtime-eligible) employees must use Clock in/out.")
         with Tx():
             emp_row(eid)
-            conn().execute("UPDATE Employees SET Exempt=?,TimeMethod=? WHERE EmployeeID=?", (exempt, method, eid))
+            old = emp_row(eid)
+            since = old["ClockSince"]
+            if method == "Clock" and old["TimeMethod"] != "Clock" and exempt: since = business_today().isoformat()   # earlier weeks were reported, not clocked
+            if method != "Clock" or not exempt: since = None if not exempt else since
+            conn().execute("UPDATE Employees SET Exempt=?,TimeMethod=?,ClockSince=? WHERE EmployeeID=?", (exempt, method, since, eid))
             audit("TimeMethod", "Employees", eid, f"exempt={exempt} method={method}")
         return jsonify(ok=True)
 
@@ -1057,7 +1061,9 @@ def create_app(data_dir, today=None):
             if emp_row(emp)["TimeMethod"] == "Clock":
                 per = {}
                 for e in ents: per[e["WorkDate"]] = per.get(e["WorkDate"], 0) + e["Hours"]
+                since = emp_row(emp)["ClockSince"]
                 for day, h in per.items():
+                    if since and day < since: continue          # entered before this person switched to clock in/out
                     if h > clocked_hours(emp, day) + 0.25:
                         raise ApiError(409, f"Reported {h:g} h on {day} but clocked {clocked_hours(emp, day):.2f} h. Clock in/out records must cover reported time; ask a manager to correct attendance.")
             conn().execute("UPDATE TimeEntries SET ApprovalStatus='Pending',SubmittedDate=? WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Draft'", (utcnow(), emp, mon.isoformat(), sun.isoformat()))
@@ -1585,8 +1591,25 @@ def create_app(data_dir, today=None):
         d = body()
         with Tx():
             x = own_open_expense(eid)
-            if x["Miles"]: raise ApiError(409, "Mileage cannot be edited. Delete it and record it again.")
             sets, vals, ch = [], [], []
+            if x["Miles"]:
+                if "ExpenseDate" in d:
+                    try: date.fromisoformat((d["ExpenseDate"] or "").strip())
+                    except ValueError: raise ApiError(400, "ExpenseDate must be a date (YYYY-MM-DD).")
+                    sets.append("ExpenseDate=?"); vals.append(d["ExpenseDate"].strip())
+                if "ProjectID" in d:
+                    pid = d["ProjectID"] or None
+                    if pid: visible_project(int(pid), d.get("ExpenseDate") or x["ExpenseDate"])
+                    sets.append("ProjectID=?"); vals.append(int(pid) if pid else None)
+                if "Miles" in d:
+                    try: miles = float(d["Miles"]); assert 0 < miles <= 2000
+                    except (ValueError, TypeError, AssertionError): raise ApiError(400, "Miles must be a number between 0 and 2000.")
+                    rate = x["Amount"] / x["Miles"]          # keep the rate it was recorded at
+                    sets += ["Miles=?", "Amount=?", "Description=?"]; vals += [miles, round(miles * rate, 2), f"{miles:g} mi @ ${rate:.3f}/mi"]
+                    ch.append(f"miles {x['Miles']:g} -> {miles:g}")
+                if not sets: raise ApiError(400, "Nothing to change.")
+                conn().execute(f"UPDATE Expenses SET {','.join(sets)} WHERE ExpenseID=?", vals + [eid]); audit("Edit", "Expenses", eid, "mileage " + ("; ".join(ch) or ",".join(d)))
+                return jsonify(ok=True)
             for k in ("ExpenseDate", "Category", "Vendor", "Description"):
                 if k in d:
                     v = (d[k] or "").strip() or None

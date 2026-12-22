@@ -1244,3 +1244,22 @@ def test_cancelled_project_can_be_reactivated_with_reason(env):
     assert adm.post("/api/projects/1/authorize").status_code == 200
     assert adm.post("/api/projects/1/status", {"status": "Cancelled", "reason": "again"}).status_code == 200
     assert adm.post("/api/projects/1/status", {"status": "Active", "reason": "restarted"}).status_code == 200
+
+
+def test_mileage_edit_and_clock_switch_does_not_strand_old_weeks(env):
+    adm, cid = setup(env)
+    eng, eg = make_user(env, adm, "engm", "Engineer")
+    m = eng.post("/api/mileage", {"ExpenseDate": "2026-12-01", "Miles": 10}).get_json()
+    first = [x for x in eng.get("/api/expenses").get_json() if x["ExpenseID"] == m["ExpenseID"]][0]
+    rate = first["Amount"] / 10
+    assert eng.put(f"/api/expenses/{m['ExpenseID']}", {"Miles": 20, "ExpenseDate": "2026-12-02"}).status_code == 200
+    x = [x for x in eng.get("/api/expenses").get_json() if x["ExpenseID"] == m["ExpenseID"]][0]
+    assert x["Miles"] == 20 and abs(x["Amount"] - round(20 * rate, 2)) < 0.01 and x["ExpenseDate"] == "2026-12-02"
+    assert eng.put(f"/api/expenses/{m['ExpenseID']}", {"Miles": 0}).status_code == 400
+    assert adm.post(f"/api/expenses/{m['ExpenseID']}/review").status_code == 200
+    assert eng.put(f"/api/expenses/{m['ExpenseID']}", {"Miles": 5}).status_code == 409                 # locked after review
+    # weeks entered before the switch to clock in/out can still be submitted
+    cells = {"week": "2026-12-02", "cells": [{"date": "2026-12-02", "ProjectID": None, "Activity": "Structural Calculations", "hours": 4}]}
+    assert eng.put("/api/timesheet", cells).status_code == 200
+    assert adm.post(f"/api/employees/{eg['EmployeeID']}/time-method", {"exempt": True, "method": "Clock"}).status_code == 200
+    assert eng.post("/api/timesheet/submit", {"week": "2026-12-02"}).status_code == 200
