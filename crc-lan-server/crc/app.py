@@ -219,7 +219,7 @@ def create_app(data_dir, today=None):
     def me():
         u = current(); return jsonify(user=u["name"], role=u["role"], employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
                                       businessDate=business_today().isoformat(), company=company()["Name"],
-                       clockUsers=conn().execute("SELECT COUNT(*) FROM Employees WHERE Status='Active' AND (Exempt=0 OR TimeMethod='Clock')").fetchone()[0])
+                       clockUsers=conn().execute("SELECT COUNT(*) FROM Employees WHERE Status='Active' AND TimeMethod='Clock'").fetchone()[0])
 
     # ---------- visibility helpers ----------
     def sees_all_projects(u): return bool({"Projects.Edit", "Projects.Admin", "TimeApproval.Edit"} & u["perms"])
@@ -702,7 +702,7 @@ def create_app(data_dir, today=None):
             n = conn().execute("SELECT COALESCE(MAX(EmployeeID),0)+1 FROM Employees").fetchone()[0]
             cur = conn().execute("""INSERT INTO Employees(EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,HireDate,Status,BillableRate,CostRate,Exempt,TimeMethod)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (f"E-{n:04d}", d["FirstName"], d["LastName"], d.get("JobTitle"), d.get("Email"),
-                fmt_phone(d.get("Phone")), (d.get("HireDate") or None) if adm else None, "Active", (d.get("BillableRate") or None) if adm else None, (d.get("CostRate") or None) if adm else None, exempt, "Report" if exempt else "Clock"))
+                fmt_phone(d.get("Phone")), (d.get("HireDate") or None) if adm else None, "Active", (d.get("BillableRate") or None) if adm else None, (d.get("CostRate") or None) if adm else None, exempt, "Report" if exempt else "Card"))
             xs, xv = clean_emp(d, extra_f)
             if xs: conn().execute(f"UPDATE Employees SET {','.join(xs)} WHERE EmployeeID=?", xv + [cur.lastrowid])
             uc = conn().execute("INSERT INTO Users(EmployeeID,UserName,PasswordHash,Role,IsActive,ForcePasswordChange,PasswordChangedDate) VALUES(?,?,?,?,1,1,?)",
@@ -824,15 +824,16 @@ def create_app(data_dir, today=None):
     @need("Employees.Admin")
     def set_time_method(eid):
         d = body(); exempt = 0 if d.get("exempt") is False or d.get("exempt") == 0 else 1
-        method = d.get("method", "Clock" if not exempt else "Report")
-        if method not in ("Report", "Clock", "None"): raise ApiError(400, "method must be Report, Clock or None.")
-        if not exempt and method != "Clock": raise ApiError(409, "Non-exempt (overtime-eligible) employees must use Clock in/out.")
+        method = d.get("method", "Card" if not exempt else "Report")
+        if method not in ("Report", "Clock", "None", "Card"): raise ApiError(400, "method must be Report, Card, Clock or None.")
+        if not exempt and method not in ("Card", "Clock"): raise ApiError(409, "Non-exempt (overtime-eligible) employees must record start, end and lunch times (time card).")
+        if exempt and method == "Card": raise ApiError(409, "A time card is for non-exempt employees. Exempt employees report weekly hours.")
         with Tx():
             emp_row(eid)
             old = emp_row(eid)
             since = old["ClockSince"]
-            if method == "Clock" and old["TimeMethod"] != "Clock" and exempt: since = business_today().isoformat()   # earlier weeks were reported, not clocked
-            if method != "Clock" or not exempt: since = None if not exempt else since
+            if method in ("Clock", "Card") and old["TimeMethod"] != method: since = business_today().isoformat()   # earlier weeks were reported or recorded another way
+            if method not in ("Clock", "Card"): since = None
             conn().execute("UPDATE Employees SET Exempt=?,TimeMethod=?,ClockSince=? WHERE EmployeeID=?", (exempt, method, since, eid))
             audit("TimeMethod", "Employees", eid, f"exempt={exempt} method={method}")
         return jsonify(ok=True)
@@ -1002,6 +1003,18 @@ def create_app(data_dir, today=None):
         if int(emp) != g.user["emp"] and "TimeEntries.EnterForOthers" not in g.user["perms"]: raise ApiError(403, "Not permitted.")
         return int(emp)
 
+    def hhmm(v, what):
+        try: h, m = str(v).split(":"); h, m = int(h), int(m); assert 0 <= h < 24 and 0 <= m < 60
+        except (ValueError, AssertionError): raise ApiError(400, f"{what} must be a time like 08:00.")
+        return h * 60 + m
+
+    def card_hours(r):
+        return round(((hhmm(r["EndTime"], "End") - hhmm(r["StartTime"], "Start")) - r["LunchMin"]) / 60, 2)
+
+    def cards_for(emp, a, b):
+        return {r["WorkDate"]: {"start": r["StartTime"], "end": r["EndTime"], "lunch": r["LunchMin"], "hours": card_hours(r)}
+                for r in conn().execute("SELECT * FROM TimeCards WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ?", (emp, a, b))}
+
     @app.get("/api/timesheet")
     @need("TimeEntries.View")
     def ts_get():
@@ -1014,7 +1027,8 @@ def create_app(data_dir, today=None):
         leave = conn().execute("SELECT StartDate,EndDate,LeaveType,HoursPerDay FROM TimeOff WHERE EmployeeID=? AND Status='Approved' AND StartDate<=? AND EndDate>=?", (emp, sun.isoformat(), mon.isoformat())).fetchall()
         clocked = {(mon + timedelta(days=i)).isoformat(): round(clocked_hours(emp, (mon + timedelta(days=i)).isoformat()), 2) for i in range(7)} if emp_row(emp)["TimeMethod"] == "Clock" else None
         return jsonify(week=mon.isoformat(), employee=emp, status=(wr["Status"] if wr else "Open"), reviewNotes=(wr["Notes"] if wr else None),
-                       entries=[dict(r) for r in rows], leave=[dict(r) for r in leave], clocked=clocked)
+                       entries=[dict(r) for r in rows], leave=[dict(r) for r in leave], clocked=clocked,
+                       cards=cards_for(emp, mon.isoformat(), sun.isoformat()) if emp_row(emp)["TimeMethod"] == "Card" else None)
 
     @app.put("/api/timesheet")
     @need("TimeEntries.Edit")
@@ -1023,9 +1037,29 @@ def create_app(data_dir, today=None):
         if emp_row(emp)["TimeMethod"] == "None": raise ApiError(409, "This employee is set to not record time.")
         cells = d.get("cells")
         if not isinstance(cells, list) or len(cells) > 400: raise ApiError(400, "cells must be a list (max 400).")
+        cards = d.get("cards") or []
+        if cards and emp_row(emp)["TimeMethod"] != "Card": raise ApiError(409, "This employee does not use a time card.")
         with Tx():
             wr = conn().execute("SELECT Status FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
             if wr and wr["Status"] in ("Submitted", "Approved"): raise ApiError(409, f"This week is {wr['Status'].lower()} and locked.")
+            for c in cards:
+                try: day = date.fromisoformat(c["date"])
+                except (KeyError, ValueError, TypeError): raise ApiError(400, "Each time card needs a valid date.")
+                if not (mon <= day <= sun): raise ApiError(400, "Time card date outside the week.")
+                st, en = (c.get("start") or "").strip(), (c.get("end") or "").strip()
+                if not st and not en:
+                    conn().execute("DELETE FROM TimeCards WHERE EmployeeID=? AND WorkDate=?", (emp, day.isoformat())); continue
+                if day > business_today() + timedelta(days=1): raise ApiError(400, "Work date cannot be in the future.")
+                if not st or not en: raise ApiError(400, f"{day.isoformat()}: enter both a start and an end time.")
+                try: lunch = int(c.get("lunch") or 0)
+                except (ValueError, TypeError): raise ApiError(400, "Lunch must be whole minutes.")
+                if not 0 <= lunch <= 480: raise ApiError(400, "Lunch must be between 0 and 480 minutes.")
+                row = {"StartTime": st, "EndTime": en, "LunchMin": lunch}
+                if hhmm(en, "End") <= hhmm(st, "Start"): raise ApiError(400, f"{day.isoformat()}: end time must be after the start time (one card per calendar day).")
+                if card_hours(row) <= 0: raise ApiError(400, f"{day.isoformat()}: lunch is longer than the time worked.")
+                conn().execute("INSERT INTO TimeCards(EmployeeID,WorkDate,StartTime,EndTime,LunchMin) VALUES(?,?,?,?,?) ON CONFLICT(EmployeeID,WorkDate) DO UPDATE SET StartTime=excluded.StartTime,EndTime=excluded.EndTime,LunchMin=excluded.LunchMin",
+                               (emp, day.isoformat(), st, en, lunch))
+                audit("TimeCard", "TimeCards", emp, f"{day.isoformat()} {st}-{en} lunch {lunch}")
             for c in cells:
                 try: day = date.fromisoformat(c["date"]); h = float(c.get("hours") or 0)
                 except (KeyError, ValueError, TypeError): raise ApiError(400, "Each cell needs a valid date and hours.")
@@ -1058,6 +1092,15 @@ def create_app(data_dir, today=None):
             if wr and wr["Status"] in ("Submitted", "Approved"): raise ApiError(409, f"This week is already {wr['Status'].lower()}.")
             ents = conn().execute("SELECT TimeEntryID,WorkDate,Hours FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Draft'", (emp, mon.isoformat(), sun.isoformat())).fetchall()
             if not ents: raise ApiError(409, "Nothing to submit for this week.")
+            if emp_row(emp)["TimeMethod"] == "Card":
+                since = emp_row(emp)["ClockSince"]; cards = cards_for(emp, mon.isoformat(), sun.isoformat()); per = {}
+                for e in conn().execute("SELECT WorkDate,Hours FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus IN ('Draft','Pending','Approved')", (emp, mon.isoformat(), sun.isoformat())): per[e["WorkDate"]] = per.get(e["WorkDate"], 0) + e["Hours"]
+                for day in sorted(set(per) | set(cards)):
+                    if since and day < since: continue          # entered before this person switched to a time card
+                    h, rec = per.get(day, 0), (cards.get(day) or {}).get("hours", 0)
+                    if day not in cards: raise ApiError(409, f"{day}: enter your start time, lunch and end time for this day (time card) before submitting.")
+                    if abs(h - rec) > 0.25:
+                        raise ApiError(409, f"{day}: your time card shows {rec:g} h worked but {h:g} h are assigned to projects or activities. Assign the {'remaining ' + format(rec - h, 'g') + ' h' if rec > h else 'difference'} (use an office activity if it is not project work).")
             if emp_row(emp)["TimeMethod"] == "Clock":
                 per = {}
                 for e in ents: per[e["WorkDate"]] = per.get(e["WorkDate"], 0) + e["Hours"]
@@ -1705,7 +1748,8 @@ def create_app(data_dir, today=None):
     @need("Expenses.Edit")
     def expense_edit(eid):
         d = body()
-        if "Expenses.Approve" not in g.user["perms"]: d.pop("Billable", None)
+        d.pop("Billable", None)
+        if "ProjectID" in d and not d["ProjectID"] and not d.get("Overhead"): raise ApiError(400, "Choose a project, or Overhead if it is not for a project.")
         with Tx():
             x = own_open_expense(eid)
             sets, vals, ch = [], [], []
@@ -1792,8 +1836,8 @@ def create_app(data_dir, today=None):
         with Tx() as tx:
             if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
             if d.get("ProjectID"): visible_project(d["ProjectID"], d["ExpenseDate"])
-            if "Expenses.Approve" not in g.user["perms"]: d.pop("Billable", None)          # only approvers decide what is charged to a client
-            if d.get("Billable") and not d.get("ProjectID"): raise ApiError(400, "Pick a project to charge this to a client.")
+            d.pop("Billable", None)          # approvers decide what is charged to a client, at review
+            if not d.get("ProjectID") and not d.get("Overhead"): raise ApiError(400, "Choose a project, or Overhead if it is not for a project.")
             cur = conn().execute("""INSERT INTO Expenses(ProjectID,EmployeeID,ExpenseDate,Category,Vendor,Amount,Reimbursable,Billable,Description,FinancialReviewed,CreatedByUserID)
                VALUES(?,?,?,?,?,?,?,?,?,0,?)""", (d.get("ProjectID"), emp, d["ExpenseDate"], d["Category"], d.get("Vendor"), amt,
                1 if d.get("Reimbursable") else 0, 1 if d.get("Billable") else 0, d.get("Description"), g.user["id"]))
@@ -1829,8 +1873,8 @@ def create_app(data_dir, today=None):
         with Tx() as tx:
             if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
             if d.get("ProjectID"): visible_project(d["ProjectID"], d["ExpenseDate"])
-            if "Expenses.Approve" not in g.user["perms"]: d.pop("Billable", None)
-            if d.get("Billable") and not d.get("ProjectID"): raise ApiError(400, "Pick a project to charge this to a client.")
+            d.pop("Billable", None)
+            if not d.get("ProjectID") and not d.get("Overhead"): raise ApiError(400, "Choose a project, or Overhead if it is not for a project.")
             rate = mileage_rate(); amt = round(miles * rate, 2)
             cur = conn().execute("""INSERT INTO Expenses(ProjectID,EmployeeID,ExpenseDate,Category,Amount,Reimbursable,Billable,Description,FinancialReviewed,CreatedByUserID,Miles)
                VALUES(?,?,?,?,?,1,?,?,0,?,?)""", (d.get("ProjectID"), g.user["emp"], d["ExpenseDate"], "Mileage", amt, 1 if d.get("Billable") else 0,
@@ -2124,6 +2168,10 @@ def create_app(data_dir, today=None):
                     if o["StartDate"] <= d <= o["EndDate"] and date.fromisoformat(d).weekday() < 5: per[d]["leave"] += o["HoursPerDay"]; lv[o["LeaveType"]] += o["HoursPerDay"]
             ap = sum(v["approved"] for v in per.values()); pe = sum(v["pending"] for v in per.values()); dr = sum(v["draft"] for v in per.values())
             flags = punch_flags(emp["EmployeeID"], days, per) if emp["TimeMethod"] == "Clock" else []
+            notes = []
+            if emp["TimeMethod"] == "Card":
+                for dd, cv in cards_for(emp["EmployeeID"], days[0], days[-1]).items():
+                    if cv["hours"] > 6 and cv["lunch"] < 30: notes.append(f"{dd[5:]}: worked {cv['hours']:g} h, lunch {cv['lunch']} min (meal period needed)")
             if ap or pe or dr or any(lv.values()) or unresolved_leave or flags:
                 reg, o15, d20 = ap, 0.0, 0.0
                 if not emp["Exempt"] and rule != "None":
@@ -2131,7 +2179,7 @@ def create_app(data_dir, today=None):
                     for wk in (days[:7], days[7:]):
                         r_, o_, d_ = split_week([per[x]["approved"] for x in wk], rule); reg += r_; o15 += o_; d20 += d_
                 out.append({"EmployeeNo": emp["EmployeeNo"], "Employee": emp["Name"], "days": per, "ApprovedHours": ap, "PendingHours": pe, "DraftHours": dr, "Vacation": lv["Vacation"], "Sick": lv["Sick"], "Unpaid": lv["Unpaid"],
-                            "Exempt": bool(emp["Exempt"]), "Regular": round(reg, 2), "OT15": round(o15, 2), "DT20": round(d20, 2), "Flags": flags, "Final": pe == 0 and dr == 0 and unresolved_leave == 0 and not flags,
+                            "Exempt": bool(emp["Exempt"]), "Regular": round(reg, 2), "OT15": round(o15, 2), "DT20": round(d20, 2), "Flags": flags + notes, "Final": pe == 0 and dr == 0 and unresolved_leave == 0 and not flags,
                             "Status": "; ".join(x for x in ["Submitted, awaiting approval" if pe else "", "Not submitted (draft)" if dr else "", "Time off not decided" if unresolved_leave else "", "Clock issue" if flags else ""] if x) or "Approved"})
         return dict(start=s.isoformat(), end=e.isoformat(), days=days, rows=out, overtimeRule=rule,
                        note="Hours report only. Not payroll; verify against your payroll provider. Overtime (non-exempt only) is computed from approved hours per 7-day workweek starting on the pay-period start day.")

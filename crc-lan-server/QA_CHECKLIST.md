@@ -317,3 +317,15 @@ Ask two employees to do these on their own while you watch.
 - [ ] Engineer: the expense and mileage forms have no "Charge to client" box. Bill client shows "-" until the item is approved.
 - [ ] Approver (Management, Financial, Administrator) sets Bill client at approval; the Finance export shows it.
 - [ ] Settings > Vacation year end has no Expire option. If the old setting was Expire, the box asks you to choose a rule; saving without one is refused.
+
+## Retest after the time-card and expense-project build
+- [ ] Approvals > Expenses: the "Bill client" Yes/No box is a real drop-down (not text). Items with no project show "no project".
+- [ ] Expenses list: Status shows a coloured badge (Approved green, Pending review amber).
+- [ ] Expense and mileage forms: Project is required (Choose... / Overhead (no project) / projects). No "Charge to client" box anywhere on entry or edit.
+- [ ] Billable can only be set at approval, and only on items that have a project.
+- [ ] Staff > Mark non-exempt (time card): that person's Time page shows Start, End and Unpaid lunch rows above the projects, plus "Worked" and "Unassigned" rows at the bottom.
+- [ ] "Fill unassigned" on a project/activity row puts each day's unassigned hours on that row.
+- [ ] Submit is refused if a day has hours but no card, or the card hours and assigned hours differ by more than 15 minutes. The message says how many hours remain.
+- [ ] Approvals > Time > Review week shows each day's start, end, lunch, worked and assigned hours.
+- [ ] Reports > Hours: a day over 6 h with under 30 min lunch shows a "meal period needed" note in Flags (it does not block Final).
+- [ ] No Attendance tab unless someone is set to clock in/out (hidden option, available by API only).

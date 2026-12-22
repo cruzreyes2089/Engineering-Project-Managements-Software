@@ -327,6 +327,7 @@ def test_clock_option_per_employee(env):
     adm, cid = setup(env); a, ea = make_user(env, adm, "rep", "Engineer")
     r = adm.post("/api/employees", {"FirstName": "Hour", "LastName": "Ly", "UserName": "hourly", "Role": "Engineer", "exempt": False}).get_json()
     h = Client(env.app); h.login("hourly", r["temporaryPassword"]); h.post("/api/password", {"old": r["temporaryPassword"], "new": "Hourly-Pass-12345"})
+    assert adm.post(f"/api/employees/{r['EmployeeID']}/time-method", {"exempt": False, "method": "Clock"}).status_code == 200   # clock stays available but hidden: default is the time card
     assert a.post("/api/attendance/clock-in").status_code == 409                 # exempt on report-time: no clock
     assert adm.post(f"/api/employees/{r['EmployeeID']}/time-method", {"exempt": False, "method": "Report"}).status_code == 409
     assert a.post(f"/api/employees/{ea['EmployeeID']}/time-method", {"method": "Clock"}).status_code == 403
@@ -524,7 +525,7 @@ def test_mileage_parties_workload(env):
     assert adm.post("/api/settings/mileage-rate", {"rate": 0.7}).status_code == 200
     assert adm.post("/api/settings/mileage-rate", {"rate": 0}).status_code == 400
     r = adm.post("/api/mileage", {"ExpenseDate": "2026-03-02", "ProjectID": pj, "Miles": 40}); assert r.status_code == 201 and r.get_json()["Amount"] == 28.0
-    assert adm.post("/api/mileage", {"ExpenseDate": "2026-03-02", "Miles": -3}).status_code == 400
+    assert adm.post("/api/mileage", {"Overhead": True, "ExpenseDate": "2026-03-02", "Miles": -3}).status_code == 400
     ex = [e for e in adm.get("/api/expenses").get_json() if e["Category"] == "Mileage"]; assert ex and ex[0]["Miles"] == 40
     roles = adm.get("/api/party-roles").get_json(); assert len(roles) >= 5
     ct = adm.post(f"/api/clients/{cid}/contacts", {"FirstName": "Al", "LastName": "Lee"}).get_json()
@@ -844,7 +845,7 @@ def test_home_dashboard_and_expense_review(env):
     assert [x["ProposalNo"] for x in d["proposalsWaiting"]] == ["P26-0001"] and d["proposalsExpiringSoon"] == 1 and d["proposalsWaiting"][0]["DaysWaiting"] == 0
     env.clock.d = D(2026, 12, 6); adm.get("/api/proposals")           # listing runs the automatic expiry
     d = adm.get("/api/dashboard").get_json(); assert d["proposalsExpired"] == 1 and d["proposalsWaiting"] == []
-    r = adm.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}); assert r.status_code == 201
+    r = adm.post("/api/expenses", {"Overhead": True, "ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}); assert r.status_code == 201
     eid = r.get_json()["ExpenseID"]
     assert adm.get("/api/dashboard").get_json()["expensesToReview"] == 1
     assert adm.post(f"/api/expenses/{eid}/review").status_code == 200 and adm.post("/api/expenses/9999/review").status_code == 404
@@ -903,10 +904,10 @@ def test_project_summary_budget_and_client(env):
 def test_expense_edit_delete_proposal_reopen_project_cancel(env):
     adm, cid = setup(env)
     eng, eg = make_user(env, adm, "eng3", "Engineer")
-    x = eng.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}).get_json()["ExpenseID"]
+    x = eng.post("/api/expenses", {"Overhead": True, "ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}).get_json()["ExpenseID"]
     assert eng.put(f"/api/expenses/{x}", {"Amount": 25, "Vendor": "Cafe"}).status_code == 200
     assert eng.put(f"/api/expenses/{x}", {"Amount": -1}).status_code == 400
-    other = adm.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 5}).get_json()["ExpenseID"]
+    other = adm.post("/api/expenses", {"Overhead": True, "ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 5}).get_json()["ExpenseID"]
     assert eng.delete(f"/api/expenses/{other}").status_code == 403 and eng.put(f"/api/expenses/{other}", {"Amount": 1}).status_code == 403
     assert adm.post(f"/api/expenses/{x}/review").status_code == 200
     assert eng.put(f"/api/expenses/{x}", {"Amount": 1}).status_code == 409 and eng.delete(f"/api/expenses/{x}").status_code == 409   # locked once reviewed
@@ -930,8 +931,8 @@ def test_expense_edit_delete_proposal_reopen_project_cancel(env):
 def test_finance_export_marks_items_once_and_locks(env):
     import io, zipfile
     adm, cid = setup(env)
-    e1 = adm.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}).get_json()["ExpenseID"]
-    e2 = adm.post("/api/expenses", {"ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 30}).get_json()["ExpenseID"]
+    e1 = adm.post("/api/expenses", {"Overhead": True, "ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 20}).get_json()["ExpenseID"]
+    e2 = adm.post("/api/expenses", {"Overhead": True, "ExpenseDate": "2026-12-03", "Category": "Meals", "Amount": 30}).get_json()["ExpenseID"]
     adm.post(f"/api/expenses/{e1}/review")
     s = adm.get("/api/finance/status").get_json(); assert s["expensesReady"] == 1 and s["expensesUnreviewed"] == 1 and not s["periodOpen"]
     assert adm.get("/api/dashboard").get_json()["financeToExport"]["expenses"] == 1
@@ -1249,7 +1250,7 @@ def test_cancelled_project_can_be_reactivated_with_reason(env):
 def test_mileage_edit_and_clock_switch_does_not_strand_old_weeks(env):
     adm, cid = setup(env)
     eng, eg = make_user(env, adm, "engm", "Engineer")
-    m = eng.post("/api/mileage", {"ExpenseDate": "2026-12-01", "Miles": 10}).get_json()
+    m = eng.post("/api/mileage", {"Overhead": True, "ExpenseDate": "2026-12-01", "Miles": 10}).get_json()
     first = [x for x in eng.get("/api/expenses").get_json() if x["ExpenseID"] == m["ExpenseID"]][0]
     rate = first["Amount"] / 10
     assert eng.put(f"/api/expenses/{m['ExpenseID']}", {"Miles": 20, "ExpenseDate": "2026-12-02"}).status_code == 200
@@ -1294,12 +1295,12 @@ def test_expense_approval_roles_self_block_reopen_and_timeoff_revoke(env):
     me = adm.get("/api/me").get_json()["employeeId"]
     assert eng.post("/api/expenses/999/review").status_code == 403                        # staff cannot approve
     assert mg.post("/api/expenses/999/review").status_code == 404                         # managers and finance can (item does not exist)
-    x = adm.post("/api/expenses", {"ExpenseDate": "2026-12-20", "Amount": 10, "Category": "Meals"}).get_json()["ExpenseID"]
+    x = adm.post("/api/expenses", {"Overhead": True, "ExpenseDate": "2026-12-20", "Amount": 10, "Category": "Meals"}).get_json()["ExpenseID"]
     assert adm.post(f"/api/expenses/{x}/review").status_code == 403                       # others can review, so not your own
     assert fin.post(f"/api/expenses/{x}/review").status_code == 200
     assert mg.post(f"/api/expenses/{x}/unreview").status_code == 200                      # reopened before export
     assert adm.put(f"/api/expenses/{x}", {"Amount": 12}).status_code == 200
-    y = adm.post("/api/expenses", {"ExpenseDate": "2026-12-20", "Amount": 11, "Category": "Meals"}).get_json()["ExpenseID"]
+    y = adm.post("/api/expenses", {"Overhead": True, "ExpenseDate": "2026-12-20", "Amount": 11, "Category": "Meals"}).get_json()["ExpenseID"]
     assert adm.post(f"/api/employees/{me}/self-approve", {"value": True}).status_code == 200
     assert adm.post(f"/api/expenses/{y}/review").status_code == 200                       # owner flag
     assert eng.get("/api/expenses").get_json() == []                                      # staff see only their own
@@ -1314,25 +1315,57 @@ def test_expense_approval_roles_self_block_reopen_and_timeoff_revoke(env):
     assert eng.get("/api/leave-balance?year=2027").get_json()["vacation"]["used"] == 0
 
 
-def test_expense_billable_needs_project_and_approver_can_change_it(env):
+def test_expense_needs_project_or_overhead_and_billable_is_decided_at_review(env):
     adm, cid = setup(env)
     p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); assert adm.post(f"/api/proposals/{p['ProposalID']}/accept").status_code in (200, 201)
-    eng, eg = make_user(env, adm, "eng2", "Engineer"); mg, mgg = make_user(env, adm, "mgr2", "Management / Principal")
+    mg, mgg = make_user(env, adm, "mgr2", "Management / Principal")
     TD = __import__("datetime").date.today().isoformat(); base = {"ExpenseDate": TD, "Amount": 10, "Category": "Meals"}
-    assert adm.post("/api/expenses", {**base, "Billable": True}).status_code == 400            # no project
-    rr = adm.post("/api/expenses", {**base, "ProjectID": 1, "Billable": True}); assert rr.status_code == 201, rr.get_json(); x = rr.get_json()["ExpenseID"]
-    assert adm.put(f"/api/expenses/{x}", {"ProjectID": None}).status_code == 400              # would leave a billable item with no project
-    y = adm.post("/api/expenses", {**base, "ProjectID": 1}).get_json()["ExpenseID"]
-    assert mg.post(f"/api/expenses/{y}/review", {"billable": True}).status_code == 200        # approver marks it billable
-    row = [r for r in adm.get("/api/expenses").get_json() if r["ExpenseID"] == y][0]
-    assert row["Billable"] == 1
-    z = adm.post("/api/expenses", {**base}).get_json()["ExpenseID"]
-    assert mg.post(f"/api/expenses/{z}/review", {"billable": True}).status_code == 400        # no project to charge
-    m = adm.post("/api/mileage", {"ExpenseDate": TD, "Miles": 5, "Billable": True})
-    assert m.status_code == 400
-    # an employee cannot decide billing: the flag is ignored
-    e = eng.post("/api/expenses", {**base, "Billable": True}); assert e.status_code == 201
-    assert [r for r in adm.get("/api/expenses").get_json() if r["ExpenseID"] == e.get_json()["ExpenseID"]][0]["Billable"] == 0
+    assert adm.post("/api/expenses", base).status_code == 400                                       # a project or Overhead is required
+    assert adm.post("/api/mileage", {"ExpenseDate": TD, "Miles": 5}).status_code == 400
+    oh = adm.post("/api/expenses", {**base, "Overhead": True}); assert oh.status_code == 201
+    y = adm.post("/api/expenses", {**base, "ProjectID": 1, "Billable": True}).get_json()["ExpenseID"]       # entry cannot set billable
+    assert [r for r in adm.get("/api/expenses").get_json() if r["ExpenseID"] == y][0]["Billable"] == 0
+    assert adm.put(f"/api/expenses/{y}", {"ProjectID": None}).status_code == 400                     # edit cannot blank the project
+    assert mg.post(f"/api/expenses/{y}/review", {"billable": True}).status_code == 200              # approver decides
+    assert [r for r in adm.get("/api/expenses").get_json() if r["ExpenseID"] == y][0]["Billable"] == 1
+    assert mg.post(f"/api/expenses/{oh.get_json()['ExpenseID']}/review", {"billable": True}).status_code == 400   # overhead cannot be billed
+
+
+def test_time_card_for_nonexempt_assign_all_hours_and_meal_note(env):
+    adm, cid = setup(env)
+    ng, ngg = make_user(env, adm, "nonex", "Engineer")
+    e = [x for x in adm.get("/api/employees").get_json() if x["EmployeeNo"] == ngg["EmployeeNo"]][0]["EmployeeID"] if isinstance(ngg, dict) and "EmployeeNo" in ngg else None
+    me = ng.get("/api/me").get_json()["employeeId"]
+    assert adm.post(f"/api/employees/{me}/time-method", {"exempt": False}).status_code == 200            # default for non-exempt is the time card
+    assert ng.get("/api/me").get_json()["timeMethod"] == "Card"
+    import sqlite3; c = sqlite3.connect(env.data / "crc.db"); c.execute("UPDATE Employees SET ClockSince=NULL"); c.commit(); c.close()   # the rules apply to past weeks in this test
+    assert adm.post(f"/api/employees/{me}/time-method", {"exempt": False, "method": "Report"}).status_code == 409
+    assert adm.post(f"/api/employees/{me}/time-method", {"exempt": True, "method": "Card"}).status_code == 409
+    wk = ng.get("/api/me").get_json()["businessDate"]
+    import datetime as dt
+    mon = dt.date.fromisoformat(wk) - dt.timedelta(days=dt.date.fromisoformat(wk).weekday()); day = (mon - dt.timedelta(days=7)).isoformat()   # last week
+    w = (mon - dt.timedelta(days=7)).isoformat()
+    cell = lambda h: {"date": day, "Activity": "Administration", "hours": h}
+    acts = [a["ActivityName"] for a in ng.get("/api/lookups").get_json()["Activities"]]; cell = lambda h: {"date": day, "Activity": acts[0], "hours": h}
+    assert ng.put("/api/timesheet", {"week": w, "cells": [cell(8)], "cards": [{"date": day, "start": "09:00", "end": "08:00", "lunch": 30}]}).status_code == 400     # end before start
+    assert ng.put("/api/timesheet", {"week": w, "cells": [cell(8)]}).status_code == 200
+    assert ng.post("/api/timesheet/submit", {"week": w}).status_code == 409                            # no time card for that day
+    assert ng.put("/api/timesheet", {"week": w, "cells": [cell(7.5)], "cards": [{"date": day, "start": "08:00", "end": "16:30", "lunch": 60}]}).status_code == 200
+    t = ng.get(f"/api/timesheet?week={w}").get_json(); assert t["cards"][day]["hours"] == 7.5
+    assert ng.put("/api/timesheet", {"week": w, "cells": [cell(6)]}).status_code == 200
+    r = ng.post("/api/timesheet/submit", {"week": w}); assert r.status_code == 409 and "7.5" in r.get_json()["error"]     # assigned 6 of 7.5
+    assert ng.put("/api/timesheet", {"week": w, "cells": [cell(7.5)]}).status_code == 200
+    assert ng.post("/api/timesheet/submit", {"week": w}).status_code == 200
+    assert adm.post("/api/timesheet/decision", {"week": w, "employee": me, "decision": "Approved"}).status_code == 200
+    # meal note: 8.5 h worked with a 15 minute lunch
+    day2 = (mon - dt.timedelta(days=6)).isoformat()
+    assert ng.put("/api/timesheet", {"week": w, "cells": []}).status_code == 409                       # approved week is locked
+    adm.post("/api/timesheet/reopen", {"week": w, "employee": me, "notes": "test"})
+    assert ng.put("/api/timesheet", {"week": w, "cells": [{"date": day2, "Activity": acts[0], "hours": 8.5}], "cards": [{"date": day2, "start": "08:00", "end": "17:00", "lunch": 30}]}).status_code == 200
+    assert ng.put("/api/timesheet", {"week": w, "cells": [], "cards": [{"date": day2, "start": "08:00", "end": "17:00", "lunch": 15}]}).status_code == 200
+    rows = adm.get(f"/api/reports/payroll-hours?date={day}").get_json()["rows"]
+    mine = [x for x in rows if x["EmployeeNo"] == ngg.get("EmployeeNo")] if isinstance(ngg, dict) else rows
+    assert any("meal period" in f for x in rows for f in x["Flags"])
 
 
 def test_vacation_payout_report_mark_undo_and_sick_cap(env):
