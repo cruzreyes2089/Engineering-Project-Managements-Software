@@ -1601,6 +1601,8 @@ def create_app(data_dir, today=None):
     @need("Expenses.Admin")
     def expense_review(eid):
         with Tx():
+            x = conn().execute("SELECT EmployeeID FROM Expenses WHERE ExpenseID=?", (eid,)).fetchone()
+            if x and x["EmployeeID"] == g.user["emp"] and not may_self_approve("Expenses.Admin"): raise ApiError(403, "You cannot approve your own expense. Another reviewer must, or an administrator can mark you as the owner (Staff > Open > Owner: approves own time).")
             if not conn().execute("UPDATE Expenses SET FinancialReviewed=1,FinancialReviewedByUserID=?,FinancialReviewDate=? WHERE ExpenseID=?", (g.user["id"], utcnow()[:10], eid)).rowcount:
                 raise ApiError(404, "Not found.")
             audit("Review", "Expenses", eid, "reviewed")

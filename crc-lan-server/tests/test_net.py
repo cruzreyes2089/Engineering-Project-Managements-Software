@@ -1283,3 +1283,18 @@ def test_leave_carryover_cap_and_pay_period_accrual(env):
     assert set_(carry="All", maxBalance=100) == 200 and bal()["remaining"] == 100 and bal()["capped"] is True
     assert set_(carry="None", mode="PayPeriod") == 200 and 0 <= bal()["allotted"] <= 80 and bal()["accrual"] is True
     s = adm.get("/api/settings/leave-defaults").get_json(); assert s["mode"] == "PayPeriod" and s["carry"] == "None"
+
+
+def test_expense_cannot_be_approved_by_its_own_author_unless_owner(env):
+    adm, cid = setup(env)
+    fin, fg = make_user(env, adm, "fin1", "Financial / Accounting")
+    assert fin.post("/api/expenses/999/review").status_code == 403                        # as shipped, only Administrator reviews expenses
+    import sqlite3; c = sqlite3.connect(env.data / "crc.db")                               # give Finance review rights (a second reviewer)
+    c.execute("""INSERT OR REPLACE INTO RolePermissions(RoleID,PermissionID,Allowed) SELECT r.RoleID,p.PermissionID,1 FROM Roles r,Permissions p WHERE r.RoleName='Financial / Accounting' AND p.PermissionCode IN ('Expenses.Admin','Expenses.View')"""); c.commit(); c.close()
+    me = adm.get("/api/me").get_json()["employeeId"]
+    x = adm.post("/api/expenses", {"ExpenseDate": "2026-12-20", "Amount": 10, "Category": "Meals"}).get_json()["ExpenseID"]
+    assert adm.post(f"/api/expenses/{x}/review").status_code == 403                    # another reviewer exists
+    assert fin.post(f"/api/expenses/{x}/review").status_code == 200                    # someone else can
+    y = adm.post("/api/expenses", {"ExpenseDate": "2026-12-20", "Amount": 11, "Category": "Meals"}).get_json()["ExpenseID"]
+    assert adm.post(f"/api/employees/{me}/self-approve", {"value": True}).status_code == 200
+    assert adm.post(f"/api/expenses/{y}/review").status_code == 200                    # owner flag
