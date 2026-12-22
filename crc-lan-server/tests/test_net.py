@@ -1263,3 +1263,23 @@ def test_mileage_edit_and_clock_switch_does_not_strand_old_weeks(env):
     assert eng.put("/api/timesheet", cells).status_code == 200
     assert adm.post(f"/api/employees/{eg['EmployeeID']}/time-method", {"exempt": True, "method": "Clock"}).status_code == 200
     assert eng.post("/api/timesheet/submit", {"week": "2026-12-02"}).status_code == 200
+
+
+def test_leave_carryover_cap_and_pay_period_accrual(env):
+    adm, cid = setup(env)
+    eng, eg = make_user(env, adm, "engc", "Engineer")
+    yr = int(adm.get("/api/me").get_json()["businessDate"][:4])
+    set_ = lambda **k: adm.post("/api/settings/leave-defaults", {"vacation": 80, "sick": 40, **k}).status_code
+    assert set_() == 200
+    pt = eng.post("/api/timeoff", {"LeaveType": "Vacation", "StartDate": f"{yr-1}-03-03", "EndDate": f"{yr-1}-03-03", "HoursPerDay": 8})
+    assert pt.status_code in (200, 201), pt.get_json()
+    tid = pt.get_json().get("TimeOffID") or pt.get_json().get("id")
+    assert adm.post(f"/api/timeoff/{tid}/decision", {"decision": "Approved"}).status_code == 200
+    bal = lambda: eng.get(f"/api/leave-balance?year={yr}").get_json()["vacation"]
+    assert bal()["carry"] == 0 and bal()["remaining"] == 80                                  # default: unused hours expire
+    assert set_(carry="All") == 200 and bal()["carry"] == 72 and bal()["remaining"] == 152     # 80 - 8 used last year carried
+    assert set_(carry="Limit", carryLimit=40) == 200 and bal()["carry"] == 40 and bal()["remaining"] == 120
+    assert set_(carry="Limit") == 400                                                            # a limit is required
+    assert set_(carry="All", maxBalance=100) == 200 and bal()["remaining"] == 100 and bal()["capped"] is True
+    assert set_(carry="None", mode="PayPeriod") == 200 and 0 <= bal()["allotted"] <= 80 and bal()["accrual"] is True
+    s = adm.get("/api/settings/leave-defaults").get_json(); assert s["mode"] == "PayPeriod" and s["carry"] == "None"

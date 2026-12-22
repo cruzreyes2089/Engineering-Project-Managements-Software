@@ -1160,7 +1160,7 @@ def create_app(data_dir, today=None):
         for r in out:
             if r["Status"] == "Pending" and r["LeaveType"] in ("Vacation", "Sick"):
                 b = cache.setdefault(r["EmployeeID"], leave_balance(r["EmployeeID"]))[r["LeaveType"].lower()]
-                r["Balance"] = f"{b['allotted']:g} h {'accrued so far' if b.get('accrual') else 'per year'}, {b['used']:g} used, {b['remaining']:g} left after pending requests"
+                r["Balance"] = f"{b['allotted']:g} h {'accrued so far' if b.get('accrual') else 'per year'}{(' + ' + format(b['carry'], 'g') + ' h carried over') if b.get('carry') else ''}, {b['used']:g} used, {b['remaining']:g} left after pending requests"
         return jsonify(out)
 
     @app.post("/api/timeoff")
@@ -1483,20 +1483,18 @@ def create_app(data_dir, today=None):
         return jsonify(ok=True)
 
     # ---------- leave balances (annual allotment; approved leave counts as used) ----------
+    def setting(k, dflt=None):
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (k,)).fetchone()
+        return r[0] if r and r[0] not in (None, "") else dflt
+
     def leave_balance(emp, year=None):
-        year = year or business_today().year; y0, y1 = date(year, 1, 1), date(year, 12, 31)
+        today = business_today(); year = year or today.year
         row = conn().execute("SELECT VacationHoursYear v,SickHoursYear s FROM Employees WHERE EmployeeID=?", (emp,)).fetchone()
-        def default(k):
-            r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (k,)).fetchone()
-            try: return float(r[0])
-            except (TypeError, ValueError): return 0.0
-        out = {"year": year}
-        for key, col, st in (("vacation", "v", "VacationHoursYear"), ("sick", "s", "SickHoursYear")):
-            allot = row[col] if row and row[col] is not None else default(st)
-            accr = False
-            mode = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='LeaveMode'").fetchone()
-            if mode and mode[0] == "Accrual" and year == business_today().year:
-                accr = True; allot = round(allot * ((business_today() - y0).days + 1) / ((y1 - y0).days + 1), 2)
+        mode = setting("LeaveMode", "Annual"); cmode = setting("LeaveCarryMode", "None"); climit = float(setting("LeaveCarryLimit", 0) or 0); maxbal = float(setting("LeaveMaxBalance", 0) or 0)
+        f = conn().execute("""SELECT MIN(y) FROM (SELECT MIN(CAST(substr(StartDate,1,4) AS INTEGER)) y FROM TimeOff WHERE EmployeeID=?
+              UNION ALL SELECT MIN(CAST(substr(WorkDate,1,4) AS INTEGER)) FROM TimeEntries WHERE EmployeeID=?)""", (emp, emp)).fetchone()
+        first_year = max(f[0] or today.year, year - 5)          # carry only from years the app has records for
+        def used_pend(key, y0, y1):
             used = pend = 0.0
             for o in conn().execute("SELECT StartDate,EndDate,HoursPerDay,Status FROM TimeOff WHERE EmployeeID=? AND LeaveType=? AND Status IN ('Approved','Pending') AND StartDate<=? AND EndDate>=?",
                                     (emp, key.capitalize(), y1.isoformat(), y0.isoformat())):
@@ -1504,21 +1502,47 @@ def create_app(data_dir, today=None):
                 hrs = sum(o["HoursPerDay"] for i in range((e_ - s_).days + 1) if (s_ + timedelta(days=i)).weekday() < 5)
                 if o["Status"] == "Approved": used += hrs
                 else: pend += hrs
-            out[key] = {"allotted": allot, "used": used, "pending": pend, "remaining": round(allot - used - pend, 2), "accrual": accr}
+            return used, pend
+        def annual(col, st):
+            if row and row[col] is not None: return row[col]
+            try: return float(setting(st, 0))
+            except (TypeError, ValueError): return 0.0
+        def carry_in(key, col, st, y):
+            if cmode == "None" or y <= first_year: return 0.0
+            py0, py1 = date(y - 1, 1, 1), date(y - 1, 12, 31)
+            end = carry_in(key, col, st, y - 1) + annual(col, st) - used_pend(key, py0, py1)[0]
+            if maxbal > 0: end = min(end, maxbal)
+            end = max(end, 0.0)
+            return round(min(end, climit) if cmode == "Limit" else end, 2)
+        out = {"year": year}
+        for key, col, st in (("vacation", "v", "VacationHoursYear"), ("sick", "s", "SickHoursYear")):
+            y0, y1 = date(year, 1, 1), date(year, 12, 31); full = annual(col, st); allot = full; accr = False
+            if year == today.year and mode == "Accrual":
+                accr = True; allot = round(full * ((today - y0).days + 1) / ((y1 - y0).days + 1), 2)
+            elif year == today.year and mode == "PayPeriod":
+                accr = True; ps, pe_ = pay_period(today.isoformat()); n = 0; d0 = ps
+                while d0 > y0: d0 -= timedelta(days=14)
+                d0 += timedelta(days=13)                      # first period end on or after Jan 1
+                while d0 < today and d0 <= y1: n += 1; d0 += timedelta(days=14)
+                allot = round(full * min(n, 26) / 26, 2)
+            carry = carry_in(key, col, st, year); used, pend = used_pend(key, y0, y1)
+            bal = allot + carry - used - pend; capped = False
+            if maxbal > 0 and bal > maxbal: bal = maxbal; capped = True
+            out[key] = {"allotted": allot, "carry": carry, "used": used, "pending": pend, "remaining": round(bal, 2), "accrual": accr, "capped": capped, "annual": full}
         return out
 
     @app.get("/api/leave-balance")
     def leave_bal():
         u = current(); g.user = u; emp = int(request.args.get("employee") or u["emp"])
         if emp != u["emp"] and not ({"TimeApproval.View", "Employees.View"} & u["perms"]): raise ApiError(403, "Not permitted.")
-        return jsonify(leave_balance(emp))
+        return jsonify(leave_balance(emp, int(request.args["year"]) if request.args.get("year") else None))
 
     @app.get("/api/settings/leave-defaults")
     @need("Employees.View")
     def leave_defaults_get():
         r = lambda k: float(conn().execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (k,)).fetchone()[0])
-        m = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='LeaveMode'").fetchone()
-        return jsonify(vacation=r("VacationHoursYear"), sick=r("SickHoursYear"), mode=(m[0] if m else "Annual"))
+        return jsonify(vacation=r("VacationHoursYear"), sick=r("SickHoursYear"), mode=setting("LeaveMode", "Annual"), carry=setting("LeaveCarryMode", "None"),
+                       carryLimit=float(setting("LeaveCarryLimit", 0) or 0), maxBalance=float(setting("LeaveMaxBalance", 0) or 0))
 
     @app.post("/api/settings/leave-defaults")
     @need("Users.Admin")
@@ -1527,8 +1551,12 @@ def create_app(data_dir, today=None):
         try: v, s = float(d["vacation"]), float(d["sick"]); assert v >= 0 and s >= 0
         except (KeyError, ValueError, TypeError, AssertionError): raise ApiError(400, "Give vacation and sick hours per year (0 or more).")
         with Tx():
-            mode = d.get("mode") if d.get("mode") in ("Annual", "Accrual") else "Annual"
-            for k, x in (("VacationHoursYear", v), ("SickHoursYear", s), ("LeaveMode", mode)):
+            mode = d.get("mode") if d.get("mode") in ("Annual", "Accrual", "PayPeriod") else "Annual"
+            carry = d.get("carry") if d.get("carry") in ("None", "Limit", "All") else "None"
+            try: cl = max(0.0, float(d.get("carryLimit") or 0)); mb = max(0.0, float(d.get("maxBalance") or 0))
+            except (TypeError, ValueError): raise ApiError(400, "Carryover limit and maximum balance must be numbers (hours).")
+            if carry == "Limit" and cl <= 0: raise ApiError(400, "Enter the carryover limit in hours, or choose None or All.")
+            for k, x in (("VacationHoursYear", v), ("SickHoursYear", s), ("LeaveMode", mode), ("LeaveCarryMode", carry), ("LeaveCarryLimit", cl), ("LeaveMaxBalance", mb)):
                 conn().execute("INSERT INTO Settings VALUES(?,?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (k, str(x)))
             audit("Setting", "Settings", "LeaveDefaults", f"vacation={v} sick={s}")
         return jsonify(ok=True)

@@ -288,3 +288,8 @@ Ask two employees to do these on their own while you watch.
 - **Mileage:** Edit changes date, project and miles before review (original rate kept).
 - **Attendance:** switch an employee to clock in/out; weeks entered before the switch still submit.
 - **Top tabs** stay visible while scrolling.
+
+## Retest after the leave and report build
+- **Settings > Payroll and leave:** Leave counted (annual, daily, per pay period), Unused hours at year end (expire, limit, all), Carryover limit, Maximum balance. Save, leave the page, return: values stay.
+- **Time page and Approvals:** balance line shows carried-over hours and "at maximum balance" when capped.
+- **Reports > Hours:** weekly group headers; columns Approved, Awaiting approval, Not submitted; "?" = awaiting approval, "d" = not submitted.
