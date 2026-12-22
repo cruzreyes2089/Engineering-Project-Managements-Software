@@ -1309,3 +1309,44 @@ def test_expense_approval_roles_self_block_reopen_and_timeoff_revoke(env):
     assert mg.post(f"/api/timeoff/{tid}/revoke", {"reason": "client moved the meeting"}).status_code == 200
     assert [o for o in eng.get("/api/timeoff").get_json() if o["TimeOffID"] == tid][0]["Status"] == "Cancelled"
     assert eng.get("/api/leave-balance?year=2027").get_json()["vacation"]["used"] == 0
+
+
+def test_expense_billable_needs_project_and_approver_can_change_it(env):
+    adm, cid = setup(env)
+    p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); assert adm.post(f"/api/proposals/{p['ProposalID']}/accept").status_code in (200, 201)
+    eng, eg = make_user(env, adm, "eng2", "Engineer"); mg, mgg = make_user(env, adm, "mgr2", "Management / Principal")
+    TD = __import__("datetime").date.today().isoformat(); base = {"ExpenseDate": TD, "Amount": 10, "Category": "Meals"}
+    assert adm.post("/api/expenses", {**base, "Billable": True}).status_code == 400            # no project
+    rr = adm.post("/api/expenses", {**base, "ProjectID": 1, "Billable": True}); assert rr.status_code == 201, rr.get_json(); x = rr.get_json()["ExpenseID"]
+    assert adm.put(f"/api/expenses/{x}", {"ProjectID": None}).status_code == 400              # would leave a billable item with no project
+    y = adm.post("/api/expenses", {**base, "ProjectID": 1}).get_json()["ExpenseID"]
+    assert mg.post(f"/api/expenses/{y}/review", {"billable": True}).status_code == 200        # approver marks it billable
+    row = [r for r in adm.get("/api/expenses").get_json() if r["ExpenseID"] == y][0]
+    assert row["Billable"] == 1
+    z = adm.post("/api/expenses", {**base}).get_json()["ExpenseID"]
+    assert mg.post(f"/api/expenses/{z}/review", {"billable": True}).status_code == 400        # no project to charge
+    m = adm.post("/api/mileage", {"ExpenseDate": TD, "Miles": 5, "Billable": True})
+    assert m.status_code == 400
+
+
+def test_vacation_payout_report_mark_undo_and_sick_cap(env):
+    adm, cid = setup(env)
+    eng, eg = make_user(env, adm, "eng3", "Engineer")
+    s = {"vacation": 80, "sick": 40, "mode": "Annual", "vcarry": "Payout", "scarry": "All", "smax": 60}
+    assert adm.post("/api/settings/leave-defaults", s).status_code == 200
+    g = adm.get("/api/settings/leave-defaults").get_json(); assert g["vcarry"] == "Payout" and g["scarry"] == "All" and g["smax"] == 60
+    assert adm.post("/api/settings/leave-defaults", {**s, "vcarry": "Limit"}).status_code == 400   # limit needs hours
+    r = adm.get("/api/reports/leave-payout?year=2025").get_json()
+    assert r["enabled"] and r["final"] and r["rows"] and all(x["due"] == 80 for x in r["rows"])
+    assert eng.post("/api/leave-payout", {"year": 2025, "all": True}).status_code == 403
+    assert adm.post("/api/leave-payout", {"year": 2099, "all": True}).status_code == 409           # year not ended
+    assert adm.post("/api/leave-payout", {"year": 2025, "all": True}).status_code == 200
+    assert all(x["due"] == 0 and x["paid"] == 80 for x in adm.get("/api/reports/leave-payout?year=2025").get_json()["rows"])
+    assert adm.post("/api/leave-payout", {"year": 2025, "all": True}).status_code == 409           # nothing left
+    emp = r["rows"][0]["EmployeeID"]
+    assert adm.post("/api/leave-payout/undo", {"year": 2025, "employee": emp}).status_code == 200
+    assert [x for x in adm.get("/api/reports/leave-payout?year=2025").get_json()["rows"] if x["EmployeeID"] == emp][0]["due"] == 80
+    b = eng.get("/api/leave-balance").get_json()
+    assert b["vacation"]["payout"] and b["vacation"]["carry"] == 0 and not b["sick"]["payout"]
+    assert adm.post("/api/settings/leave-defaults", {**s, "vcarry": "All"}).status_code == 200
+    assert adm.post("/api/leave-payout", {"year": 2025, "all": True}).status_code == 409           # payout switched off

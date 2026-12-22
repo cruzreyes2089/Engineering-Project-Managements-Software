@@ -301,3 +301,14 @@ Ask two employees to do these on their own while you watch.
 - [ ] Approvals > "Approved expenses and mileage": Reopen returns the item to "to review"; refused after export.
 - [ ] Approvals > "Approved time off (not yet ended)": Cancel asks for a reason, marks it Cancelled, balance is restored.
 - [ ] Expenses form label reads "I paid personally: reimburse me".
+
+## Retest after the proposals, billable, approvals-tabs and leave-payout build
+- [ ] Proposals: one Open button per row; the pop-up holds Conflict screen, Edit, Issue, Documents, Accepted, Rejected, Close. Clients unchanged.
+- [ ] Expenses form: space above Save; "Charge to client" box on expense and mileage. Saving it with no project is refused.
+- [ ] Column reads "Emp. reimb." plus a "Bill client" column (Expenses and Approvals).
+- [ ] Approvals > Expenses and mileage tab: "Bill client" Yes/No next to each item; Approve saves the choice. Items with no project show "no project".
+- [ ] Approvals has two tabs, Expenses and mileage / Time, with counts. Time holds time off, timesheets, sent back, approved time off, approved weeks.
+- [ ] Make an employee non-exempt (Clock) in Staff: the Attendance tab appears without refreshing.
+- [ ] Settings > Payroll and leave: separate Vacation and Sick year-end rules, limit and maximum balance. Sick: Carry over all + maximum balance.
+- [ ] Vacation = Pay out: Reports > Leave payout lists unused hours per employee. Mark paid, Undo, Export CSV. Marking is refused until December of that year.
+- [ ] Time page balance line says unused vacation hours are paid out at year end.
