@@ -1285,16 +1285,27 @@ def test_leave_carryover_cap_and_pay_period_accrual(env):
     s = adm.get("/api/settings/leave-defaults").get_json(); assert s["mode"] == "PayPeriod" and s["carry"] == "None"
 
 
-def test_expense_cannot_be_approved_by_its_own_author_unless_owner(env):
+def test_expense_approval_roles_self_block_reopen_and_timeoff_revoke(env):
     adm, cid = setup(env)
-    fin, fg = make_user(env, adm, "fin1", "Financial / Accounting")
-    assert fin.post("/api/expenses/999/review").status_code == 403                        # as shipped, only Administrator reviews expenses
-    import sqlite3; c = sqlite3.connect(env.data / "crc.db")                               # give Finance review rights (a second reviewer)
-    c.execute("""INSERT OR REPLACE INTO RolePermissions(RoleID,PermissionID,Allowed) SELECT r.RoleID,p.PermissionID,1 FROM Roles r,Permissions p WHERE r.RoleName='Financial / Accounting' AND p.PermissionCode IN ('Expenses.Admin','Expenses.View')"""); c.commit(); c.close()
+    fin, fg = make_user(env, adm, "fin1", "Financial / Accounting"); mg, mgg = make_user(env, adm, "mgr1", "Management / Principal"); eng, eg = make_user(env, adm, "eng1", "Engineer")
     me = adm.get("/api/me").get_json()["employeeId"]
+    assert eng.post("/api/expenses/999/review").status_code == 403                        # staff cannot approve
+    assert mg.post("/api/expenses/999/review").status_code == 404                         # managers and finance can (item does not exist)
     x = adm.post("/api/expenses", {"ExpenseDate": "2026-12-20", "Amount": 10, "Category": "Meals"}).get_json()["ExpenseID"]
-    assert adm.post(f"/api/expenses/{x}/review").status_code == 403                    # another reviewer exists
-    assert fin.post(f"/api/expenses/{x}/review").status_code == 200                    # someone else can
+    assert adm.post(f"/api/expenses/{x}/review").status_code == 403                       # others can review, so not your own
+    assert fin.post(f"/api/expenses/{x}/review").status_code == 200
+    assert mg.post(f"/api/expenses/{x}/unreview").status_code == 200                      # reopened before export
+    assert adm.put(f"/api/expenses/{x}", {"Amount": 12}).status_code == 200
     y = adm.post("/api/expenses", {"ExpenseDate": "2026-12-20", "Amount": 11, "Category": "Meals"}).get_json()["ExpenseID"]
     assert adm.post(f"/api/employees/{me}/self-approve", {"value": True}).status_code == 200
-    assert adm.post(f"/api/expenses/{y}/review").status_code == 200                    # owner flag
+    assert adm.post(f"/api/expenses/{y}/review").status_code == 200                       # owner flag
+    assert eng.get("/api/expenses").get_json() == []                                      # staff see only their own
+    # approved time off can be cancelled by an approver with a reason
+    t = eng.post("/api/timeoff", {"LeaveType": "Vacation", "StartDate": "2027-03-01", "EndDate": "2027-03-01", "HoursPerDay": 8}).get_json()
+    tid = t.get("TimeOffID") or t.get("id")
+    assert mg.post(f"/api/timeoff/{tid}/decision", {"decision": "Approved"}).status_code == 200
+    assert mg.post(f"/api/timeoff/{tid}/revoke", {}).status_code == 400
+    assert eng.post(f"/api/timeoff/{tid}/revoke", {"reason": "x"}).status_code == 403
+    assert mg.post(f"/api/timeoff/{tid}/revoke", {"reason": "client moved the meeting"}).status_code == 200
+    assert [o for o in eng.get("/api/timeoff").get_json() if o["TimeOffID"] == tid][0]["Status"] == "Cancelled"
+    assert eng.get("/api/leave-balance?year=2027").get_json()["vacation"]["used"] == 0

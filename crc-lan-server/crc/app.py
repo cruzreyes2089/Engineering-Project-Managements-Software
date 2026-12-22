@@ -1194,6 +1194,19 @@ def create_app(data_dir, today=None):
             audit(d["decision"], "TimeOff", oid)
         return jsonify(ok=True)
 
+    @app.post("/api/timeoff/<int:oid>/revoke")
+    @need("TimeApproval.Edit")
+    def to_revoke(oid):
+        why = (body().get("reason") or "").strip()
+        if not why: raise ApiError(400, "A reason is required.")
+        with Tx():
+            o = conn().execute("SELECT EmployeeID,Status,EndDate FROM TimeOff WHERE TimeOffID=?", (oid,)).fetchone()
+            if not o: raise ApiError(404, "Not found.")
+            if o["EmployeeID"] == g.user["emp"] and not may_self_approve(): raise ApiError(403, "You cannot cancel your own approved time off. Ask another approver.")
+            if o["Status"] != "Approved" or o["EndDate"] < business_today().isoformat(): raise ApiError(409, "Only approved time off that has not ended can be cancelled.")
+            conn().execute("UPDATE TimeOff SET Status='Cancelled',DecisionNote=? WHERE TimeOffID=?", (f"Cancelled by manager: {why}", oid)); audit("Revoke", "TimeOff", oid, why)
+        return jsonify(ok=True)
+
     @app.post("/api/timeoff/<int:oid>/cancel")
     @need("TimeEntries.Edit")
     def to_cancel(oid):
@@ -1598,11 +1611,11 @@ def create_app(data_dir, today=None):
 
     # ---------- expenses ----------
     @app.post("/api/expenses/<int:eid>/review")
-    @need("Expenses.Admin")
+    @need("Expenses.Approve")
     def expense_review(eid):
         with Tx():
             x = conn().execute("SELECT EmployeeID FROM Expenses WHERE ExpenseID=?", (eid,)).fetchone()
-            if x and x["EmployeeID"] == g.user["emp"] and not may_self_approve("Expenses.Admin"): raise ApiError(403, "You cannot approve your own expense. Another reviewer must, or an administrator can mark you as the owner (Staff > Open > Owner: approves own time).")
+            if x and x["EmployeeID"] == g.user["emp"] and not may_self_approve("Expenses.Approve"): raise ApiError(403, "You cannot approve your own expense. Another reviewer must, or an administrator can mark you as the owner (Staff > Open > Owner: approves own time).")
             if not conn().execute("UPDATE Expenses SET FinancialReviewed=1,FinancialReviewedByUserID=?,FinancialReviewDate=? WHERE ExpenseID=?", (g.user["id"], utcnow()[:10], eid)).rowcount:
                 raise ApiError(404, "Not found.")
             audit("Review", "Expenses", eid, "reviewed")
@@ -1672,7 +1685,7 @@ def create_app(data_dir, today=None):
         return jsonify(ok=True)
 
     @app.post("/api/expenses/<int:eid>/unreview")
-    @need("Expenses.Admin")
+    @need("Expenses.Approve")
     def expense_unreview(eid):
         with Tx():
             x = conn().execute("SELECT ExportBatchID FROM Expenses WHERE ExpenseID=?", (eid,)).fetchone()
@@ -1685,7 +1698,7 @@ def create_app(data_dir, today=None):
     @need("Expenses.View")
     def expenses():
         u = g.user; sel = "SELECT x.*,p.ProjectNo,(SELECT LastName||', '||FirstName FROM Employees e WHERE e.EmployeeID=x.EmployeeID) Employee FROM Expenses x LEFT JOIN Projects p ON p.ProjectID=x.ProjectID"
-        if "Expenses.Admin" in u["perms"]: rows = conn().execute(sel + " ORDER BY ExpenseDate DESC LIMIT 1000").fetchall()
+        if {"Expenses.Admin", "Expenses.Approve"} & u["perms"]: rows = conn().execute(sel + " ORDER BY ExpenseDate DESC LIMIT 1000").fetchall()
         else: rows = conn().execute(sel + " WHERE x.EmployeeID=? ORDER BY ExpenseDate DESC LIMIT 1000", (u["emp"],)).fetchall()
         return jsonify([dict(r) for r in rows])
 
@@ -2158,7 +2171,7 @@ def create_app(data_dir, today=None):
         if {"Expenses.Admin", "Reports.EmployeeTime"} <= u["perms"]:
             fs = finance_status(last_period_day())
             out["financeToExport"] = {"periodStart": fs["periodStart"], "periodEnd": fs["periodEnd"], "payrollDone": bool(fs["payrollExported"]), "blockers": len(fs["payrollBlockers"]), "expenses": fs["expensesReady"], "total": fs["expensesReadyTotal"]}
-        if "Expenses.Admin" in u["perms"]: out["expensesToReview"] = c.execute("SELECT COUNT(*) FROM Expenses WHERE COALESCE(FinancialReviewed,0)=0").fetchone()[0]
+        if "Expenses.Approve" in u["perms"]: out["expensesToReview"] = c.execute("SELECT COUNT(*) FROM Expenses WHERE COALESCE(FinancialReviewed,0)=0").fetchone()[0]
         if "Users.Admin" in u["perms"]: out["backupWarning"] = backups.stale(c, app.config["DATA_DIR"])
         out["myPendingHours"] = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND ApprovalStatus='Pending'", (u["emp"],)).fetchone()[0]
         out["licenseAlerts"] = []

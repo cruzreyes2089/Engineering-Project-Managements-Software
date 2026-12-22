@@ -124,6 +124,12 @@ def upgrade(c):
     c.executescript(SERVER_DDL)
     add_missing_columns(c)
     c.executescript(INDEXES)
+    # Expenses.Approve: who may approve (review) expenses; Expenses.Admin keeps edit-for-others. Safe to repeat.
+    c.execute("INSERT INTO Permissions(PermissionCode,Area,ActionName,Description,PermissionGroup) SELECT 'Expenses.Approve','Expenses','Approve','Approve (review) expenses and mileage and reopen them before export','Employee / Self-Service' WHERE NOT EXISTS(SELECT 1 FROM Permissions WHERE PermissionCode='Expenses.Approve')")
+    for rn in ("Administrator", "Management / Principal", "Financial / Accounting"):
+        for code in ("Expenses.Approve", "Expenses.View"):
+            c.execute("""INSERT INTO RolePermissions(RoleID,PermissionID,Allowed) SELECT r.RoleID,p.PermissionID,1 FROM Roles r,Permissions p WHERE r.RoleName=? AND p.PermissionCode=?
+                         AND NOT EXISTS(SELECT 1 FROM RolePermissions x WHERE x.RoleID=r.RoleID AND x.PermissionID=p.PermissionID)""", (rn, code))
     # contacts no longer show a separate Title: keep any old title by using it as the Role (safe to repeat)
     c.execute("UPDATE Contacts SET Role=SUBSTR(TRIM(Title),1,40) WHERE (Role IS NULL OR TRIM(Role)='') AND Title IS NOT NULL AND TRIM(Title)<>''")
     for k, v in (("ProjectVisibility", "All"), ("MileageRate", "0.70"), ("RequireConflict", "1"), ("OvertimeRule", "CA"), ("VacationHoursYear", "80"), ("SickHoursYear", "40")):

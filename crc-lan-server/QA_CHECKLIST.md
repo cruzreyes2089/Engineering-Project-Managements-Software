@@ -293,3 +293,11 @@ Ask two employees to do these on their own while you watch.
 - **Settings > Payroll and leave:** Leave counted (annual, daily, per pay period), Unused hours at year end (expire, limit, all), Carryover limit, Maximum balance. Save, leave the page, return: values stay.
 - **Time page and Approvals:** balance line shows carried-over hours and "at maximum balance" when capped.
 - **Reports > Hours:** weekly group headers; columns Approved, Awaiting approval, Not submitted; "?" = awaiting approval, "d" = not submitted.
+
+## Retest after the expense-approval and time-off build
+- [ ] Menu order: Home, Clients, Proposals, Projects, Time, Attendance (if clock users exist), Expenses, Approvals, Reports, Staff, Settings.
+- [ ] Management / Principal and Financial / Accounting see Approvals and can approve expenses; Engineer cannot.
+- [ ] Your own expense cannot be approved while another approver exists (unless your Owner flag is on).
+- [ ] Approvals > "Approved expenses and mileage": Reopen returns the item to "to review"; refused after export.
+- [ ] Approvals > "Approved time off (not yet ended)": Cancel asks for a reason, marks it Cancelled, balance is restored.
+- [ ] Expenses form label reads "I paid personally: reimburse me".
