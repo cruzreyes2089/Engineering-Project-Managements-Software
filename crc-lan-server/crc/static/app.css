@@ -29,3 +29,12 @@ dialog.ask input{width:100%;box-sizing:border-box;margin:8px 0}
 .card a,#v a{color:#8ec1ff}.card a:visited,#v a:visited{color:#c7a8ff}.card a:hover{color:#fff}
 
 #v a,.card a{color:#e6f1ff!important;text-decoration:underline;font-weight:600}#v a:visited,.card a:visited{color:#e9dcff!important}#v a:hover{color:#fff!important;background:#2f4b73}
+
+.modal{position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.65);overflow:auto;padding:5vh 8vw;display:block}
+.modal>.card{max-width:1100px;margin:0 auto 12px}
+.modal>.mclose{position:sticky;top:0;float:right;z-index:2;margin-bottom:6px}
+body.mopen{overflow:hidden}
+.bdg{display:inline-block;padding:3px 10px;border-radius:12px;font-size:13px;font-weight:600;white-space:nowrap}
+.bg{background:#1f6f43;color:#e6ffee}.ba{background:#8a6414;color:#fff3d6}.bx{background:#4a4f5a;color:#e5e7ec}.bn{background:#2d3a52;color:#dbe6ff}
+.pbtns{display:flex;flex-wrap:wrap;gap:6px}
+dialog.ask label{display:block;margin:8px 0}dialog.ask input{width:100%}

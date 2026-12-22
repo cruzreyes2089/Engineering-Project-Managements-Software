@@ -267,3 +267,14 @@ Ask two employees to do these on their own while you watch.
 - **GO** only if A, B and F are all PASS and no test in C, D or E is a FAIL.
 - Known gaps accepted by the owner: see `GAP_MAP.md`.
 - Signed: ____________   Date: ______
+
+## Retest after the Dec 21 build
+- **Proposals:** T&M hides the estimate box; NTE shows cap + rate; Fixed shows fee only. One search box only.
+- **Projects:** one **Open** button per row; the panel holds all actions and forms open as pop-ups (Esc or Close). Default list hides Completed and Cancelled; use the Show filter. Status badge is large and coloured.
+- **Cancelled project:** Open > Status > pick Active (or Pending Authorization if never authorized) with a reason.
+- **Time (D6):** Staff > owner row > "Owner: approves own time", then approve your own submitted week (recorded in the activity log).
+- **Time (D4 and Staff):** Staff > "Does not record time" on the IT master account. It leaves Time, Reports and Workload.
+- **Approvals:** reopened weeks show under "Sent back to employee" until resubmitted. Time off rows show the balance.
+- **Time (D7):** Time off panel shows vacation/sick left. Settings > "Leave counted" = full year or accrues evenly.
+- **Reports:** Status column per employee; Export CSV warns when anything is not approved.
+- **Attendance (D8):** Correct opens one form; Cancel aborts.

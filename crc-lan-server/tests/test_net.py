@@ -1184,3 +1184,63 @@ def test_revise_issued_proposal(env):
     assert adm.post(f"/api/proposals/{pid}/issue").status_code == 200                           # can be issued again
     assert adm.post(f"/api/proposals/{pid}/accept").status_code in (200, 201)
     assert adm.post(f"/api/proposals/{pid}/revise", {"reason": "late change"}).status_code == 409   # accepted: use a scope change
+
+
+def test_owner_self_approval_none_time_returned_list_and_report_status(env):
+    adm, cid = setup(env)
+    pm, pg = make_user(env, adm, "pmx", "Project Manager"); pm2, _ = make_user(env, adm, "pmy", "Project Manager")
+    pg["EmployeeNo"] = [e for e in adm.get("/api/employees").get_json() if e["EmployeeID"] == pg["EmployeeID"]][0]["EmployeeNo"]
+    cells = {"week": "2026-12-02", "cells": [{"date": "2026-12-02", "ProjectID": None, "Activity": "Structural Calculations", "hours": 4}]}
+    assert pm.put("/api/timesheet", cells).status_code == 200
+    rep = lambda: adm.get("/api/reports/payroll-hours?date=2026-12-02").get_json()["rows"]
+    row = [r for r in rep() if r["EmployeeNo"] == pg["EmployeeNo"]][0]
+    assert row["Final"] is False and "Not submitted" in row["Status"] and row["DraftHours"] == 4
+    assert pm.post("/api/timesheet/submit", {"week": "2026-12-02"}).status_code == 200
+    row = [r for r in rep() if r["EmployeeNo"] == pg["EmployeeNo"]][0]
+    assert "Submitted" in row["Status"]
+    ew = {"week": "2026-12-02", "employee": pg["EmployeeID"], "decision": "Approved"}
+    assert pm.post("/api/timesheet/decision", ew).status_code == 403            # another approver exists, so no self-approval
+    assert pm.post(f"/api/employees/{pg['EmployeeID']}/self-approve", {"value": True}).status_code == 403   # only an administrator can set it
+    assert adm.post(f"/api/employees/{pg['EmployeeID']}/self-approve", {"value": True}).status_code == 200
+    assert pm.post("/api/timesheet/decision", ew).status_code == 200            # owner flag allows it, audited
+    row = [r for r in rep() if r["EmployeeNo"] == pg["EmployeeNo"]][0]
+    assert row["Final"] is True and row["Status"] == "Approved"
+    # reopen shows in the returned list until the employee resubmits
+    assert pm2.post("/api/timesheet/reopen", {"week": "2026-12-02", "employee": pg["EmployeeID"], "notes": "fix hours"}).status_code == 200
+    ret = adm.get("/api/timesheet/returned").get_json()
+    assert len(ret) == 1 and ret[0]["EmployeeID"] == pg["EmployeeID"] and "fix hours" in ret[0]["Notes"]
+    assert pm.post("/api/timesheet/submit", {"week": "2026-12-02"}).status_code == 200
+    assert adm.get("/api/timesheet/returned").get_json() == []
+    # an employee set to not record time disappears from reports and cannot enter time
+    assert adm.post(f"/api/employees/{pg['EmployeeID']}/time-method", {"exempt": True, "method": "None"}).status_code == 200
+    assert [r for r in rep() if r["EmployeeNo"] == pg["EmployeeNo"]] == []
+    assert pm.put("/api/timesheet", cells).status_code == 409
+    _, ng = make_user(env, adm, "nonex", "Engineer")
+    assert adm.post(f"/api/employees/{ng['EmployeeID']}/time-method", {"exempt": False, "method": "Clock"}).status_code == 200
+    assert adm.post(f"/api/employees/{ng['EmployeeID']}/time-method", {"exempt": False, "method": "None"}).status_code == 409   # non-exempt must clock
+
+
+def test_leave_balance_shown_on_pending_request_and_accrual(env):
+    adm, cid = setup(env)
+    eng, eg = make_user(env, adm, "engl", "Engineer"); pm, _ = make_user(env, adm, "pml", "Project Manager")
+    assert adm.post("/api/settings/leave-defaults", {"vacation": 80, "sick": 40}).status_code == 200
+    assert eng.post("/api/timeoff", {"LeaveType": "Vacation", "StartDate": "2026-12-14", "EndDate": "2026-12-15", "HoursPerDay": 8}).status_code in (200, 201)
+    row = [o for o in pm.get("/api/timeoff").get_json() if o["Status"] == "Pending"][0]
+    assert "per year" in row["Balance"] and "64" in row["Balance"]
+    assert adm.post("/api/settings/leave-defaults", {"vacation": 80, "sick": 40, "mode": "Accrual"}).status_code == 200
+    assert adm.get("/api/settings/leave-defaults").get_json()["mode"] == "Accrual"
+    b = eng.get("/api/leave-balance").get_json()["vacation"]
+    assert b["accrual"] is True and b["allotted"] < 80
+
+
+def test_cancelled_project_can_be_reactivated_with_reason(env):
+    adm, cid = setup(env); p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    assert adm.post("/api/projects/1/status", {"status": "Cancelled", "reason": "client left"}).status_code == 200
+    assert adm.post("/api/projects/1/status", {"status": "Pending Authorization"}).status_code == 400          # reason required
+    assert adm.post("/api/projects/1/status", {"status": "Active", "reason": "x"}).status_code == 409           # never authorized
+    assert adm.post("/api/projects/1/status", {"status": "Pending Authorization", "reason": "client came back"}).status_code == 200
+    assert adm.post("/api/projects/1/status", {"status": "Pending Authorization", "reason": "x"}).status_code == 409   # not a free choice otherwise
+    assert adm.upload("26-0001", "Signed Contract", "agreement.pdf").status_code == 201
+    assert adm.post("/api/projects/1/authorize").status_code == 200
+    assert adm.post("/api/projects/1/status", {"status": "Cancelled", "reason": "again"}).status_code == 200
+    assert adm.post("/api/projects/1/status", {"status": "Active", "reason": "restarted"}).status_code == 200

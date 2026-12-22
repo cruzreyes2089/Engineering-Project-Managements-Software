@@ -683,7 +683,7 @@ def create_app(data_dir, today=None):
     @app.get("/api/employees")
     @need("Employees.View", "Users.View", any_=True)
     def employees():
-        cols = "EmployeeID,EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,Status,LicenseType,LicenseNo,LicenseExpiration,TimeMethod,Exempt"
+        cols = "EmployeeID,EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,Status,LicenseType,LicenseNo,LicenseExpiration,TimeMethod,Exempt,SelfApprove"
         if "Employees.Admin" in g.user["perms"]: cols += ",HireDate,BillableRate,CostRate,VacationHoursYear,SickHoursYear"
         return jsonify([dict(r) for r in conn().execute(f"SELECT {cols} FROM Employees ORDER BY LastName")])
 
@@ -825,12 +825,21 @@ def create_app(data_dir, today=None):
     def set_time_method(eid):
         d = body(); exempt = 0 if d.get("exempt") is False or d.get("exempt") == 0 else 1
         method = d.get("method", "Clock" if not exempt else "Report")
-        if method not in ("Report", "Clock"): raise ApiError(400, "method must be Report or Clock.")
+        if method not in ("Report", "Clock", "None"): raise ApiError(400, "method must be Report, Clock or None.")
         if not exempt and method != "Clock": raise ApiError(409, "Non-exempt (overtime-eligible) employees must use Clock in/out.")
         with Tx():
             emp_row(eid)
             conn().execute("UPDATE Employees SET Exempt=?,TimeMethod=? WHERE EmployeeID=?", (exempt, method, eid))
             audit("TimeMethod", "Employees", eid, f"exempt={exempt} method={method}")
+        return jsonify(ok=True)
+
+    @app.post("/api/employees/<int:eid>/self-approve")
+    @need("Employees.Admin")
+    def set_self_approve(eid):
+        v = 1 if body().get("value") else 0
+        with Tx():
+            emp_row(eid)
+            conn().execute("UPDATE Employees SET SelfApprove=? WHERE EmployeeID=?", (v, eid)); audit("SelfApproveFlag", "Employees", eid, f"value={v}")
         return jsonify(ok=True)
 
     def local_date(ts):
@@ -969,6 +978,10 @@ def create_app(data_dir, today=None):
         """Documented exception (also covers the Access SelfApprove permission): allowed only while no OTHER active user holds approval authority. Always audited."""
         p = g.user["perms"]
         if code not in p: return False
+        mine = conn().execute("SELECT SelfApprove FROM Employees WHERE EmployeeID=?", (g.user["emp"],)).fetchone()
+        if mine and mine[0]:
+            audit("SelfApprovalOwner", code, g.user["id"], "owner flag")
+            return True
         others = conn().execute("""SELECT 1 FROM Users u JOIN Roles r ON r.RoleName=u.Role JOIN RolePermissions rp ON rp.RoleID=r.RoleID JOIN Permissions pm ON pm.PermissionID=rp.PermissionID
             WHERE u.IsActive=1 AND u.UserID<>? AND pm.PermissionCode=? AND rp.Allowed<>0 LIMIT 1""", (g.user["id"], code)).fetchone()
         if others: return False
@@ -1003,6 +1016,7 @@ def create_app(data_dir, today=None):
     @need("TimeEntries.Edit")
     def ts_put():
         d = body(); mon, sun = week_bounds(d.get("week")); emp = target_emp(d)
+        if emp_row(emp)["TimeMethod"] == "None": raise ApiError(409, "This employee is set to not record time.")
         cells = d.get("cells")
         if not isinstance(cells, list) or len(cells) > 400: raise ApiError(400, "cells must be a list (max 400).")
         with Tx():
@@ -1090,6 +1104,15 @@ def create_app(data_dir, today=None):
             audit(dec + "Week", "TimeEntries", emp, mon.isoformat())
         return jsonify(ok=True)
 
+    @app.get("/api/timesheet/returned")
+    @need("TimeApproval.Edit")
+    def ts_returned():
+        rows = conn().execute("""SELECT w.WeekStart,w.EmployeeID,e.LastName||', '||e.FirstName Employee,w.DecidedAt,w.Notes,
+            (SELECT SUM(Hours) FROM TimeEntries t WHERE t.EmployeeID=w.EmployeeID AND t.WorkDate BETWEEN w.WeekStart AND date(w.WeekStart,'+6 day') AND t.ApprovalStatus IN ('Draft','Pending')) Hours
+            FROM WeekReviews w JOIN Employees e ON e.EmployeeID=w.EmployeeID WHERE w.Status='Returned' AND w.WeekStart>=date(?, '-56 day')
+            ORDER BY w.WeekStart DESC,e.LastName""", (business_today().isoformat(),)).fetchall()
+        return jsonify([dict(r) for r in rows])
+
     @app.get("/api/timesheet/approved")
     @need("TimeApproval.Edit")
     def ts_approved():
@@ -1127,7 +1150,12 @@ def create_app(data_dir, today=None):
         u = g.user; q = "SELECT o.*,e.LastName||', '||e.FirstName Employee FROM TimeOff o JOIN Employees e ON e.EmployeeID=o.EmployeeID"
         if "TimeApproval.Edit" in u["perms"]: rows = conn().execute(q + " ORDER BY o.StartDate DESC LIMIT 500").fetchall()
         else: rows = conn().execute(q + " WHERE o.EmployeeID=? ORDER BY o.StartDate DESC", (u["emp"],)).fetchall()
-        return jsonify([dict(r) for r in rows])
+        out = [dict(r) for r in rows]; cache = {}
+        for r in out:
+            if r["Status"] == "Pending" and r["LeaveType"] in ("Vacation", "Sick"):
+                b = cache.setdefault(r["EmployeeID"], leave_balance(r["EmployeeID"]))[r["LeaveType"].lower()]
+                r["Balance"] = f"{b['allotted']:g} h {'accrued so far' if b.get('accrual') else 'per year'}, {b['used']:g} used, {b['remaining']:g} left after pending requests"
+        return jsonify(out)
 
     @app.post("/api/timeoff")
     @need("TimeEntries.Edit")
@@ -1277,7 +1305,7 @@ def create_app(data_dir, today=None):
         _, un = mgr.link(inv, nos); return jsonify(invoices=un)
 
     # ---------- edit / status ----------
-    PROJECT_STATUSES = ("Active", "On Hold", "Completed", "Closed", "Cancelled")
+    PROJECT_STATUSES = ("Pending Authorization", "Active", "On Hold", "Completed", "Closed", "Cancelled")
 
     @app.put("/api/projects/<int:pj>")
     @need("Projects.Edit")
@@ -1309,7 +1337,12 @@ def create_app(data_dir, today=None):
         if st == "Cancelled" and not reason: raise ApiError(400, "A reason is required to cancel a project.")
         with Tx():
             p = visible_project(pj)
-            if not p["WorkAuthorized"] and st != "Cancelled": raise ApiError(409, "Authorize the project first (an unauthorized project can only be cancelled).")
+            was_cancelled = p["Status"] == "Cancelled"
+            if was_cancelled and st != "Cancelled" and not reason: raise ApiError(400, "A reason is required to reactivate a cancelled project.")
+            if not p["WorkAuthorized"] and st not in ("Cancelled",) and not (st == "Pending Authorization" and was_cancelled):
+                raise ApiError(409, "Authorize the project first (an unauthorized project can only be cancelled).")
+            if st == "Pending Authorization" and p["WorkAuthorized"]: raise ApiError(409, "An authorized project goes back to Active, not Pending Authorization.")
+            if was_cancelled and p["WorkAuthorized"] and st == "Cancelled": raise ApiError(409, "Already cancelled.")
             conn().execute("UPDATE Projects SET Status=?,CloseDate=?,CancelReason=? WHERE ProjectID=?", (st, business_today().isoformat() if st in ("Completed", "Closed", "Cancelled") else None, reason if st == "Cancelled" else None, pj))
             audit("Status", "Projects", pj, f"{p['Status']} -> {st}" + (f": {reason}" if reason else ""))
         return jsonify(ok=True)
@@ -1454,6 +1487,10 @@ def create_app(data_dir, today=None):
         out = {"year": year}
         for key, col, st in (("vacation", "v", "VacationHoursYear"), ("sick", "s", "SickHoursYear")):
             allot = row[col] if row and row[col] is not None else default(st)
+            accr = False
+            mode = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='LeaveMode'").fetchone()
+            if mode and mode[0] == "Accrual" and year == business_today().year:
+                accr = True; allot = round(allot * ((business_today() - y0).days + 1) / ((y1 - y0).days + 1), 2)
             used = pend = 0.0
             for o in conn().execute("SELECT StartDate,EndDate,HoursPerDay,Status FROM TimeOff WHERE EmployeeID=? AND LeaveType=? AND Status IN ('Approved','Pending') AND StartDate<=? AND EndDate>=?",
                                     (emp, key.capitalize(), y1.isoformat(), y0.isoformat())):
@@ -1461,7 +1498,7 @@ def create_app(data_dir, today=None):
                 hrs = sum(o["HoursPerDay"] for i in range((e_ - s_).days + 1) if (s_ + timedelta(days=i)).weekday() < 5)
                 if o["Status"] == "Approved": used += hrs
                 else: pend += hrs
-            out[key] = {"allotted": allot, "used": used, "pending": pend, "remaining": allot - used - pend}
+            out[key] = {"allotted": allot, "used": used, "pending": pend, "remaining": round(allot - used - pend, 2), "accrual": accr}
         return out
 
     @app.get("/api/leave-balance")
@@ -1474,7 +1511,8 @@ def create_app(data_dir, today=None):
     @need("Employees.View")
     def leave_defaults_get():
         r = lambda k: float(conn().execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (k,)).fetchone()[0])
-        return jsonify(vacation=r("VacationHoursYear"), sick=r("SickHoursYear"))
+        m = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='LeaveMode'").fetchone()
+        return jsonify(vacation=r("VacationHoursYear"), sick=r("SickHoursYear"), mode=(m[0] if m else "Annual"))
 
     @app.post("/api/settings/leave-defaults")
     @need("Users.Admin")
@@ -1483,7 +1521,8 @@ def create_app(data_dir, today=None):
         try: v, s = float(d["vacation"]), float(d["sick"]); assert v >= 0 and s >= 0
         except (KeyError, ValueError, TypeError, AssertionError): raise ApiError(400, "Give vacation and sick hours per year (0 or more).")
         with Tx():
-            for k, x in (("VacationHoursYear", v), ("SickHoursYear", s)):
+            mode = d.get("mode") if d.get("mode") in ("Annual", "Accrual") else "Annual"
+            for k, x in (("VacationHoursYear", v), ("SickHoursYear", s), ("LeaveMode", mode)):
                 conn().execute("INSERT INTO Settings VALUES(?,?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (k, str(x)))
             audit("Setting", "Settings", "LeaveDefaults", f"vacation={v} sick={s}")
         return jsonify(ok=True)
@@ -1710,7 +1749,7 @@ def create_app(data_dir, today=None):
         today = business_today(); mon = today - timedelta(days=today.weekday())
         weeks = [(mon - timedelta(days=7 * i)).isoformat() for i in range(3, -1, -1)]
         out = []
-        for e in conn().execute("SELECT EmployeeID,FirstName,LastName FROM Employees WHERE Status='Active' ORDER BY LastName"):
+        for e in conn().execute("SELECT EmployeeID,FirstName,LastName FROM Employees WHERE Status='Active' AND COALESCE(TimeMethod,'Report')<>'None' ORDER BY LastName"):
             row = {"Employee": f"{e['LastName']}, {e['FirstName']}", "OpenProjects": conn().execute(
                 "SELECT COUNT(*) FROM ProjectAssignments WHERE EmployeeID=? AND AssignmentEnd IS NULL", (e["EmployeeID"],)).fetchone()[0]}
             for w in weeks:
@@ -1926,25 +1965,26 @@ def create_app(data_dir, today=None):
         s, e = pay_period(day)
         days = [(s + timedelta(days=i)).isoformat() for i in range(14)]
         out = []; rule = overtime_rule()
-        for emp in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,TimeMethod,Exempt FROM Employees WHERE Status='Active' ORDER BY LastName"):
-            per = {d: {"approved": 0.0, "pending": 0.0, "leave": 0.0} for d in days}
+        for emp in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,TimeMethod,Exempt FROM Employees WHERE Status='Active' AND COALESCE(TimeMethod,'Report')<>'None' ORDER BY LastName"):
+            per = {d: {"approved": 0.0, "pending": 0.0, "draft": 0.0, "leave": 0.0} for d in days}
             for t in conn().execute("SELECT WorkDate,Hours,ApprovalStatus FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus IN ('Approved','Pending','Draft')", (emp["EmployeeID"], days[0], days[-1])):
-                per[t["WorkDate"]]["approved" if t["ApprovalStatus"] == "Approved" else "pending"] += t["Hours"]
+                per[t["WorkDate"]]["approved" if t["ApprovalStatus"] == "Approved" else "pending" if t["ApprovalStatus"] == "Pending" else "draft"] += t["Hours"]
             lv = {"Vacation": 0.0, "Sick": 0.0, "Unpaid": 0.0}; unresolved_leave = 0
             for o in conn().execute("SELECT * FROM TimeOff WHERE EmployeeID=? AND Status IN ('Approved','Pending') AND StartDate<=? AND EndDate>=?", (emp["EmployeeID"], days[-1], days[0])):
                 if o["Status"] == "Pending": unresolved_leave += 1; continue
                 for d in days:
                     if o["StartDate"] <= d <= o["EndDate"] and date.fromisoformat(d).weekday() < 5: per[d]["leave"] += o["HoursPerDay"]; lv[o["LeaveType"]] += o["HoursPerDay"]
-            ap = sum(v["approved"] for v in per.values()); pe = sum(v["pending"] for v in per.values())
+            ap = sum(v["approved"] for v in per.values()); pe = sum(v["pending"] for v in per.values()); dr = sum(v["draft"] for v in per.values())
             flags = punch_flags(emp["EmployeeID"], days, per) if emp["TimeMethod"] == "Clock" else []
-            if ap or pe or any(lv.values()) or unresolved_leave or flags:
+            if ap or pe or dr or any(lv.values()) or unresolved_leave or flags:
                 reg, o15, d20 = ap, 0.0, 0.0
                 if not emp["Exempt"] and rule != "None":
                     reg = o15 = d20 = 0.0
                     for wk in (days[:7], days[7:]):
                         r_, o_, d_ = split_week([per[x]["approved"] for x in wk], rule); reg += r_; o15 += o_; d20 += d_
-                out.append({"EmployeeNo": emp["EmployeeNo"], "Employee": emp["Name"], "days": per, "ApprovedHours": ap, "PendingHours": pe, "Vacation": lv["Vacation"], "Sick": lv["Sick"], "Unpaid": lv["Unpaid"],
-                            "Exempt": bool(emp["Exempt"]), "Regular": round(reg, 2), "OT15": round(o15, 2), "DT20": round(d20, 2), "Flags": flags, "Final": pe == 0 and unresolved_leave == 0 and not flags})
+                out.append({"EmployeeNo": emp["EmployeeNo"], "Employee": emp["Name"], "days": per, "ApprovedHours": ap, "PendingHours": pe, "DraftHours": dr, "Vacation": lv["Vacation"], "Sick": lv["Sick"], "Unpaid": lv["Unpaid"],
+                            "Exempt": bool(emp["Exempt"]), "Regular": round(reg, 2), "OT15": round(o15, 2), "DT20": round(d20, 2), "Flags": flags, "Final": pe == 0 and dr == 0 and unresolved_leave == 0 and not flags,
+                            "Status": "; ".join(x for x in ["Submitted, awaiting approval" if pe else "", "Not submitted (draft)" if dr else "", "Time off not decided" if unresolved_leave else "", "Clock issue" if flags else ""] if x) or "Approved"})
         return dict(start=s.isoformat(), end=e.isoformat(), days=days, rows=out, overtimeRule=rule,
                        note="Hours report only. Not payroll; verify against your payroll provider. Overtime (non-exempt only) is computed from approved hours per 7-day workweek starting on the pay-period start day.")
 
@@ -2055,7 +2095,7 @@ def create_app(data_dir, today=None):
               WHERE t.AssignedEmployeeID=? AND t.Status='Open' ORDER BY COALESCE(t.DueDate,'9999'),t.TaskID LIMIT 30""", (u["emp"],))]
         out["leave"] = leave_balance(u["emp"])
         today_ = business_today(); lm = today_ - timedelta(days=today_.weekday() + 7); ls = lm + timedelta(days=6); lf = lm + timedelta(days=4)
-        missing = [dict(r) for r in c.execute("""SELECT e.EmployeeID,e.LastName||', '||e.FirstName Name FROM Employees e WHERE e.Status='Active' AND (e.HireDate IS NULL OR e.HireDate<=?)
+        missing = [dict(r) for r in c.execute("""SELECT e.EmployeeID,e.LastName||', '||e.FirstName Name FROM Employees e WHERE e.Status='Active' AND COALESCE(e.TimeMethod,'Report')<>'None' AND (e.HireDate IS NULL OR e.HireDate<=?)
               AND (e.Exempt=0 OR e.TimeMethod='Clock' OR EXISTS(SELECT 1 FROM TimeEntries t WHERE t.EmployeeID=e.EmployeeID AND t.WorkDate BETWEEN date(?, '-56 day') AND ?))
               AND NOT EXISTS(SELECT 1 FROM TimeEntries t WHERE t.EmployeeID=e.EmployeeID AND t.WorkDate BETWEEN ? AND ? AND t.ApprovalStatus IN ('Pending','Approved'))
               AND NOT EXISTS(SELECT 1 FROM TimeOff o WHERE o.EmployeeID=e.EmployeeID AND o.Status='Approved' AND o.StartDate<=? AND o.EndDate>=?)
