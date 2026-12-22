@@ -1269,20 +1269,23 @@ def test_leave_carryover_cap_and_pay_period_accrual(env):
     adm, cid = setup(env)
     eng, eg = make_user(env, adm, "engc", "Engineer")
     yr = int(adm.get("/api/me").get_json()["businessDate"][:4])
-    set_ = lambda **k: adm.post("/api/settings/leave-defaults", {"vacation": 80, "sick": 40, **k}).status_code
+    set_ = lambda **k: adm.post("/api/settings/leave-defaults", {"vacation": 80, "sick": 40, "vcarry": "Payout", **k}).status_code
     assert set_() == 200
     pt = eng.post("/api/timeoff", {"LeaveType": "Vacation", "StartDate": f"{yr-1}-03-03", "EndDate": f"{yr-1}-03-03", "HoursPerDay": 8})
     assert pt.status_code in (200, 201), pt.get_json()
     tid = pt.get_json().get("TimeOffID") or pt.get_json().get("id")
     assert adm.post(f"/api/timeoff/{tid}/decision", {"decision": "Approved"}).status_code == 200
     bal = lambda: eng.get(f"/api/leave-balance?year={yr}").get_json()["vacation"]
-    assert bal()["carry"] == 0 and bal()["remaining"] == 80                                  # default: unused hours expire
-    assert set_(carry="All") == 200 and bal()["carry"] == 72 and bal()["remaining"] == 152     # 80 - 8 used last year carried
-    assert set_(carry="Limit", carryLimit=40) == 200 and bal()["carry"] == 40 and bal()["remaining"] == 120
-    assert set_(carry="Limit") == 400                                                            # a limit is required
-    assert set_(carry="All", maxBalance=100) == 200 and bal()["remaining"] == 100 and bal()["capped"] is True
-    assert set_(carry="None", mode="PayPeriod") == 200 and 0 <= bal()["allotted"] <= 80 and bal()["accrual"] is True
-    s = adm.get("/api/settings/leave-defaults").get_json(); assert s["mode"] == "PayPeriod" and s["carry"] == "None"
+    assert bal()["carry"] == 0 and bal()["remaining"] == 80                                  # paid out at year end, nothing carries
+    assert set_(vcarry="All") == 200 and bal()["carry"] == 72 and bal()["remaining"] == 152     # 80 - 8 used last year carried
+    assert set_(vcarry="Limit", vlimit=40) == 200 and bal()["carry"] == 40 and bal()["remaining"] == 120
+    assert set_(vcarry="Limit") == 400                                                           # a limit is required
+    assert set_(vcarry="None") == 400                                                            # California does not allow vacation to expire
+    assert set_(vcarry="") == 400
+    assert set_(vcarry="All", vmax=100) == 200 and bal()["remaining"] == 100 and bal()["capped"] is True
+    assert set_(vcarry="All", mode="PayPeriod") == 200 and 0 <= bal()["allotted"] <= 80 and bal()["accrual"] is True
+    s = adm.get("/api/settings/leave-defaults").get_json(); assert s["mode"] == "PayPeriod" and s["vcarry"] == "All" and s["scarry"] == "None"
+    assert eng.get(f"/api/leave-balance?year={yr}").get_json()["sick"]["carry"] == 0              # sick expires unless set to carry
 
 
 def test_expense_approval_roles_self_block_reopen_and_timeoff_revoke(env):
@@ -1327,6 +1330,9 @@ def test_expense_billable_needs_project_and_approver_can_change_it(env):
     assert mg.post(f"/api/expenses/{z}/review", {"billable": True}).status_code == 400        # no project to charge
     m = adm.post("/api/mileage", {"ExpenseDate": TD, "Miles": 5, "Billable": True})
     assert m.status_code == 400
+    # an employee cannot decide billing: the flag is ignored
+    e = eng.post("/api/expenses", {**base, "Billable": True}); assert e.status_code == 201
+    assert [r for r in adm.get("/api/expenses").get_json() if r["ExpenseID"] == e.get_json()["ExpenseID"]][0]["Billable"] == 0
 
 
 def test_vacation_payout_report_mark_undo_and_sick_cap(env):

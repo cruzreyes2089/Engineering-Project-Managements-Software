@@ -1506,7 +1506,7 @@ def create_app(data_dir, today=None):
         mode = setting("LeaveMode", "Annual")
         def pol(key):          # (year-end rule, carryover limit, maximum balance) for vacation or sick; older single settings are the fallback
             p = "Vac" if key == "vacation" else "Sick"
-            return (setting(p + "CarryMode", setting("LeaveCarryMode", "None")), float(setting(p + "CarryLimit", setting("LeaveCarryLimit", 0)) or 0),
+            return (setting(p + "CarryMode", setting("LeaveCarryMode", "All" if p == "Vac" else "None")), float(setting(p + "CarryLimit", setting("LeaveCarryLimit", 0)) or 0),
                     float(setting(p + "MaxBalance", setting("LeaveMaxBalance", 0)) or 0))
         f = conn().execute("""SELECT MIN(y) FROM (SELECT MIN(CAST(substr(StartDate,1,4) AS INTEGER)) y FROM TimeOff WHERE EmployeeID=?
               UNION ALL SELECT MIN(CAST(substr(WorkDate,1,4) AS INTEGER)) FROM TimeEntries WHERE EmployeeID=?)""", (emp, emp)).fetchone()
@@ -1562,7 +1562,7 @@ def create_app(data_dir, today=None):
         r = lambda k: float(conn().execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (k,)).fetchone()[0])
         return jsonify(vacation=r("VacationHoursYear"), sick=r("SickHoursYear"), mode=setting("LeaveMode", "Annual"), carry=setting("LeaveCarryMode", "None"),
                        carryLimit=float(setting("LeaveCarryLimit", 0) or 0), maxBalance=float(setting("LeaveMaxBalance", 0) or 0),
-                       vcarry=setting("VacCarryMode", setting("LeaveCarryMode", "None")), vlimit=float(setting("VacCarryLimit", setting("LeaveCarryLimit", 0)) or 0), vmax=float(setting("VacMaxBalance", setting("LeaveMaxBalance", 0)) or 0),
+                       vcarry=setting("VacCarryMode", setting("LeaveCarryMode", "All")), vlimit=float(setting("VacCarryLimit", setting("LeaveCarryLimit", 0)) or 0), vmax=float(setting("VacMaxBalance", setting("LeaveMaxBalance", 0)) or 0),
                        scarry=setting("SickCarryMode", setting("LeaveCarryMode", "None")), slimit=float(setting("SickCarryLimit", setting("LeaveCarryLimit", 0)) or 0), smax=float(setting("SickMaxBalance", setting("LeaveMaxBalance", 0)) or 0))
 
     @app.post("/api/settings/leave-defaults")
@@ -1575,7 +1575,9 @@ def create_app(data_dir, today=None):
             mode = d.get("mode") if d.get("mode") in ("Annual", "Accrual", "PayPeriod") else "Annual"
             items = [("VacationHoursYear", v), ("SickHoursYear", s), ("LeaveMode", mode)]
             for pre, nm, ok in (("v", "Vac", ("None", "Limit", "All", "Payout")), ("s", "Sick", ("None", "Limit", "All"))):
-                carry = d.get(pre + "carry", d.get("carry")); carry = carry if carry in ok else "None"
+                carry = d.get(pre + "carry", d.get("carry"))
+                if pre == "v" and (pre + "carry") in d and carry not in ok[1:]: raise ApiError(400, "Choose what happens to unused vacation at year end. California does not allow earned vacation to expire.")
+                carry = carry if carry in ok else "None"
                 try: cl = max(0.0, float(d.get(pre + "limit", d.get("carryLimit")) or 0)); mb = max(0.0, float(d.get(pre + "max", d.get("maxBalance")) or 0))
                 except (TypeError, ValueError): raise ApiError(400, "Carryover limit and maximum balance must be numbers (hours).")
                 if carry == "Limit" and cl <= 0: raise ApiError(400, f"{nm.replace('Vac', 'Vacation')}: enter the carryover limit in hours, or choose another year-end rule.")
@@ -1703,6 +1705,7 @@ def create_app(data_dir, today=None):
     @need("Expenses.Edit")
     def expense_edit(eid):
         d = body()
+        if "Expenses.Approve" not in g.user["perms"]: d.pop("Billable", None)
         with Tx():
             x = own_open_expense(eid)
             sets, vals, ch = [], [], []
@@ -1789,6 +1792,7 @@ def create_app(data_dir, today=None):
         with Tx() as tx:
             if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
             if d.get("ProjectID"): visible_project(d["ProjectID"], d["ExpenseDate"])
+            if "Expenses.Approve" not in g.user["perms"]: d.pop("Billable", None)          # only approvers decide what is charged to a client
             if d.get("Billable") and not d.get("ProjectID"): raise ApiError(400, "Pick a project to charge this to a client.")
             cur = conn().execute("""INSERT INTO Expenses(ProjectID,EmployeeID,ExpenseDate,Category,Vendor,Amount,Reimbursable,Billable,Description,FinancialReviewed,CreatedByUserID)
                VALUES(?,?,?,?,?,?,?,?,?,0,?)""", (d.get("ProjectID"), emp, d["ExpenseDate"], d["Category"], d.get("Vendor"), amt,
@@ -1825,6 +1829,7 @@ def create_app(data_dir, today=None):
         with Tx() as tx:
             if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
             if d.get("ProjectID"): visible_project(d["ProjectID"], d["ExpenseDate"])
+            if "Expenses.Approve" not in g.user["perms"]: d.pop("Billable", None)
             if d.get("Billable") and not d.get("ProjectID"): raise ApiError(400, "Pick a project to charge this to a client.")
             rate = mileage_rate(); amt = round(miles * rate, 2)
             cur = conn().execute("""INSERT INTO Expenses(ProjectID,EmployeeID,ExpenseDate,Category,Amount,Reimbursable,Billable,Description,FinancialReviewed,CreatedByUserID,Miles)

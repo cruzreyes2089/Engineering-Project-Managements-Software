@@ -312,3 +312,8 @@ Ask two employees to do these on their own while you watch.
 - [ ] Settings > Payroll and leave: separate Vacation and Sick year-end rules, limit and maximum balance. Sick: Carry over all + maximum balance.
 - [ ] Vacation = Pay out: Reports > Leave payout lists unused hours per employee. Mark paid, Undo, Export CSV. Marking is refused until December of that year.
 - [ ] Time page balance line says unused vacation hours are paid out at year end.
+
+## Retest after the billable-by-approver build
+- [ ] Engineer: the expense and mileage forms have no "Charge to client" box. Bill client shows "-" until the item is approved.
+- [ ] Approver (Management, Financial, Administrator) sets Bill client at approval; the Finance export shows it.
+- [ ] Settings > Vacation year end has no Expire option. If the old setting was Expire, the box asks you to choose a rule; saving without one is refused.
