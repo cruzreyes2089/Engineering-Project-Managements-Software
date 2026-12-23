@@ -33,6 +33,9 @@ jobs:
         run: |
           $env:CRC_HOME = "$env:RUNNER_TEMP\crc-smoke"
           & dist\crc-server\crc-server.exe security-check --data "$env:RUNNER_TEMP\x" 2>&1 | Out-String | Write-Host
+      - name: Test the installer (install, update, go back, broken update)
+        shell: pwsh
+        run: ./tests/test-installer.ps1 -Program dist\crc-server
       - uses: actions/upload-artifact@v4
         with:
           name: CRC-Practice-Manager-Windows

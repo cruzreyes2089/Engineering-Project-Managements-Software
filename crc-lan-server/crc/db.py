@@ -21,7 +21,7 @@ EXTRA_COLUMNS = {
     "Expenses": ["CreatedByUserID INTEGER", "Miles REAL", "ExportBatchID INTEGER"],
     "ExportBatches": ["UndoneAt TEXT", "UndoneBy TEXT", "UndoReason TEXT", "PayrollSnap INTEGER"],
     "Users": ["LastLoginAt TEXT"],
-    "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1", "VacationHoursYear REAL", "SickHoursYear REAL", "SelfApprove INTEGER DEFAULT 0", "ClockSince TEXT"],
+    "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1", "VacationHoursYear REAL", "SickHoursYear REAL", "SelfApprove INTEGER DEFAULT 0", "ClockSince TEXT", "EndDate TEXT"],
     "ProjectDocuments": ["EngagementNo TEXT", "StorageArea TEXT", "Sha256 TEXT", "Subfolder TEXT", "AddedByUserID INTEGER", "ChangeOrderID INTEGER"],
 }
 SERVER_DDL = """

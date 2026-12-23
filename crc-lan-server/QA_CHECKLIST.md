@@ -373,3 +373,9 @@ Ask two employees to do these on their own while you watch.
 - [ ] Staff login: the Projects tab has no Fee column.
 - [ ] Reports > Finance export > **1. Manager setup files** downloads a ZIP.
 - [ ] Clients with only one client in the list: the contacts pop-up does not open by itself.
+
+## Retest after the safe-update and final-pay build
+- [ ] **Install or update CRC.bat** ends with a green Done. `C:\CRC-App.previous` and a dated folder in `C:\ProgramData\CRC\before-update` exist.
+- [ ] Redo **B3** (restart, CRC opens by itself) and **B9** (antivirus left the programs alone), because the installer changed.
+- [ ] Staff > Open > Deactivate asks for the last day worked. Home then shows "Final pay due".
+- [ ] Reports > Leave and final pay: the person shows unpaid hours and unused vacation. **Mark paid** clears it, and the next payroll file leaves those hours out. **Undo** brings it back.

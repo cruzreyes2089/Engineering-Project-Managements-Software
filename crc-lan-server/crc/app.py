@@ -746,20 +746,23 @@ def create_app(data_dir, today=None):
     def activate(uid):
         with Tx():
             if not conn().execute("UPDATE Users SET IsActive=1 WHERE UserID=?", (uid,)).rowcount: raise ApiError(404, "Not found.")
-            conn().execute("UPDATE Employees SET Status='Active' WHERE EmployeeID=(SELECT EmployeeID FROM Users WHERE UserID=?)", (uid,))
+            conn().execute("UPDATE Employees SET Status='Active',EndDate=NULL WHERE EmployeeID=(SELECT EmployeeID FROM Users WHERE UserID=?)", (uid,))
             audit("Activate", "Users", uid)
         return jsonify(ok=True)
 
     @app.post("/api/users/<int:uid>/deactivate")
     @need("Users.Edit")
     def deactivate(uid):
+        last = (body().get("lastDay") or business_today().isoformat()).strip()
+        try: assert date.fromisoformat(last) <= business_today()
+        except (ValueError, AssertionError): raise ApiError(400, "Last day worked must be a date like 2026-12-23, not in the future.")
         with Tx():
             if uid == g.user["id"]: raise ApiError(409, "You cannot deactivate yourself.")
             if last_admin(uid): raise ApiError(409, "This is the only active Administrator.")
             cur = conn().execute("UPDATE Users SET IsActive=0 WHERE UserID=?", (uid,))
             if not cur.rowcount: raise ApiError(404, "Not found.")
             conn().execute("DELETE FROM Sessions WHERE UserID=?", (uid,)); audit("Deactivate", "Users", uid)
-            conn().execute("UPDATE Employees SET Status='Inactive' WHERE EmployeeID=(SELECT EmployeeID FROM Users WHERE UserID=?)", (uid,))   # also leaves approval and assignment lists
+            conn().execute("UPDATE Employees SET Status='Inactive',EndDate=? WHERE EmployeeID=(SELECT EmployeeID FROM Users WHERE UserID=?)", (last, uid))   # also leaves approval and assignment lists
         return jsonify(ok=True)
 
     @app.delete("/api/employees/<int:eid>")
@@ -1570,6 +1573,7 @@ def create_app(data_dir, today=None):
                 hrs = sum(o["HoursPerDay"] for i in range((e_ - s_).days + 1) if (s_ + timedelta(days=i)).weekday() < 5)
                 if o["Status"] == "Approved": used += hrs
                 else: pend += hrs
+            if key == "vacation": used += conn().execute("SELECT COALESCE(SUM(Hours),0) FROM LeavePayouts WHERE EmployeeID=? AND LeaveType='Final' AND Year BETWEEN ? AND ?", (emp, y0.year, y1.year)).fetchone()[0]
             return used, pend
         def annual(col, st):
             if row and row[col] is not None: return row[col]
@@ -1684,6 +1688,78 @@ def create_app(data_dir, today=None):
             c = conn().execute("DELETE FROM LeavePayouts WHERE EmployeeID=? AND Year=? AND LeaveType='Vacation'", (d.get("employee"), d.get("year"))).rowcount
             if not c: raise ApiError(404, "Nothing recorded for that employee and year.")
             audit("PayoutUndo", "LeavePayouts", d.get("employee"), f"{d.get('year')} vacation payout record removed")
+        return jsonify(ok=True)
+
+    # ---------- final pay: people who left (hours only; payroll pays the money) ----------
+    def final_vacation(emp, last):
+        """Vacation earned but not used on the last day. Earned day by day (days employed this year / days in the year x yearly hours), the method the
+        California Labor Commissioner publishes, whatever the normal 'Leave counted' setting is. Sick hours are not paid out."""
+        e = conn().execute("SELECT HireDate FROM Employees WHERE EmployeeID=?", (emp,)).fetchone(); v = leave_balance(emp, last.year)["vacation"]
+        y0, y1 = date(last.year, 1, 1), date(last.year, 12, 31); start = y0
+        try: start = max(y0, date.fromisoformat((e["HireDate"] or "")[:10]))
+        except ValueError: pass
+        earned = round(v["annual"] * max(0, (last - start).days + 1) / ((y1 - y0).days + 1), 2); used = 0.0
+        for o in conn().execute("SELECT StartDate,EndDate,HoursPerDay FROM TimeOff WHERE EmployeeID=? AND LeaveType='Vacation' AND Status='Approved' AND StartDate<=? AND EndDate>=?", (emp, last.isoformat(), y0.isoformat())):
+            a, z = max(date.fromisoformat(o["StartDate"]), y0), min(date.fromisoformat(o["EndDate"]), last)
+            used += sum(o["HoursPerDay"] for i in range((z - a).days + 1) if (a + timedelta(days=i)).weekday() < 5)
+        owed = 0.0                                                                       # last year's year-end payout that was never marked paid
+        if v["payout"]:
+            paid = conn().execute("SELECT COALESCE(SUM(Hours),0) FROM LeavePayouts WHERE EmployeeID=? AND Year=? AND LeaveType='Vacation'", (emp, last.year - 1)).fetchone()[0]
+            had = conn().execute("SELECT 1 FROM TimeEntries WHERE EmployeeID=? AND WorkDate<? LIMIT 1", (emp, y0.isoformat())).fetchone()
+            if had: owed = max(0.0, leave_balance(emp, last.year - 1)["vacation"]["yearEnd"] - paid)
+        return {"carry": round(v["carry"] + owed, 2), "earned": earned, "used": round(used, 2), "unused": round(max(0.0, v["carry"] + owed + earned - used), 2)}
+
+    def final_pay_rows():
+        """Everyone who left in the last 180 days, or longer ago with something still owed."""
+        out = []; ps, pe_ = pay_period(None); before = (pe_ + timedelta(days=1)).isoformat(); lo = (ps - timedelta(days=14)).isoformat()
+        for e in conn().execute("""SELECT e.EmployeeID,e.EmployeeNo,e.LastName||', '||e.FirstName Employee,COALESCE(e.EndDate,(SELECT substr(MAX(a.EventDate),1,10) FROM AuditLog a JOIN Users u ON CAST(u.UserID AS TEXT)=a.RecordID
+              WHERE a.TableName='Users' AND a.ActionType='Deactivate' AND u.EmployeeID=e.EmployeeID)) LastDay FROM Employees e WHERE e.Status='Inactive' ORDER BY e.LastName""").fetchall():
+            if not e["LastDay"]: continue
+            last = date.fromisoformat(e["LastDay"]); v = final_vacation(e["EmployeeID"], last); c = conn()
+            paid = c.execute("SELECT COALESCE(SUM(Hours),0),MAX(PaidDate) FROM LeavePayouts WHERE EmployeeID=? AND LeaveType='Final' AND PaidDate>=?", (e["EmployeeID"], e["LastDay"])).fetchone()
+            wk = late_payroll(before, e["EmployeeID"], lo); s = lambda k: round(sum(w[k] for w in wk), 2)
+            waiting = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND ApprovalStatus IN ('Draft','Pending')", (e["EmployeeID"],)).fetchone()[0]
+            exp = c.execute("SELECT COALESCE(SUM(Amount),0) FROM Expenses WHERE EmployeeID=? AND Reimbursable=1 AND ExportBatchID IS NULL", (e["EmployeeID"],)).fetchone()[0]
+            r = {"EmployeeID": e["EmployeeID"], "EmployeeNo": e["EmployeeNo"], "Employee": e["Employee"], "LastDay": e["LastDay"], **{"Vac" + k.capitalize(): x for k, x in v.items()}, "VacDue": round(max(0.0, v["unused"] - paid[0]), 2),
+                 "Hours": s("Hours"), "Regular": s("Regular"), "OT15": s("OT15"), "DT20": s("DT20"), "LeaveTaken": round(s("Vacation") + s("Sick"), 2), "NotApproved": round(waiting, 2), "Reimburse": round(exp, 2), "PaidOn": paid[1], "weeks": wk}
+            f = c.execute("SELECT MAX(CreatedAt) FROM ExportBatches WHERE Kind='final' AND UndoneAt IS NULL AND CreatedBy IS NOT NULL AND Details LIKE ?", (f"{e['EmployeeNo']} %",)).fetchone()[0]
+            r["PaidOn"] = r["PaidOn"] or (f or "")[:10] or None; r["Due"] = bool(r["VacDue"] or r["Hours"] or r["LeaveTaken"])
+            if r["Due"] or waiting or (business_today() - last).days <= 180: out.append(r)
+        return out
+
+    @app.get("/api/reports/final-pay")
+    @need("Reports.EmployeeTime")
+    def rpt_final_pay():
+        return jsonify(california=overtime_rule() == "CA", rows=[{k: v for k, v in r.items() if k != "weeks"} for r in final_pay_rows()])
+
+    @app.post("/api/final-pay")
+    @need("Employees.Admin")
+    def final_pay_mark():
+        emp = body().get("employee")
+        with Tx():
+            r = next((x for x in final_pay_rows() if x["EmployeeID"] == emp), None)
+            if not r: raise ApiError(404, "Not found, or this person is still active.")
+            if r["NotApproved"]: raise ApiError(409, f"{r['Employee']} has {r['NotApproved']:g} h not approved yet. Approve or correct that time first, so the final pay is complete.")
+            if not r["Due"]: raise ApiError(409, "Nothing left to pay.")
+            now = utcnow(); bid = conn().execute("INSERT INTO ExportBatches(Kind,CreatedAt,CreatedBy,Details,PayrollSnap) VALUES('final',?,?,?,1)", (now, g.user["name"], f"{r['EmployeeNo']} final pay: {r['Hours']:g} h worked, {r['VacDue']:g} h vacation")).lastrowid
+            for w in r["weeks"]:
+                for (dy, kind), h in w["deltas"].items(): conn().execute("INSERT INTO PayrollReported VALUES(?,?,?,?,?,1)", (bid, emp, dy, kind, h))
+            if r["VacDue"]: conn().execute("INSERT INTO LeavePayouts(EmployeeID,Year,LeaveType,Hours,PaidDate,RecordedBy) VALUES(?,?,'Final',?,?,?)", (emp, int(r["LastDay"][:4]), r["VacDue"], business_today().isoformat(), g.user["id"]))
+            audit("FinalPay", "Employees", emp, f"{r['Hours']:g} h worked and {r['VacDue']:g} h vacation marked paid")
+        return jsonify(ok=True, hours=r["Hours"], vacation=r["VacDue"])
+
+    @app.post("/api/final-pay/undo")
+    @need("Employees.Admin")
+    def final_pay_undo():
+        emp = body().get("employee")
+        with Tx():
+            e = conn().execute("SELECT EmployeeNo,Status FROM Employees WHERE EmployeeID=?", (emp,)).fetchone()
+            if not e: raise ApiError(404, "Not found.")
+            if e["Status"] != "Inactive": raise ApiError(409, "This person is active again. The final pay record stays as history.")
+            n = conn().execute("UPDATE ExportBatches SET UndoneAt=?,UndoneBy=?,UndoReason='final pay undone' WHERE Kind='final' AND UndoneAt IS NULL AND Details LIKE ?", (utcnow(), g.user["name"], f"{e['EmployeeNo']} %")).rowcount
+            n += conn().execute("DELETE FROM LeavePayouts WHERE EmployeeID=? AND LeaveType='Final'", (emp,)).rowcount
+            if not n: raise ApiError(404, "No final pay is recorded for this person.")
+            audit("FinalPayUndo", "Employees", emp, "final pay record removed")
         return jsonify(ok=True)
 
     # ---------- activity log and search ----------
@@ -2017,20 +2093,29 @@ def create_app(data_dir, today=None):
 
     def payroll_reported():
         """{employee: {(day, kind): hours}} already sent to payroll. A newer export of the same period replaces the older one."""
-        rep = {}
-        for b in conn().execute("SELECT BatchID,PeriodStart,PeriodEnd FROM ExportBatches WHERE Kind='finance' AND UndoneAt IS NULL ORDER BY BatchID").fetchall():
-            for m in rep.values():
+        rep, final = {}, {}                                                          # final pay is kept apart: a payroll export never holds those hours, so it must not replace them
+        for b in conn().execute("SELECT BatchID,Kind,PeriodStart,PeriodEnd FROM ExportBatches WHERE Kind IN ('finance','final') AND UndoneAt IS NULL ORDER BY BatchID").fetchall():
+            for m in rep.values() if b["Kind"] == "finance" else ():
                 for k in [k for k in m if b["PeriodStart"] <= k[0] <= b["PeriodEnd"]]: del m[k]
             for r in conn().execute("SELECT EmployeeID,WorkDate,Kind,Hours FROM PayrollReported WHERE BatchID=?", (b["BatchID"],)):
-                m = rep.setdefault(r["EmployeeID"], {}); k = (r["WorkDate"], r["Kind"]); m[k] = m.get(k, 0.0) + r["Hours"]
+                m = (rep if b["Kind"] == "finance" else final).setdefault(r["EmployeeID"], {}); k = (r["WorkDate"], r["Kind"]); m[k] = m.get(k, 0.0) + r["Hours"]
+        for e, f in final.items():
+            m = rep.setdefault(e, {})
+            for k, h in f.items(): m[k] = m.get(k, 0.0) + h
         return rep
 
-    def late_payroll(before):
-        """Differences for weeks before the pay period that starts on `before`, back to the first period ever exported."""
-        lo = conn().execute("SELECT MIN(PeriodStart) FROM ExportBatches WHERE Kind='finance'").fetchone()[0]
+    def final_paid(emp, a, z):
+        """{(day, kind): hours} already covered by this person's final pay."""
+        return {(r[0], r[1]): r[2] for r in conn().execute("""SELECT r.WorkDate,r.Kind,SUM(r.Hours) FROM PayrollReported r JOIN ExportBatches b ON b.BatchID=r.BatchID WHERE b.Kind='final' AND b.UndoneAt IS NULL
+                                          AND r.EmployeeID=? AND r.WorkDate BETWEEN ? AND ? GROUP BY r.WorkDate,r.Kind""", (emp, a, z))}
+
+    def late_payroll(before, only=None, lo=None):
+        """Differences for weeks before the pay period that starts on `before`, back to the first period ever exported (or `lo`)."""
+        lo = conn().execute("SELECT MIN(PeriodStart) FROM ExportBatches WHERE Kind='finance'").fetchone()[0] or lo
         if not lo or lo >= before: return []
         z = (date.fromisoformat(before) - timedelta(days=1)).isoformat(); rep = payroll_reported(); rule = overtime_rule(); out = []
         for e in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,Exempt FROM Employees ORDER BY LastName").fetchall():
+            if only and e["EmployeeID"] != only: continue
             now = payroll_current(e["EmployeeID"], lo, z); old = {k: v for k, v in rep.get(e["EmployeeID"], {}).items() if lo <= k[0] <= z}
             diff = {k: round(now.get(k, 0.0) - old.get(k, 0.0), 2) for k in set(now) | set(old)}; diff = {k: v for k, v in diff.items() if abs(v) >= 0.01}
             wk = date.fromisoformat(before) - timedelta(days=7)
@@ -2098,7 +2183,9 @@ def create_app(data_dir, today=None):
                                  (utcnow(), g.user["name"], pd["start"], pd["end"], f"{len(pd['rows'])} payroll rows; " + (f"{len(late)} late payroll rows; " if late else "") + f"{len(te)} time entries; {len(ex)} expenses ${total:.2f}" + ("; override" if force else "") + ("; re-export" if redo else "")))
             bid = cur.lastrowid
             for r in pd["rows"]:
+                fp = final_paid(r["EmployeeID"], pd["start"], pd["end"])
                 for (dy, kind), h in payroll_current(r["EmployeeID"], pd["start"], pd["end"]).items():
+                    h = round(h - fp.get((dy, kind), 0.0), 2)
                     if h: conn().execute("INSERT INTO PayrollReported VALUES(?,?,?,?,?,0)", (bid, r["EmployeeID"], dy, kind, h))
             for r in late:
                 for (dy, kind), h in r["deltas"].items(): conn().execute("INSERT INTO PayrollReported VALUES(?,?,?,?,?,1)", (bid, r["EmployeeID"], dy, kind, h))
@@ -2314,6 +2401,7 @@ def create_app(data_dir, today=None):
         out = []; rule = overtime_rule()
         for emp in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,TimeMethod,Exempt,Status FROM Employees ORDER BY LastName").fetchall():   # deactivated people stay in: their last hours must be paid
             per = {d: {"approved": 0.0, "pending": 0.0, "draft": 0.0, "leave": 0.0} for d in days}
+            finalpaid = final_paid(emp["EmployeeID"], days[0], days[-1])
             for t in conn().execute("SELECT WorkDate,Hours,ApprovalStatus FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus IN ('Approved','Pending','Draft')", (emp["EmployeeID"], days[0], days[-1])):
                 per[t["WorkDate"]]["approved" if t["ApprovalStatus"] == "Approved" else "pending" if t["ApprovalStatus"] == "Pending" else "draft"] += t["Hours"]
             lv = {"Vacation": 0.0, "Sick": 0.0, "Unpaid": 0.0}; unresolved_leave = 0
@@ -2321,10 +2409,14 @@ def create_app(data_dir, today=None):
                 if o["Status"] == "Pending": unresolved_leave += 1; continue
                 for d in days:
                     if o["StartDate"] <= d <= o["EndDate"] and date.fromisoformat(d).weekday() < 5: per[d]["leave"] += o["HoursPerDay"]; lv[o["LeaveType"]] += o["HoursPerDay"]
+            for (wd, kind), h in finalpaid.items():                                                   # already paid in this person's final pay: not again here
+                if kind == "Work": per[wd]["approved"] = round(per[wd]["approved"] - h, 2)
+                else: per[wd]["leave"] = round(per[wd]["leave"] - h, 2); lv[kind] = round(lv[kind] - h, 2)
             ap = sum(v["approved"] for v in per.values()); pe = sum(v["pending"] for v in per.values()); dr = sum(v["draft"] for v in per.values())
             if emp["TimeMethod"] == "None" and not ap: continue                            # does not record time
             flags = punch_flags(emp["EmployeeID"], days, per) if emp["TimeMethod"] == "Clock" else []
             notes = ["deactivated employee"] if emp["Status"] != "Active" else []
+            if finalpaid: notes.append(f"{sum(finalpaid.values()):g} h left out: already paid in final pay")
             if emp["TimeMethod"] == "Card":
                 for dd, cv in cards_for(emp["EmployeeID"], days[0], days[-1]).items():
                     if cv["hours"] > 6 and cv["lunch"] < 30: notes.append(f"{dd[5:]}: worked {cv['hours']:g} h, lunch {cv['lunch']} min (meal period needed)")
@@ -2459,6 +2551,7 @@ def create_app(data_dir, today=None):
         if {"Expenses.Admin", "Reports.EmployeeTime"} <= u["perms"]:
             fs = finance_status(last_period_day())
             out["financeToExport"] = {"periodStart": fs["periodStart"], "periodEnd": fs["periodEnd"], "payrollDone": bool(fs["payrollExported"]), "blockers": len(fs["payrollBlockers"]), "expenses": fs["expensesReady"], "total": fs["expensesReadyTotal"], "late": len(fs["late"])}
+            out["finalPayDue"] = [r["Employee"] for r in final_pay_rows() if r["Due"] or r["NotApproved"]]
         if "Expenses.Approve" in u["perms"]: out["expensesToReview"] = c.execute("SELECT COUNT(*) FROM Expenses WHERE COALESCE(FinancialReviewed,0)=0").fetchone()[0]
         if "Users.Admin" in u["perms"]: out["backupWarning"] = backups.stale(c, app.config["DATA_DIR"])
         out["myPendingHours"] = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND ApprovalStatus='Pending'", (u["emp"],)).fetchone()[0]

@@ -59,12 +59,15 @@ Expected result: the page opens with a padlock and no "Not secure" warning.
 
 Your data is stored in `C:\ProgramData\CRC` and is not touched by an update.
 
-1. Close the black server window.
-2. Unzip the new `CRC-Practice-Manager-Windows.zip` into the same folder you run `crc-server.exe` from. Choose **Replace the files**.
-3. Double-click `crc-server.exe`.
-4. In the browser press **Ctrl + F5**.
+1. Unzip the new `CRC-Practice-Manager-Windows.zip` into a **new folder** (not over `C:\CRC-App`).
+2. Open its `windows` folder and double-click **Install or update CRC.bat** (answer Yes).
+3. Wait for the green **Done** message. In the browser press **Ctrl + F5** and sign in.
 
 Expected result: the page loads and your projects are still there.
+
+**What protects you:** the update first saves a copy of the database (`C:\ProgramData\CRC\before-update`, the last 5 are kept) and the old program (`C:\CRC-App.previous`). If the new version does not start, both are put back automatically. These copies are on the same disk, so they do not replace the backups in Part 4.
+
+**New version starts but something is wrong?** Open `C:\CRC-App\windows` and double-click **Go back to previous CRC version.bat**. Only the program goes back. Everything you entered stays.
 
 ---
 

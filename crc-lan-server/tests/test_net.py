@@ -1543,3 +1543,37 @@ def test_every_route_answers_without_crashing(env):
                         if s >= 500 and s != 502: crashed.append((who, m, url, s))
         assert not crashed, crashed
     finally: srv.shutdown(); srv.server_close(); mgr._cache.clear(); mgr._lcache.clear()
+
+
+def test_final_pay_for_people_who_left(env):
+    """Vacation is earned day by day (the state's own example), worked hours are paid once, and undo makes them owed again."""
+    import csv, io, sqlite3, zipfile
+    from datetime import date as D
+    adm, cid = setup(env); c = sqlite3.connect(env.data / "crc.db"); eng, e = make_user(env, adm, "leaver", "Engineer"); E = e["EmployeeID"]; uid = e["UserID"]
+    c.execute("UPDATE Employees SET VacationHoursYear=120,Exempt=0,TimeMethod='Report' WHERE EmployeeID=?", (E,)); c.commit()
+    row = lambda: next((x for x in adm.get("/api/reports/final-pay").get_json()["rows"] if x["EmployeeID"] == E), None)
+    def log(day, h, st="Approved"): c.execute("INSERT INTO TimeEntries(EmployeeID,WorkDate,Hours,Activity,Billable,ApprovalStatus,Approved,ApprovalDate) VALUES(?,?,?,'Office',0,?,1,'2026-01-01')", (E, day, h, st)); c.commit()
+    export = lambda **k: list(csv.DictReader(io.StringIO(zipfile.ZipFile(io.BytesIO(adm.post("/api/finance/export", k).data)).read("payroll-hours.csv").decode("utf-8-sig"))))
+    late = lambda: [x for x in adm.get("/api/finance/status").get_json()["late"] if x["EmployeeID"] == E]
+    env.clock.d = D(2026, 8, 7); adm.login("owner", PW)                                                # day 219 of 365
+    assert row() is None and adm.post(f"/api/users/{uid}/deactivate", {"lastDay": "2026-08-20"}).status_code == 400      # not in the future
+    assert adm.post(f"/api/users/{uid}/deactivate", {"lastDay": "2026-08-07"}).status_code == 200
+    assert (row()["VacEarned"], row()["VacDue"]) == (72.0, 72.0)                                       # 219/365 x 120 h = 72 h (DIR vacation FAQ)
+    c.execute("INSERT INTO TimeOff(EmployeeID,StartDate,EndDate,HoursPerDay,LeaveType,Status,CreatedAt) VALUES(?,'2026-03-02','2026-03-03',8,'Vacation','Approved','x')", (E,)); c.commit(); assert row()["VacDue"] == 56
+    c.execute("INSERT INTO TimeOff(EmployeeID,StartDate,EndDate,HoursPerDay,LeaveType,Status,CreatedAt) VALUES(?,'2026-09-01','2026-09-04',8,'Vacation','Approved','x')", (E,)); c.commit(); assert row()["VacDue"] == 56   # after the last day: does not count
+    c.execute("DELETE FROM TimeOff WHERE StartDate='2026-03-02'"); c.execute("UPDATE Employees SET HireDate='2026-08-01' WHERE EmployeeID=?", (E,)); c.commit(); assert row()["VacEarned"] == round(120 * 7 / 365, 2)
+    c.execute("UPDATE Employees SET HireDate=NULL WHERE EmployeeID=?", (E,)); c.commit()
+    per = adm.get("/api/reports/payroll-hours").get_json(); d1, end = per["days"][0], D.fromisoformat(per["end"])
+    log(d1, 13); log(per["days"][1], 4, "Pending"); r = row(); assert (r["Hours"], r["Regular"], r["OT15"], r["DT20"], r["NotApproved"]) == (13, 8, 4, 1, 4)
+    assert adm.post("/api/final-pay", {"employee": E}).status_code == 409                               # unapproved time first
+    c.execute("UPDATE TimeEntries SET ApprovalStatus='Approved'"); c.commit()
+    assert "T, leaver" in adm.get("/api/dashboard").get_json()["finalPayDue"] and make_user(env, adm, "nosy", "Engineer")[0].post("/api/final-pay", {"employee": E}).status_code == 403
+    j = adm.post("/api/final-pay", {"employee": E}).get_json(); assert (j["hours"], j["vacation"]) == (17, 72) and not row()["Due"] and row()["PaidOn"]
+    assert adm.post("/api/final-pay", {"employee": E}).status_code == 409 and adm.get("/api/dashboard").get_json()["finalPayDue"] == []
+    env.clock.d = D.fromordinal(end.toordinal() + 3); adm.login("owner", PW)                            # the regular payroll run must not pay it again
+    assert not [x for x in export() if x["Employee"] == "T, leaver" and float(x["Approved hrs"])] and late() == []
+    assert adm.post("/api/final-pay/undo", {"employee": E}).status_code == 200 and row()["Hours"] == 17 and row()["VacDue"] == 72     # owed again, even after the export
+    main = [x for x in export(reexport=True) if x["Employee"] == "T, leaver"]; assert main and main[0]["Approved hrs"] == "17.0" and row()["Hours"] == 0 and row()["VacDue"] == 72
+    assert adm.post("/api/final-pay", {"employee": E}).status_code == 200 and adm.post(f"/api/users/{uid}/activate").status_code == 200 and row() is None
+    assert adm.post("/api/final-pay/undo", {"employee": E}).status_code == 409
+    assert eng.login("leaver", PW + "leaver").status_code == 200 and eng.get("/api/leave-balance").get_json()["vacation"]["used"] == 72 + 32      # paid-out hours are gone if hired again

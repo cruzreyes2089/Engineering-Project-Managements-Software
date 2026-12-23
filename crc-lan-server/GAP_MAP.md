@@ -4,7 +4,7 @@ Last updated with the build that adds per-person billing rates and the rewritten
 
 ## Staff: login and personal info are one list (one row per person, Access level in Edit); Install or update CRC.bat and first-run restore added (not yet verified on Windows)
 
-## 1. Built and tested by the automated test suite (79 tests) and a browser check
+## 1. Built and tested by the automated test suite (80 tests) and a browser check
 
 **Company, numbers, folders**
 - One central company on the server PC. Other PCs just open the web address.
@@ -41,6 +41,7 @@ Last updated with the build that adds per-person billing rates and the rewritten
 **Reports and exports**
 - Payroll hours per pay period, time detail, project summary (budget status and profitability estimate), activity log, global search, CSV exports.
 - Finance export (one ZIP): payroll hours, late payroll hours, expenses and mileage, project hours, and `manager-draft-invoices.csv`. Each item is exported once. An export can be undone while Manager holds no invoice from it. It stops first if a name, account or rate is missing, or an NTE project passes its cap.
+- Final pay: people who left are listed with unused vacation (earned day by day), unpaid hours and time off. Marking them paid keeps those hours out of the next payroll file.
 - Late hours: hours or time off approved after their pay period was exported go out once with the next export, with overtime recalculated. Deactivated employees stay in payroll.
 
 **Billing rates**
@@ -54,7 +55,7 @@ Last updated with the build that adds per-person billing rates and the rewritten
 **Security and backups**
 - HTTPS only with a private certificate authority. Strict browser security headers. Uploads of programs are blocked.
 - Nightly encrypted backups (AES-256-GCM) with a second copy and a restore command.
-- Windows build is produced and smoke-tested by GitHub Actions.
+- Updates save the database and the old program first, undo themselves if the new version does not start, and can be reversed later. GitHub Actions runs the real installer, including a broken update, for every build.
 
 ## 2. Out of scope by owner decision
 Invoices, payments, A/R, billing review, printable invoices and financial reports. Manager.io does these. CRC only reads from Manager and produces draft-invoice lines to paste into it.
@@ -77,9 +78,7 @@ Invoices, payments, A/R, billing review, printable invoices and financial report
 1. **Editing roles and permissions.** There is no screen for it yet. Recommendation: not before go-live. A wrong permission can expose fees or lock people out, and the seven roles cover a small firm. If needed later: copy a role, change grouped permissions, administrators only, logged.
 2. **Manager customer name.** Today the CRC client name is used as the Manager customer name, so the two lists must use identical names (your test: Manager has `test client`, CRC has `client 2` and `simple Design`). Recommendation: rename the customer in Manager to match CRC rather than keep two names. Add an optional "Manager customer name" per client only if you need different names.
 
-3. **Update with rollback (requirement NET-13).** `Install or update CRC.bat` replaces the program without first saving the old program or a copy of the database. `update-host.ps1` does both but has never been run on a real PC.
-4. **Access data import.** `import-legacy` works on test files only. The real Clients, Contacts and Projects have not been imported.
-5. **Final pay.** The Leave payout report lists active employees only, so unused vacation owed to someone who leaves is not listed.
 
 ## 6. Not planned
+Importing old Access data: the owner starts with an empty company.
 Reading Access forms and VBA code. The `.accdb` front-end is a binary file that cannot be read here, so screens were rebuilt from the tables and the standard operating procedures instead of copied. Tell Claude if a specific Access screen is missed.
