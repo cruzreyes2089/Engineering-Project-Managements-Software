@@ -10,7 +10,7 @@ from .overtime import split_week
 from . import folders as fl
 
 class ApiError(Exception):
-    def __init__(self, status, msg): self.status, self.msg = status, msg
+    def __init__(self, status, msg, **extra): self.status, self.msg, self.extra = status, msg, extra
 
 def utcnow(): return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -143,7 +143,7 @@ def create_app(data_dir, today=None):
         return r
 
     @app.errorhandler(ApiError)
-    def api_err(e): return jsonify(error=e.msg), e.status
+    def api_err(e): return jsonify(error=e.msg, **e.extra), e.status
     @app.errorhandler(fl.FolderConflict)
     def fc(e): return jsonify(error=str(e)), 409
     @app.errorhandler(sqlite3.IntegrityError)
@@ -1188,8 +1188,8 @@ def create_app(data_dir, today=None):
             wr = conn().execute("SELECT Status FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
             if not wr or wr["Status"] != "Approved": raise ApiError(409, "Only an approved week can be reopened.")
             ps, pe_ = pay_period(mon.isoformat()); ps2, pe2 = pay_period(sun.isoformat())
-            xb = conn().execute("SELECT BatchID FROM ExportBatches WHERE Kind='finance' AND PeriodStart IN (?,?) ORDER BY BatchID DESC LIMIT 1", (ps.isoformat(), ps2.isoformat())).fetchone()
-            if xb: raise ApiError(409, f"This week was already exported to finance (batch {xb['BatchID']}). Ask finance to adjust it instead of reopening.")
+            xb = conn().execute("SELECT BatchID FROM ExportBatches WHERE Kind='finance' AND UndoneAt IS NULL AND PeriodStart IN (?,?) ORDER BY BatchID DESC LIMIT 1", (ps.isoformat(), ps2.isoformat())).fetchone()
+            if xb: raise ApiError(409, f"This week was already exported to finance (batch {xb['BatchID']}). Undo that export first (Reports > Finance export), or ask finance to adjust it.")
             ents = conn().execute("SELECT TimeEntryID FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Approved'", (emp, mon.isoformat(), sun.isoformat())).fetchall()
             for e in ents:
                 conn().execute("UPDATE TimeEntries SET ApprovalStatus='Draft',Approved=0,ApprovedByEmployeeID=NULL,ApprovalDate=NULL,SubmittedDate=NULL,ApprovalNotes=?,Billable=0,BillingRate=NULL,RowVersion=RowVersion+1 WHERE TimeEntryID=?", (why, e["TimeEntryID"]))
@@ -2004,7 +2004,7 @@ def create_app(data_dir, today=None):
 
     def finance_status(day):
         c = conn(); pd = payroll_data(day)
-        batch = c.execute("SELECT BatchID,CreatedAt,CreatedBy FROM ExportBatches WHERE Kind='finance' AND PeriodStart=? ORDER BY BatchID DESC LIMIT 1", (pd["start"],)).fetchone()
+        batch = c.execute("SELECT BatchID,CreatedAt,CreatedBy FROM ExportBatches WHERE Kind='finance' AND UndoneAt IS NULL AND PeriodStart=? ORDER BY BatchID DESC LIMIT 1", (pd["start"],)).fetchone()
         ready = c.execute("SELECT COUNT(*),COALESCE(SUM(Amount),0) FROM Expenses WHERE FinancialReviewed=1 AND ExportBatchID IS NULL").fetchone()
         unrev = c.execute("SELECT COUNT(*) FROM Expenses WHERE FinancialReviewed=0").fetchone()[0]
         th = c.execute("SELECT COUNT(*),COALESCE(SUM(Hours),0) FROM TimeEntries WHERE ApprovalStatus='Approved' AND ProjectID IS NOT NULL AND ExportBatchID IS NULL AND WorkDate<=?", (pd["end"],)).fetchone()
@@ -2018,7 +2018,7 @@ def create_app(data_dir, today=None):
         try: day = request.args.get("date") or last_period_day(); date.fromisoformat(day)
         except ValueError: raise ApiError(400, "date must be YYYY-MM-DD.")
         out = finance_status(day)
-        out["batches"] = [dict(r) for r in conn().execute("SELECT BatchID,CreatedAt,CreatedBy,PeriodStart,PeriodEnd,Details FROM ExportBatches WHERE Kind='finance' ORDER BY BatchID DESC LIMIT 20")]
+        out["batches"] = [dict(r) for r in conn().execute("SELECT BatchID,CreatedAt,CreatedBy,PeriodStart,PeriodEnd,Details,UndoneAt,UndoneBy,UndoReason FROM ExportBatches WHERE Kind='finance' ORDER BY BatchID DESC LIMIT 20")]
         return jsonify(out)
 
     @app.post("/api/finance/export")
@@ -2028,6 +2028,10 @@ def create_app(data_dir, today=None):
         d = body(); force = bool(d.get("force")); redo = bool(d.get("reexport"))
         try: day = d.get("date") or last_period_day(); date.fromisoformat(day)
         except ValueError: raise ApiError(400, "date must be YYYY-MM-DD.")
+        mu, mk = mgr_cfg(); lk, lk_bad = {"customers": {}, "accounts": {}, "projects": {}}, []
+        if mu and mk:                                                                    # read Manager before the transaction: a slow Manager must not block other users
+            try: lk, lk_bad = mgr.lookup(mu, mk, ttl=0)
+            except Exception: lk_bad = ["Manager could not be read"]
         with Tx():
             st = finance_status(day)
             if st["periodOpen"] and not force: raise ApiError(409, "This pay period has not ended yet. Export it after the last day, or tick the override.")
@@ -2066,15 +2070,9 @@ def create_app(data_dir, today=None):
                 [[k, v["c"], v["n"], v["f"], v["fee"], round(v["h"], 2), round(v["bh"], 2), round(v["a"], 2), round(v["x"], 2), bid] for k, v in sorted(tot.items())])
             acct = (conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccount'").fetchone() or [""])[0] or ""
             dd_ = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerDueDays'").fetchone(); due_days = int(dd_[0]) if dd_ and str(dd_[0]).isdigit() else 30
-            inv_rows = []; maxn = 1; norate = 0; unmatched = set(); lk, lk_bad = {"customers": {}, "accounts": {}, "projects": {}}, []
-            mu, mk = mgr_cfg()
-            if mu and mk:
-                try: lk, lk_bad = mgr.lookup(mu, mk)
-                except Exception: lk_bad = ["Manager could not be read"]
-            else: lk_bad = ["Manager is not connected"]
+            inv_rows = []; maxn = 1; norate = 0; unmatched = set()
             ak_ = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccountKey'").fetchone()
             acct_key = (ak_[0].strip() if ak_ and ak_[0] else "") or lk["accounts"].get(acct.strip().lower())
-            if acct and not acct_key: unmatched.add(f"account '{acct}' (Manager's account list could not be read: paste the account key in Settings > Finance export)")
             for k, v in sorted(tot.items()):
                 if v["f"] in ("", "Fixed") or v["a"] <= 0: continue
                 if v["rate"]: lines = [(f"Engineering services {k} - {v['bh']:.2f} h through {pd['end']}", round(v["bh"], 2), v["rate"])]   # one flat rate for everyone
@@ -2085,9 +2083,18 @@ def create_app(data_dir, today=None):
                 cust = lk["customers"].get((v["c"] or "").strip().lower())
                 if not cust: unmatched.add(f"customer '{v['c']}'")
                 pkey = lk["projects"].get(k.lower())
+                if not pkey: unmatched.add(f"project '{k}'")
                 row = [business_today().isoformat(), (business_today() + timedelta(days=due_days)).isoformat(), f"{k}-B{bid}", cust or v["c"], f"{k} {v['n']}" + (f" (Architect: {arch})" if arch else "")]
                 for d_, q_, pr_ in lines: row += [acct_key or acct, d_, q_, pr_, pkey or ""]
                 inv_rows.append(row)
+            if inv_rows and not acct_key:
+                unmatched.add(f"account '{acct}' (check the name, or paste the account key in Settings > Finance export)" if acct else "revenue account (none set in Settings > Finance export)")
+            unrated = sorted({f"{r['Emp']} on {r['ProjectNo']}" for r in te if r["Billable"] and r["FeeType"] != "Fixed" and not (r["HourlyRate"] or r["BillingRate"])})
+            if not d.get("allowMissing"):                                                # raising here rolls everything back: no hours are marked exported
+                probs = [f"no billing rate: {x}" for x in unrated]
+                if mu and mk and inv_rows:
+                    probs += [f"not read from Manager: {x}" for x in lk_bad if not x.startswith("accounts")] + [f"not found in Manager: {x}" for x in sorted(unmatched)]
+                if probs: raise ApiError(409, "Nothing was exported. Fix first: " + "; ".join(probs) + ".", missing=probs)
             hdr = ["IssueDate", "DueDate", "Reference", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
             inv_csv = csv_bytes(hdr, [r + [""] * (len(hdr) - len(r)) for r in inv_rows])
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
@@ -2105,10 +2112,35 @@ def create_app(data_dir, today=None):
               "the exported time is all on Fixed-fee projects or marked non-billable" if not nbill else "billable time has no rate set")
         r = app.response_class(buf.getvalue(), mimetype="application/zip"); r.headers["X-Draft-Invoices"] = str(len(inv_rows)); r.headers["X-Draft-Note"] = why; r.headers["Content-Disposition"] = f"attachment; filename=crc-finance-batch-{bid}.zip"; return r
 
+    @app.post("/api/finance/batches/<int:bid>/undo")
+    @need("Expenses.Admin", "Reports.EmployeeTime")
+    def finance_undo(bid):
+        """Release the hours and expenses of one export so they can be exported again. Refused while Manager still holds an invoice from it (double billing)."""
+        d = body(); why = (d.get("reason") or "").strip()[:300]
+        if not why: raise ApiError(400, "A reason is required to undo an export.")
+        if d.get("confirm") is not True: raise ApiError(400, "Confirm that no invoice, payroll or expense entry made from this export is still in use.")
+        u, k = mgr_cfg()
+        if u and k:
+            try: inv = mgr.invoices(u, k, ttl=0)
+            except mgr.ManagerError as e: raise ApiError(502, f"Could not check Manager for invoices from this export, so nothing was undone. {e}")
+            refs = sorted({str(i.get("reference")).strip() for i in inv if str(i.get("reference") or "").strip().upper().endswith(f"-B{bid}")})
+            if refs: raise ApiError(409, "Manager still has invoices from this export: " + ", ".join(refs) + ". Delete them in Manager first, or the hours would be billed twice.")
+        with Tx():
+            b = conn().execute("SELECT UndoneAt FROM ExportBatches WHERE BatchID=? AND Kind='finance'", (bid,)).fetchone()
+            if not b: raise ApiError(404, "Not found.")
+            if b["UndoneAt"]: raise ApiError(409, f"Batch {bid} was already undone.")
+            nt = conn().execute("UPDATE TimeEntries SET ExportBatchID=NULL WHERE ExportBatchID=?", (bid,)).rowcount
+            nx = conn().execute("UPDATE Expenses SET ExportBatchID=NULL WHERE ExportBatchID=?", (bid,)).rowcount
+            conn().execute("UPDATE ExportBatches SET UndoneAt=?,UndoneBy=?,UndoReason=? WHERE BatchID=?", (utcnow(), g.user["name"], why, bid))
+            audit("UndoExport", "ExportBatches", bid, f"{nt} time entries, {nx} expenses released: {why}")
+        return jsonify(ok=True, timeEntries=nt, expenses=nx)
+
     @app.get("/api/finance/batches/<int:bid>/download")
     @need("Expenses.Admin", "Reports.EmployeeTime")
     def finance_download(bid):
         from flask import send_file
+        b = conn().execute("SELECT UndoneAt FROM ExportBatches WHERE BatchID=?", (bid,)).fetchone()
+        if b and b["UndoneAt"]: raise ApiError(409, f"Batch {bid} was undone. Its file must not be used; export again.")
         p = Path(app.config["DATA_DIR"]) / "exports" / f"batch-{bid}.zip"
         if not p.is_file(): raise ApiError(404, "Not found.")
         return send_file(p, as_attachment=True, download_name=f"crc-finance-batch-{bid}.zip")

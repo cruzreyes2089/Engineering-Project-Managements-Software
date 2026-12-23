@@ -18,6 +18,7 @@ EXTRA_COLUMNS = {
     "Contacts": ["Firm TEXT", "Role TEXT"],
     "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER", "ExportBatchID INTEGER"],
     "Expenses": ["CreatedByUserID INTEGER", "Miles REAL", "ExportBatchID INTEGER"],
+    "ExportBatches": ["UndoneAt TEXT", "UndoneBy TEXT", "UndoReason TEXT"],
     "Users": ["LastLoginAt TEXT"],
     "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1", "VacationHoursYear REAL", "SickHoursYear REAL", "SelfApprove INTEGER DEFAULT 0", "ClockSince TEXT"],
     "ProjectDocuments": ["EngagementNo TEXT", "StorageArea TEXT", "Sha256 TEXT", "Subfolder TEXT", "AddedByUserID INTEGER", "ChangeOrderID INTEGER"],

@@ -121,7 +121,8 @@ If you start Manager by hand, use this exact form so other PCs can reach it:
 1. In CRC: **Reports, Finance export**, then **Export**.
 2. Open the ZIP and open `manager-draft-invoices.csv` in Excel.
 3. Select all cells, copy them, and paste them into Manager: **Sales Invoices, Batch Create**, step 3. Click **Next**, check the preview, then **Batch Create**.
-4. The customer name in CRC must match the Manager customer name **letter for letter**. The account name must match the revenue account entered in **Settings, Accounting and backups, Finance export**.
+4. If the import into Manager goes wrong, delete those invoices in Manager, then in CRC use **Reports, Finance export, Undo export** on that batch and export again.
+5. The customer name in CRC must match the Manager customer name **letter for letter**. The account name must match the revenue account entered in **Settings, Accounting and backups, Finance export**.
 
 Billing rates: each person bills at their own rate. A project can have one flat rate for everyone, but leave it blank to use each person's own rate. An employee with no rate of their own uses the company default rate.
 

@@ -213,7 +213,7 @@ Write each temporary password on paper, sign in once, and set a new password of 
 
 ### F4. Two rates on one T&M project
 - **Do:** Give two employees different rates (for example 200 and 120). Approve 2 hours for the first and 5 for the second on the T&M project. Reports, **Finance export**, Export.
-- **Expect:** In `manager-draft-invoices.csv` one invoice has two lines: 2 at 200 and 5 at 120. In `project-totals.csv` the labor amount is 1000.
+- **Expect:** In `manager-draft-invoices.csv` one invoice has two lines: 2 at 200 and 5 at 120. Quantity times price adds up to $1,000. (Leave the project's flat rate blank: a flat rate puts everyone on one line.)
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### F5. The second export does not repeat items
@@ -222,8 +222,8 @@ Write each temporary password on paper, sign in once, and set a new password of 
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### F6. Manager accepts the draft invoice
-- **Do:** In Manager create a customer named exactly like the CRC client. Paste `manager-draft-invoices.csv` into Sales Invoices, Batch Create. Click **Next**, then **Batch Create**.
-- **Expect:** The preview shows the Customer and Account filled in. The invoice total is $1,000.00 and it is not marked "Paid in full".
+- **Do:** In CRC click **1. Manager setup files** and import the customers, then the projects, into Manager. Then click **2. Export for finance**. If CRC lists something not found in Manager, choose **Go back and fix**. Paste `manager-draft-invoices.csv` into Sales Invoices, Batch Create. Click **Next**, then **Batch Create**.
+- **Expect:** The preview shows the Customer, Account and Project filled in. The invoice total is $1,000.00 and it is not marked "Paid in full".
 - [ ] PASS  [ ] FAIL   Date: ______   Notes:
 
 ### F7. CRC agrees with Manager
@@ -354,3 +354,9 @@ Ask two employees to do these on their own while you watch.
 - [ ] "1. Manager setup files" downloads a ZIP (no "accounts 404" error).
 - [ ] Draft invoices: the README in the ZIP lists any name not found. If the account is listed, paste its key in Settings > Finance export (Account key) and export again.
 - [ ] Time page guide is shorter (two columns).
+
+## Retest after the undo-export build
+- [ ] Export with a client that is not in Manager: a message lists what is missing, and no hours are marked exported.
+- [ ] Reports > Finance export > Past exports: **Undo export** asks for a reason and a confirmation. The hours count under "not yet exported" goes back up.
+- [ ] Undo is refused while Manager still has an invoice whose Reference ends in that batch number (for example `26-0001-B4`).
+- [ ] An undone batch shows who, when and why, and has no Download button.

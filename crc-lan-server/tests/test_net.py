@@ -1397,3 +1397,51 @@ def test_fixed_fee_time_is_never_billable(env):
     import sqlite3
     # Fixed-fee projects default to non-billable at approval; covered by the flow test above for T&M (billable) and below for Fixed.
     c = sqlite3.connect(env.data / "crc.db"); assert c.execute("SELECT COUNT(*) FROM Projects WHERE FeeType NOT IN ('Fixed','T&M','NTE')").fetchone()[0] == 0
+
+
+def test_undo_export_and_missing_names_block(env):
+    """A bad export must not strand billable hours, and undo must never allow double billing."""
+    import csv, http.server, io, json as _j, sqlite3, threading, urllib.parse, zipfile
+    from crc import manager as mgr
+    data = {"customers": [], "projects": [], "profit-and-loss-statement-accounts": [{"key": "ACC", "name": "Engineering"}], "sales-invoices": []}
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            n = urllib.parse.urlparse(self.path).path.split("/")[-1]; rows = data.get(n)
+            self.send_response(200 if rows is not None else 404); self.end_headers()
+            if rows is not None: self.wfile.write(_j.dumps({"totalRecords": len(rows), "salesInvoices" if n == "sales-invoices" else n: rows}).encode())
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        adm, cid = setup(env); p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+        c = sqlite3.connect(env.data / "crc.db")
+        c.execute("UPDATE Projects SET WorkAuthorized=1,Status='Active',FeeType='T&M',HourlyRate=NULL WHERE ProjectID=1")
+        for h, rate in ((2, 200), (5, 0)):
+            c.execute("INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Billable,BillingRate,ApprovalStatus,Approved) VALUES(1,1,'2026-11-10',?,?,1,?,'Approved',1)", (h, f"A{h}", rate))
+        c.commit()
+        ready = lambda: adm.get("/api/finance/status").get_json()["projectHoursReady"]
+        adm.post("/api/manager/config", {"url": f"http://127.0.0.1:{srv.server_address[1]}", "key": "k"})
+        adm.post("/api/settings/finance-export", {"account": "Engineering", "dueDays": 30})
+        r = adm.post("/api/finance/export", {"force": True}); assert r.status_code == 409
+        m = " ".join(r.get_json()["missing"]); assert "customer 'Acme'" in m and "project '26-0001'" in m and "no billing rate" in m and "account" not in m
+        assert ready() == 7 and not adm.get("/api/finance/status").get_json()["batches"]           # rolled back: nothing marked
+        c.execute("UPDATE TimeEntries SET BillingRate=120 WHERE Hours=5"); c.commit()
+        assert adm.post("/api/finance/export", {"force": True, "allowMissing": True}).status_code == 200 and ready() == 0
+        U = "/api/finance/batches/1/undo"
+        assert adm.post(U, {"confirm": True}).status_code == 400 and adm.post(U, {"reason": "x"}).status_code == 400
+        eng, _ = make_user(env, adm, "nofin", "Engineer"); assert eng.post(U, {"reason": "x", "confirm": True}).status_code == 403
+        data["sales-invoices"] = [{"reference": "26-0001-B1"}, {"reference": "26-0001-B11"}]
+        r = adm.post(U, {"reason": "bad import", "confirm": True}); assert r.status_code == 409 and "26-0001-B1." in r.get_json()["error"] and ready() == 0
+        data["sales-invoices"] = [{"reference": "26-0001-B11"}]                                     # another batch does not block
+        r = adm.post(U, {"reason": "bad import", "confirm": True}); assert r.status_code == 200 and r.get_json()["timeEntries"] == 2 and ready() == 7
+        assert adm.post(U, {"reason": "again", "confirm": True}).status_code == 409
+        assert adm.get("/api/finance/batches/1/download").status_code == 409
+        assert adm.get("/api/finance/status").get_json()["payrollExported"] is None
+        data["customers"] = [{"key": "CUS", "name": "acme"}]; data["projects"] = [{"key": "PRJ", "name": "26-0001 Retaining wall"}]
+        r = adm.post("/api/finance/export", {"force": True}); assert r.status_code == 200              # no re-export tick, no override needed
+        rows = list(csv.reader(io.StringIO(zipfile.ZipFile(io.BytesIO(r.data)).read("manager-draft-invoices.csv").decode("utf-8-sig"))))
+        v = dict(zip(rows[0], rows[1])); assert (v["Customer"], v["Lines.1.Account"], v["Lines.2.Project"], v["Reference"]) == ("CUS", "ACC", "PRJ", "26-0001-B2")
+        assert float(v["Lines.1.Qty"]) * float(v["Lines.1.SalesUnitPrice"]) + float(v["Lines.2.Qty"]) * float(v["Lines.2.SalesUnitPrice"]) == 1000
+        srv.shutdown(); srv.server_close()
+        assert adm.post("/api/finance/batches/2/undo", {"reason": "x", "confirm": True}).status_code == 502 and ready() == 0    # cannot check Manager: do not undo
+    finally:
+        srv.server_close(); mgr._cache.clear(); mgr._lcache.clear()
