@@ -329,3 +329,13 @@ Ask two employees to do these on their own while you watch.
 - [ ] Approvals > Time > Review week shows each day's start, end, lunch, worked and assigned hours.
 - [ ] Reports > Hours: a day over 6 h with under 30 min lunch shows a "meal period needed" note in Flags (it does not block Final).
 - [ ] No Attendance tab unless someone is set to clock in/out (hidden option, available by API only).
+
+## Retest after the time-page, billing and export fixes
+- [ ] Switching tabs never shows unfiltered data first (Proposals shows only Open by default, no flash).
+- [ ] Approvals: "Bill" is a checkbox for project items; none for overhead items.
+- [ ] Time (non-exempt): order is Worked (time card) > projects/activities (scrolls) > Assigned/Unassigned > Time off. "or" between Add project / Add activity; explanation at top; buttons "Fill gaps" and "Clear" fit.
+- [ ] Saved project rows show number and address like new rows.
+- [ ] Submit is refused for a week with project hours but no card, and when card and assigned hours differ by more than 15 min.
+- [ ] Staff edit: label reads "Use company default billing rate"; unchecked shows the person's rate.
+- [ ] Reports > Project summary: T&M and NTE projects show Est. revenue = hours x rate, no false LOSS.
+- [ ] Finance export has no project-totals.csv; manager-draft-invoices.csv has Reference (project-Bbatch); Customer/Account/Project hold Manager keys when names match; README lists names not found in Manager.

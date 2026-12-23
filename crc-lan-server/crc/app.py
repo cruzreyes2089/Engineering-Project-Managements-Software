@@ -1096,7 +1096,6 @@ def create_app(data_dir, today=None):
                 since = emp_row(emp)["ClockSince"]; cards = cards_for(emp, mon.isoformat(), sun.isoformat()); per = {}
                 for e in conn().execute("SELECT WorkDate,Hours FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus IN ('Draft','Pending','Approved')", (emp, mon.isoformat(), sun.isoformat())): per[e["WorkDate"]] = per.get(e["WorkDate"], 0) + e["Hours"]
                 for day in sorted(set(per) | set(cards)):
-                    if since and day < since: continue          # entered before this person switched to a time card
                     h, rec = per.get(day, 0), (cards.get(day) or {}).get("hours", 0)
                     if day not in cards: raise ApiError(409, f"{day}: enter your start time, lunch and end time for this day (time card) before submitting.")
                     if abs(h - rec) > 0.25:
@@ -2058,7 +2057,14 @@ def create_app(data_dir, today=None):
             totals_csv = csv_bytes(["Project", "Client", "Project name", "Fee type", "Fee / cap", "Hours", "Billable hours", "Billable labor amount (T&M/NTE)", "Billable expenses", "Batch"],
                 [[k, v["c"], v["n"], v["f"], v["fee"], round(v["h"], 2), round(v["bh"], 2), round(v["a"], 2), round(v["x"], 2), bid] for k, v in sorted(tot.items())])
             acct = (conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccount'").fetchone() or [""])[0] or ""
-            inv_rows = []; maxn = 1; norate = 0
+            inv_rows = []; maxn = 1; norate = 0; unmatched = set(); lk, lk_bad = {"customers": {}, "accounts": {}, "projects": {}}, []
+            mu, mk = mgr_cfg()
+            if mu and mk:
+                try: lk, lk_bad = mgr.lookup(mu, mk)
+                except Exception: lk_bad = ["Manager could not be read"]
+            else: lk_bad = ["Manager is not connected"]
+            acct_key = lk["accounts"].get(acct.strip().lower())
+            if acct and not acct_key: unmatched.add(f"account '{acct}'")
             for k, v in sorted(tot.items()):
                 if v["f"] in ("", "Fixed") or v["a"] <= 0: continue
                 if v["rate"]: lines = [(f"Engineering services {k} - {v['bh']:.2f} h through {pd['end']}", round(v["bh"], 2), v["rate"])]   # one flat rate for everyone
@@ -2066,19 +2072,22 @@ def create_app(data_dir, today=None):
                 norate += sum(1 for x in lines if not x[2]); maxn = max(maxn, len(lines))
                 arch = conn().execute("""SELECT GROUP_CONCAT(COALESCE(NULLIF(c.Firm,''),TRIM(COALESCE(c.FirstName,'')||' '||c.LastName)),', ') FROM Contacts c JOIN Projects p ON p.ClientID=c.ClientID
                                           WHERE p.ProjectNo=? AND c.Role='Architect'""", (k,)).fetchone()[0]
-                row = [business_today().isoformat(), v["c"], f"{k} {v['n']}" + (f" (Architect: {arch})" if arch else "")]
-                for d_, q_, pr_ in lines: row += [acct, d_, q_, pr_, k]
+                cust = lk["customers"].get((v["c"] or "").strip().lower())
+                if not cust: unmatched.add(f"customer '{v['c']}'")
+                pkey = lk["projects"].get(k.lower())
+                row = [business_today().isoformat(), f"{k}-B{bid}", cust or v["c"], f"{k} {v['n']}" + (f" (Architect: {arch})" if arch else "")]
+                for d_, q_, pr_ in lines: row += [acct_key or acct, d_, q_, pr_, pkey or ""]
                 inv_rows.append(row)
-            hdr = ["IssueDate", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
+            hdr = ["IssueDate", "Reference", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
             inv_csv = csv_bytes(hdr, [r + [""] * (len(hdr) - len(r)) for r in inv_rows])
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
             readme = (f"CRC finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
-                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nmanager-draft-invoices.csv: {len(inv_rows)} T&M/NTE draft invoices in Manager's Batch Create column names, one line per person at their own rate (or one line if the project has a flat rate; {norate} line(s) have no rate and say NO RATE SET). Fixed-fee projects are billed by finance by milestone. If there are 0 draft invoices, either no billable T&M/NTE time was approved and not yet exported, or it was exported in an earlier batch. Test with one row first; Customer and Account must match Manager exactly; Lines.2+ columns are an assumption.\r\nproject-hours.csv / project-totals.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
+                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nmanager-draft-invoices.csv: {len(inv_rows)} T&M/NTE draft invoices in Manager's Batch Create column names, one line per person at their own rate (or one line if the project has a flat rate; {norate} line(s) have no rate and say NO RATE SET). Fixed-fee projects are billed by finance by milestone. If there are 0 draft invoices, either no billable T&M/NTE time was approved and not yet exported, or it was exported in an earlier batch. Reference is automatic (project no + batch). Manager's Batch Create needs Manager's internal keys for Customer, Account and Project; this app looks them up by name through the Manager link. "+("NOT FOUND IN MANAGER (those cells keep the plain name and will import blank): "+", ".join(sorted(unmatched))+". Make the names identical in Manager and CRC, or fix them in Manager. " if unmatched else "All names were found in Manager. ")+f"Test with one row first.\r\nproject-hours.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
                       + ("Override used: some payroll rows were not final (see Flags column).\r\n" if force and st["payrollBlockers"] else "")).encode()
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                z.writestr("payroll-hours.csv", payroll); z.writestr("expenses-and-mileage.csv", exp_csv); z.writestr("project-hours.csv", hrs_csv); z.writestr("project-totals.csv", totals_csv); z.writestr("manager-draft-invoices.csv", inv_csv); z.writestr("README.txt", readme)
+                z.writestr("payroll-hours.csv", payroll); z.writestr("expenses-and-mileage.csv", exp_csv); z.writestr("project-hours.csv", hrs_csv); z.writestr("manager-draft-invoices.csv", inv_csv); z.writestr("README.txt", readme)
             folder = Path(app.config["DATA_DIR"]) / "exports"; folder.mkdir(exist_ok=True); (folder / f"batch-{bid}.zip").write_bytes(buf.getvalue())
             audit("Export", "ExportBatches", bid, f"{pd['start']}..{pd['end']} {len(ex)} expenses")
         nbill = sum(1 for r_ in te if r_["Billable"] and r_["FeeType"] != "Fixed")
@@ -2208,13 +2217,15 @@ def create_app(data_dir, today=None):
           COALESCE((SELECT SUM(Hours) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) ApprovedHours,
           COALESCE((SELECT SUM(t.Hours*COALESCE(e.CostRate,0)) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) LaborCost,
           COALESCE((SELECT SUM(Hours) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus IN ('Draft','Pending')),0) PendingHours,
+          COALESCE((SELECT SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,e.BillableRate,(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
+              WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus IN ('Draft','Pending','Approved') AND COALESCE(t.Billable,1)=1),0) BillableAmt,
           COALESCE((SELECT SUM(Amount) FROM Expenses x WHERE x.ProjectID=p.ProjectID),0) Expenses
           FROM Projects p WHERE {cond} ORDER BY p.ProjectNo DESC""", prm).fetchall()
         out = []
         for r in rows:
             d = dict(r); fee = d["ContractAmount"] or 0; rate = d["HourlyRate"] or 0; cost = d["LaborCost"] + d["Expenses"]; d["TotalCost"] = round(cost, 2)
             if True:
-                billable = rate * (d["ApprovedHours"] + d["PendingHours"])
+                billable = d["BillableAmt"]                      # each hour at its own rate: project rate, else the rate on the entry, else the employee rate, else the company default
                 ft = d["FeeType"]
                 if ft == "Fixed": rev, used = fee, (100.0 * cost / fee if fee else None)
                 elif ft == "NTE": rev, used = min(billable, fee) if fee else billable, (100.0 * billable / fee if fee else None)
@@ -2226,7 +2237,7 @@ def create_app(data_dir, today=None):
                 for k in ("LaborCost", "TotalCost", "Revenue", "Margin", "ContractAmount", "HourlyRate"): d.pop(k, None)
             out.append(d)
         return jsonify(rows=out, financial=fin,
-                       note="Management estimate, not accounting. Cost = approved hours x cost rate + expenses. Fixed: budget used = cost / fee. NTE: cap used = hours x rate / cap. T&M: revenue = hours x rate.")
+                       note="Management estimate, not accounting. Cost = approved hours x cost rate + expenses. Fixed: budget used = cost / fee. NTE: cap used = hours x rate / cap. T&M: revenue = billable hours x each person's rate (a project rate wins if set).")
 
     @app.get("/api/backup")
     @need("Users.Admin")

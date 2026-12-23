@@ -42,3 +42,5 @@ dialog.ask label{display:block;margin:8px 0}dialog.ask input{width:100%}
 .hid{display:none}
 header{position:sticky;top:0;z-index:40}
 .card{overflow-x:auto}
+
+.tfix{table-layout:fixed;width:100%;border-collapse:collapse}.tg{overflow:hidden;scrollbar-gutter:stable}.tg[style*=overflow-y]{overflow-x:hidden}.tfix td,.tfix th{vertical-align:middle}

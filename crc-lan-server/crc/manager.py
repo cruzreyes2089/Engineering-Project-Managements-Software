@@ -73,3 +73,24 @@ def invoices(base, key, ttl=60):
     if hit and time.time() - hit[0] < ttl: return hit[1]
     rows = fetch_all(base, key, "/sales-invoices", "salesInvoices", FIELDS)
     _cache[(base, key)] = (time.time(), rows); return rows
+
+
+_lcache = {}
+def lookup(base, key, ttl=60):
+    """Names -> Manager keys (UUIDs). Manager's Batch Create needs the keys, not the names, for Customer, Account and Project.
+    Returns ({customers, accounts, projects}, [problems]); anything that cannot be read is simply left out."""
+    import time
+    hit = _lcache.get((base, key))
+    if hit and time.time() - hit[0] < ttl: return hit[1], hit[2]
+    out = {"customers": {}, "accounts": {}, "projects": {}}; bad = []
+    for what, path, lk in (("customers", "/customers", "customers"), ("projects", "/projects", "projects"),
+                           ("accounts", "/profit-and-loss-statement-accounts", "profitAndLossStatementAccounts")):
+        try:
+            for r in fetch_all(base, key, path, lk, None, page=100, limit=5000):
+                nm = str(r.get("name") or r.get("Name") or "").strip(); k = r.get("key") or r.get("Key")
+                if nm and k:
+                    out[what][nm.lower()] = k
+                    if what == "projects": out[what].setdefault(nm.split()[0].lower(), k)       # "26-0007 NTE Test" is found by "26-0007"
+        except ManagerError as e: bad.append(f"{what}: {e}")
+    _lcache[(base, key)] = (time.time(), out, bad)
+    return out, bad

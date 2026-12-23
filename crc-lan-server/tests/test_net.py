@@ -937,7 +937,7 @@ def test_finance_export_marks_items_once_and_locks(env):
     s = adm.get("/api/finance/status").get_json(); assert s["expensesReady"] == 1 and s["expensesUnreviewed"] == 1 and not s["periodOpen"]
     assert adm.get("/api/dashboard").get_json()["financeToExport"]["expenses"] == 1
     r = adm.post("/api/finance/export", {}); assert r.status_code == 200
-    z = zipfile.ZipFile(io.BytesIO(r.data)); assert set(z.namelist()) == {"payroll-hours.csv", "expenses-and-mileage.csv", "project-hours.csv", "project-totals.csv", "manager-draft-invoices.csv", "README.txt"} and b"Meals" in z.read("expenses-and-mileage.csv")
+    z = zipfile.ZipFile(io.BytesIO(r.data)); assert set(z.namelist()) == {"payroll-hours.csv", "expenses-and-mileage.csv", "project-hours.csv", "manager-draft-invoices.csv", "README.txt"} and b"Meals" in z.read("expenses-and-mileage.csv")
     assert adm.post("/api/finance/export", {}).status_code == 409                                  # same period twice needs an explicit re-export
     assert adm.post(f"/api/expenses/{e1}/unreview").status_code == 409                             # exported = locked
     assert adm.put(f"/api/expenses/{e1}", {"Amount": 1}).status_code == 409
@@ -998,7 +998,7 @@ def test_finance_export_includes_project_hours_and_amounts(env):
     c.execute("INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Billable,BillingRate,ApprovalStatus,Approved) VALUES(1,1,'2026-11-10',3,'Calcs',1,120,'Approved',1)")
     c.commit(); c.close()
     r = adm.post("/api/finance/export", {"force": True}); assert r.status_code == 200
-    z = zipfile.ZipFile(io.BytesIO(r.data)); h = z.read("project-hours.csv").decode("utf-8-sig"); t = z.read("project-totals.csv").decode("utf-8-sig")
+    z = zipfile.ZipFile(io.BytesIO(r.data)); h = z.read("project-hours.csv").decode("utf-8-sig"); t = h
     mi = z.read("manager-draft-invoices.csv").decode("utf-8-sig"); assert "Lines.1.SalesUnitPrice" in mi and "26-0001" in mi and "150" in mi and ",3.0," in mi
     assert "450.0" in h and "26-0001" in t and "450.0" in t                # 3 h x project rate 150
     r2 = adm.post("/api/finance/export", {"force": True, "reexport": True})
@@ -1022,7 +1022,8 @@ def test_invoice_lines_per_person_rate(env):
     h = rows[0]; q1, q2 = rows[1][h.index("Lines.1.Qty")], rows[1][h.index("Lines.2.Qty")]
     prices = {rows[1][h.index("Lines.1.SalesUnitPrice")], rows[1][h.index("Lines.2.SalesUnitPrice")]}
     assert prices == {"200.0", "120.0"} and {q1, q2} == {"2.0", "5.0"}
-    assert ",1000.0,0.0," in z.read("project-totals.csv").decode()                   # 2x200 + 5x120
+    assert "Reference" in h and "26-0001-B" in "".join(x for r_ in rows for x in r_)             # automatic Reference
+    assert sum(float(a) * float(b) for a, b in [(rows[1][h.index("Lines.1.Qty")], rows[1][h.index("Lines.1.SalesUnitPrice")]), (rows[1][h.index("Lines.2.Qty")], rows[1][h.index("Lines.2.SalesUnitPrice")])]) == 1000.0   # 2x200 + 5x120
     r2 = adm.post("/api/finance/export", {"force": True, "reexport": True}); assert r2.status_code == 200
     assert r2.headers["X-Draft-Invoices"] == "0" and "exported" in r2.headers["X-Draft-Note"]      # already exported: told why
 
