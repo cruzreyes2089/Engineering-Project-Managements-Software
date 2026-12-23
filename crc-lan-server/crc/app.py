@@ -2040,7 +2040,8 @@ def create_app(data_dir, today=None):
             pd = payroll_data(day)
             payroll = csv_bytes(["Employee No", "Employee", *pd["days"], "Approved hrs", "Pending hrs", "Vacation", "Sick", "Unpaid", "Regular hrs", "OT 1.5x hrs", "DT 2x hrs", "Final", "Flags"],
                 [[r["EmployeeNo"], r["Employee"], *[round(r["days"][x]["approved"] + r["days"][x]["leave"], 2) for x in pd["days"]], r["ApprovedHours"], r["PendingHours"], r["Vacation"], r["Sick"], r["Unpaid"], r["Regular"], r["OT15"], r["DT20"], "Yes" if r["Final"] else "No", "; ".join(r["Flags"])] for r in pd["rows"]])
-            ex = conn().execute("""SELECT x.ExpenseID,x.ExpenseDate,(SELECT LastName||', '||FirstName FROM Employees e WHERE e.EmployeeID=x.EmployeeID) Emp,p.ProjectNo,x.Category,x.Vendor,x.Amount,x.Reimbursable,x.Billable,x.Miles,x.Description
+            ex = conn().execute("""SELECT x.ExpenseID,x.ExpenseDate,(SELECT LastName||', '||FirstName FROM Employees e WHERE e.EmployeeID=x.EmployeeID) Emp,p.ProjectNo,x.Category,x.Vendor,x.Amount,x.Reimbursable,x.Billable,x.Miles,x.Description,
+                 p.ProjectName,p.FeeType,p.ContractAmount,p.HourlyRate,(SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) Client
                  FROM Expenses x LEFT JOIN Projects p ON p.ProjectID=x.ProjectID WHERE x.FinancialReviewed=1 AND x.ExportBatchID IS NULL ORDER BY x.ExpenseDate,x.ExpenseID""").fetchall()
             total = round(sum(r["Amount"] for r in ex), 2)
             te = conn().execute("""SELECT t.TimeEntryID,t.WorkDate,p.ProjectNo,p.ProjectName,p.FeeType,p.ContractAmount,p.HourlyRate,(SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) Client,
@@ -2064,8 +2065,11 @@ def create_app(data_dir, today=None):
                 if r["Billable"] and r["FeeType"] != "Fixed":
                     ln = t["L"].setdefault((r["Emp"], r["HourlyRate"] or r["BillingRate"] or 0), [0.0]); ln[0] += r["Hours"]
             for r in ex:
-                if r["Billable"] and r["ProjectNo"] in tot: tot[r["ProjectNo"]]["x"] += r["Amount"]
-                elif r["Billable"] and r["ProjectNo"]: tot[r["ProjectNo"]] = {"c": "", "n": "", "f": "", "fee": None, "h": 0.0, "bh": 0.0, "a": 0.0, "x": r["Amount"]}
+                if not r["Billable"] or not r["ProjectNo"] or not r["Amount"]: continue
+                t = tot.setdefault(r["ProjectNo"], {"c": r["Client"], "n": r["ProjectName"], "f": r["FeeType"], "fee": r["ContractAmount"], "rate": r["HourlyRate"], "h": 0.0, "bh": 0.0, "a": 0.0, "x": 0.0, "L": {}})
+                t["x"] += r["Amount"]
+                what = " - ".join(str(x).strip() for x in (r["Category"], r["Vendor"], f"{r['Miles']:g} mi" if r["Miles"] else "", r["Description"]) if x and str(x).strip())
+                t.setdefault("X", []).append((f"{r['ProjectNo']} Expense {r['ExpenseDate']}: {what}"[:200], 1, round(r["Amount"], 2)))
             totals_csv = csv_bytes(["Project", "Client", "Project name", "Fee type", "Fee / cap", "Hours", "Billable hours", "Billable labor amount (T&M/NTE)", "Billable expenses", "Batch"],
                 [[k, v["c"], v["n"], v["f"], v["fee"], round(v["h"], 2), round(v["bh"], 2), round(v["a"], 2), round(v["x"], 2), bid] for k, v in sorted(tot.items())])
             acct = (conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccount'").fetchone() or [""])[0] or ""
@@ -2074,10 +2078,12 @@ def create_app(data_dir, today=None):
             ak_ = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccountKey'").fetchone()
             acct_key = (ak_[0].strip() if ak_ and ak_[0] else "") or lk["accounts"].get(acct.strip().lower())
             for k, v in sorted(tot.items()):
-                if v["f"] in ("", "Fixed") or v["a"] <= 0: continue
-                if v["rate"]: lines = [(f"Engineering services {k} - {v['bh']:.2f} h through {pd['end']}", round(v["bh"], 2), v["rate"])]   # one flat rate for everyone
+                if v["f"] == "Fixed" or v["a"] <= 0: lines = []                          # Fixed-fee hours are billed by milestone; its billable expenses still go out
+                elif v["rate"]: lines = [(f"Engineering services {k} - {v['bh']:.2f} h through {pd['end']}", round(v["bh"], 2), v["rate"])]   # one flat rate for everyone
                 else: lines = [(f"{k} {emp} - {ln[0]:.2f} h through {pd['end']}" + ("" if rate else " - NO RATE SET"), round(ln[0], 2), rate) for (emp, rate), ln in sorted(v["L"].items())]
-                norate += sum(1 for x in lines if not x[2]); maxn = max(maxn, len(lines))
+                norate += sum(1 for x in lines if not x[2]); lines += v.get("X", [])      # billable expenses at cost, one line each
+                if not lines: continue
+                maxn = max(maxn, len(lines))
                 arch = conn().execute("""SELECT GROUP_CONCAT(COALESCE(NULLIF(c.Firm,''),TRIM(COALESCE(c.FirstName,'')||' '||c.LastName)),', ') FROM Contacts c JOIN Projects p ON p.ClientID=c.ClientID
                                           WHERE p.ProjectNo=? AND c.Role='Architect'""", (k,)).fetchone()[0]
                 cust = lk["customers"].get((v["c"] or "").strip().lower())
@@ -2090,17 +2096,25 @@ def create_app(data_dir, today=None):
             if inv_rows and not acct_key:
                 unmatched.add(f"account '{acct}' (check the name, or paste the account key in Settings > Finance export)" if acct else "revenue account (none set in Settings > Finance export)")
             unrated = sorted({f"{r['Emp']} on {r['ProjectNo']}" for r in te if r["Billable"] and r["FeeType"] != "Fixed" and not (r["HourlyRate"] or r["BillingRate"])})
+            overcap = []                                                                 # NTE: billable labor already exported plus this batch, against the cap
+            for k, v in sorted(tot.items()):
+                if v["f"] != "NTE" or not v["fee"] or v["a"] <= 0: continue
+                used = conn().execute("""SELECT COALESCE(SUM(t.Hours*COALESCE(NULLIF(p.HourlyRate,0),t.BillingRate,0)),0) FROM TimeEntries t JOIN Projects p ON p.ProjectID=t.ProjectID
+                     WHERE p.ProjectNo=? AND t.ApprovalStatus='Approved' AND t.Billable=1 AND t.ExportBatchID IS NOT NULL""", (k,)).fetchone()[0]     # this batch is already marked
+                if round(used, 2) > round(v["fee"], 2):
+                    overcap.append(f"over the not-to-exceed cap: {k} reaches ${used:,.2f} of ${v['fee']:,.2f} with this export's ${v['a']:,.2f} of labor")
             if not d.get("allowMissing"):                                                # raising here rolls everything back: no hours are marked exported
-                probs = [f"no billing rate: {x}" for x in unrated]
+                probs = overcap + [f"no billing rate: {x}" for x in unrated]
                 if mu and mk and inv_rows:
                     probs += [f"not read from Manager: {x}" for x in lk_bad if not x.startswith("accounts")] + [f"not found in Manager: {x}" for x in sorted(unmatched)]
-                if probs: raise ApiError(409, "Nothing was exported. Fix first: " + "; ".join(probs) + ".", missing=probs)
+                if probs: raise ApiError(409, "Nothing was exported. Check first: " + "; ".join(probs) + ".", missing=probs)
             hdr = ["IssueDate", "DueDate", "DueDateDate", "Reference", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
             inv_csv = csv_bytes(hdr, [r + [""] * (len(hdr) - len(r)) for r in inv_rows])
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
             readme = (f"CRC finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
-                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nmanager-draft-invoices.csv: {len(inv_rows)} T&M/NTE draft invoices in Manager's Batch Create column names, one line per person at their own rate (or one line if the project has a flat rate; {norate} line(s) have no rate and say NO RATE SET). Fixed-fee projects are billed by finance by milestone. If there are 0 draft invoices, either no billable T&M/NTE time was approved and not yet exported, or it was exported in an earlier batch. Reference is automatic (project no + batch). Manager's Batch Create needs Manager's internal keys for Customer, Account and Project; this app looks them up by name through the Manager link. "+("NOT FOUND IN MANAGER (those cells keep the plain name and will import blank): "+", ".join(sorted(unmatched))+". Make the names identical in Manager and CRC, or fix them in Manager. " if unmatched else "All names were found in Manager. ")+f"Test with one row first.\r\nproject-hours.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
+                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nmanager-draft-invoices.csv: {len(inv_rows)} draft invoices (T&M/NTE labor, plus billable expenses of any project at cost, one line each) in Manager's Batch Create column names, one line per person at their own rate (or one line if the project has a flat rate; {norate} line(s) have no rate and say NO RATE SET). Fixed-fee projects are billed by finance by milestone. If there are 0 draft invoices, either no billable T&M/NTE time was approved and not yet exported, or it was exported in an earlier batch. Reference is automatic (project no + batch). Manager's Batch Create needs Manager's internal keys for Customer, Account and Project; this app looks them up by name through the Manager link. "+("NOT FOUND IN MANAGER (those cells keep the plain name and will import blank): "+", ".join(sorted(unmatched))+". Make the names identical in Manager and CRC, or fix them in Manager. " if unmatched else "All names were found in Manager. ")+f"Test with one row first.\r\nproject-hours.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
+                      + "".join(f"WARNING: {x}. Reduce the invoice in Manager or agree the extra with the client.\r\n" for x in overcap)
                       + ("Override used: some payroll rows were not final (see Flags column).\r\n" if force and st["payrollBlockers"] else "")).encode()
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -2155,11 +2169,14 @@ def create_app(data_dir, today=None):
         except mgr.ManagerError as e: raise ApiError(502, str(e))
         bad = [b for b in bad if not b.startswith("accounts")]                           # accounts are not needed for the setup files
         if bad: raise ApiError(502, "Could not read Manager: " + "; ".join(bad))
+        # what a draft invoice can name: open T&M/NTE projects, and any project with a billable expense waiting for export
+        want = """((p.FeeType IN ('T&M','NTE') AND p.Status NOT IN ('Cancelled'))
+                   OR EXISTS(SELECT 1 FROM Expenses x WHERE x.ProjectID=p.ProjectID AND x.Billable=1 AND x.FinancialReviewed=1 AND x.ExportBatchID IS NULL))"""
         cl = conn().execute("""SELECT DISTINCT COALESCE(NULLIF(c.CompanyName,''),c.LastName) Name,
               (SELECT k.Email FROM Contacts k WHERE k.ClientID=c.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) Email
-              FROM Clients c JOIN Projects p ON p.ClientID=c.ClientID WHERE p.FeeType IN ('T&M','NTE') AND p.Status NOT IN ('Cancelled')""").fetchall()
+              FROM Clients c JOIN Projects p ON p.ClientID=c.ClientID WHERE """ + want).fetchall()
         newc = [r for r in cl if r["Name"] and r["Name"].strip().lower() not in lk["customers"]]
-        pj = conn().execute("SELECT ProjectNo,ProjectName FROM Projects WHERE FeeType IN ('T&M','NTE') AND Status NOT IN ('Cancelled') ORDER BY ProjectNo").fetchall()
+        pj = conn().execute(f"SELECT p.ProjectNo,p.ProjectName FROM Projects p WHERE {want} ORDER BY p.ProjectNo").fetchall()
         newp = [r for r in pj if r["ProjectNo"].lower() not in lk["projects"]]
         cc = csv_bytes(["Name", "Email"], [[r["Name"], r["Email"] or ""] for r in newc])
         pc = csv_bytes(["Name", "Inactive"], [[f"{r['ProjectNo']} {r['ProjectName'] or ''}".strip(), "FALSE"] for r in newp])

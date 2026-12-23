@@ -360,3 +360,8 @@ Ask two employees to do these on their own while you watch.
 - [ ] Reports > Finance export > Past exports: **Undo export** asks for a reason and a confirmation. The hours count under "not yet exported" goes back up.
 - [ ] Undo is refused while Manager still has an invoice whose Reference ends in that batch number (for example `26-0001-B4`).
 - [ ] An undone batch shows who, when and why, and has no Download button.
+
+## Retest after the expense-lines and NTE-cap build
+- [ ] Approve an expense with **Bill** ticked on a T&M project, then export: the draft invoice has the labor lines plus one line for the expense at cost.
+- [ ] A billable expense on a Fixed-fee project makes a draft invoice with only the expense line.
+- [ ] An NTE project whose exported labor passes its cap shows a warning with the amounts. **Export anyway** still works, and the README in the ZIP repeats the warning. (Expenses do not count toward the cap.)

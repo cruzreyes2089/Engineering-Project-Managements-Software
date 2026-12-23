@@ -1446,3 +1446,31 @@ def test_undo_export_and_missing_names_block(env):
         assert adm.post("/api/finance/batches/2/undo", {"reason": "x", "confirm": True}).status_code == 502 and ready() == 0    # cannot check Manager: do not undo
     finally:
         srv.server_close(); mgr._cache.clear(); mgr._lcache.clear()
+
+
+def test_billable_expense_lines_and_nte_cap_warning(env):
+    """Billable expenses reach the draft invoice (any fee type); an NTE export over its cap warns but can be overridden."""
+    import csv, io, sqlite3, zipfile
+    adm, cid = setup(env)
+    for a in ("1 Main St", "2 Main St"):
+        p = prop(adm, cid, a).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept")
+    c = sqlite3.connect(env.data / "crc.db")
+    c.execute("UPDATE Projects SET WorkAuthorized=1,Status='Active'"); c.execute("UPDATE Projects SET FeeType='NTE',ContractAmount=1000,HourlyRate=NULL WHERE ProjectID=1")      # project 2 stays Fixed
+    def log(day, h, rate): c.execute("INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Billable,BillingRate,ApprovalStatus,Approved) VALUES(1,1,?,?,'x',1,?,'Approved',1)", (day, h, rate)); c.commit()
+    def exp(pj, amt, bill, cat="Permits"):
+        c.execute("INSERT INTO Expenses(EmployeeID,ProjectID,ExpenseDate,Category,Vendor,Amount,Reimbursable,Billable,FinancialReviewed) VALUES(1,?,'2026-11-12',?,'City',?,0,?,1)", (pj, cat, amt, bill)); c.commit()
+    def inv(r):
+        assert r.status_code == 200, r.get_json()
+        z = zipfile.ZipFile(io.BytesIO(r.data)); rows = list(csv.DictReader(io.StringIO(z.read("manager-draft-invoices.csv").decode("utf-8-sig")))); return {x["Reference"][:7]: x for x in rows}, z.read("README.txt").decode()
+    log("2026-11-10", 5, 200); exp(1, 80.5, 1); exp(1, 33, 0); exp(2, 45, 1)
+    i, readme = inv(adm.post("/api/finance/export", {"force": True}))                                 # exactly at the cap: no warning
+    a, b = i["26-0001"], i["26-0002"]
+    assert (a["Lines.1.Qty"], a["Lines.1.SalesUnitPrice"], a["Lines.2.Qty"], a["Lines.2.SalesUnitPrice"]) == ("5.0", "200.0", "1", "80.5")
+    assert "Permits - City" in a["Lines.2.LineDescription"] and "33" not in str([v for k, v in a.items() if "Price" in k]) and "WARNING" not in readme
+    assert b["Lines.1.SalesUnitPrice"] == "45.0" and not b["Lines.2.Qty"] and b["Customer"] == "Acme"   # Fixed fee: only the expense
+    log("2026-11-11", 1, 200)
+    r = adm.post("/api/finance/export", {"force": True, "reexport": True}); assert r.status_code == 409
+    m = r.get_json()["missing"]; assert len(m) == 1 and "26-0001 reaches $1,200.00 of $1,000.00" in m[0] and "$200.00 of labor" in m[0]
+    i, readme = inv(adm.post("/api/finance/export", {"force": True, "reexport": True, "allowMissing": True}))
+    assert i["26-0001"]["Lines.1.Qty"] == "1.0" and "26-0002" not in i and "WARNING: over the not-to-exceed cap" in readme
+    assert adm.post("/api/finance/batches/1/undo", {"reason": "x", "confirm": True}).get_json()["expenses"] == 3        # undo releases expenses too
