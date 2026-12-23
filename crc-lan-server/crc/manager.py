@@ -36,11 +36,14 @@ def _get(base, key, path, params, timeout=10):
         raise ManagerError("Manager sent a reply this app could not read.")
 
 def fetch_all(base, key, path, listkey, fields=None, page=100, limit=5000):
+    # listkey None = use whichever list the reply holds
+    lk0 = listkey
     out, skip = [], 0
     while True:
         params = [("skip", skip), ("pageSize", page)] + [("fields", f) for f in (fields or [])]
         d = _get(base, key, path, params)
-        rows = d.get(listkey) or []
+        if lk0 is None: listkey = next((k for k, v in d.items() if isinstance(v, list)), None)
+        rows = d.get(listkey) or [] if listkey else []
         out += rows; skip += page
         if not rows or skip >= int(d.get("totalRecords") or 0) or len(out) >= limit: return out
 
@@ -83,14 +86,21 @@ def lookup(base, key, ttl=60):
     hit = _lcache.get((base, key))
     if hit and time.time() - hit[0] < ttl: return hit[1], hit[2]
     out = {"customers": {}, "accounts": {}, "projects": {}}; bad = []
-    for what, path, lk in (("customers", "/customers", "customers"), ("projects", "/projects", "projects"),
-                           ("accounts", "/profit-and-loss-statement-accounts", "profitAndLossStatementAccounts")):
-        try:
-            for r in fetch_all(base, key, path, lk, None, page=100, limit=5000):
+    paths = {"customers": ["/customers"], "projects": ["/projects"],
+             "accounts": ["/profit-and-loss-statement-accounts", "/profit-and-loss-accounts", "/chart-of-accounts", "/accounts"]}
+    for what, cands in paths.items():
+        last = None
+        for path in cands:
+            try:
+                rows = fetch_all(base, key, path, None, None, page=100, limit=5000)
+            except ManagerError as e: last = e; continue
+            last = None
+            for r in rows:
                 nm = str(r.get("name") or r.get("Name") or "").strip(); k = r.get("key") or r.get("Key")
                 if nm and k:
                     out[what][nm.lower()] = k
                     if what == "projects": out[what].setdefault(nm.split()[0].lower(), k)       # "26-0007 NTE Test" is found by "26-0007"
-        except ManagerError as e: bad.append(f"{what}: {e}")
+            break
+        if last: bad.append(f"{what}: {last}")
     _lcache[(base, key)] = (time.time(), out, bad)
     return out, bad

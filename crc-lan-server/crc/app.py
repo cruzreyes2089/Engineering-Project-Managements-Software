@@ -2072,8 +2072,9 @@ def create_app(data_dir, today=None):
                 try: lk, lk_bad = mgr.lookup(mu, mk)
                 except Exception: lk_bad = ["Manager could not be read"]
             else: lk_bad = ["Manager is not connected"]
-            acct_key = lk["accounts"].get(acct.strip().lower())
-            if acct and not acct_key: unmatched.add(f"account '{acct}'")
+            ak_ = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccountKey'").fetchone()
+            acct_key = (ak_[0].strip() if ak_ and ak_[0] else "") or lk["accounts"].get(acct.strip().lower())
+            if acct and not acct_key: unmatched.add(f"account '{acct}' (Manager's account list could not be read: paste the account key in Settings > Finance export)")
             for k, v in sorted(tot.items()):
                 if v["f"] in ("", "Fixed") or v["a"] <= 0: continue
                 if v["rate"]: lines = [(f"Engineering services {k} - {v['bh']:.2f} h through {pd['end']}", round(v["bh"], 2), v["rate"])]   # one flat rate for everyone
@@ -2120,6 +2121,7 @@ def create_app(data_dir, today=None):
         if not u or not k: raise ApiError(409, "Manager is not connected (Staff > Manager link).")
         try: lk, bad = mgr.lookup(u, k, ttl=0)
         except mgr.ManagerError as e: raise ApiError(502, str(e))
+        bad = [b for b in bad if not b.startswith("accounts")]                           # accounts are not needed for the setup files
         if bad: raise ApiError(502, "Could not read Manager: " + "; ".join(bad))
         cl = conn().execute("""SELECT DISTINCT COALESCE(NULLIF(c.CompanyName,''),c.LastName) Name,
               (SELECT k.Email FROM Contacts k WHERE k.ClientID=c.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) Email
@@ -2141,7 +2143,8 @@ def create_app(data_dir, today=None):
     def fx_get():
         r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccount'").fetchone()
         dd = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerDueDays'").fetchone()
-        return jsonify(account=r[0] if r else "", dueDays=int(dd[0]) if dd and str(dd[0]).isdigit() else 30)
+        ak = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccountKey'").fetchone()
+        return jsonify(account=r[0] if r else "", accountKey=(ak[0] if ak else "") or "", dueDays=int(dd[0]) if dd and str(dd[0]).isdigit() else 30)
 
     @app.post("/api/settings/finance-export")
     @need("Users.Admin")
@@ -2149,6 +2152,7 @@ def create_app(data_dir, today=None):
         v = (body().get("account") or "").strip()[:100]
         with Tx():
             conn().execute("INSERT INTO Settings VALUES('ManagerRevenueAccount',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (v,)); audit("Setting", "Settings", "ManagerRevenueAccount", v)
+            conn().execute("INSERT INTO Settings VALUES('ManagerRevenueAccountKey',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", ((body().get("accountKey") or "").strip()[:80],))
             try: days_ = max(0, min(365, int(body().get("dueDays") if body().get("dueDays") not in (None, "") else 30)))
             except (TypeError, ValueError): raise ApiError(400, "Due days must be a whole number.")
             conn().execute("INSERT INTO Settings VALUES('ManagerDueDays',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (str(days_),)); audit("Setting", "Settings", "ManagerDueDays", str(days_))

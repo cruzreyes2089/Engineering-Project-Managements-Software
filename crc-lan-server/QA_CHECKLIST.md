@@ -349,3 +349,8 @@ Ask two employees to do these on their own while you watch.
 - [ ] Staff: no Delete button; Deactivate remains.
 - [ ] Reports > Finance export > "1. Manager setup files" downloads a ZIP with only the customers and projects missing in Manager. Import them in Manager (Customers, then Projects, Batch Create), then "2. Export for finance".
 - [ ] Manager draft invoices have DueDate (Settings > Finance export, default 30 days) and Reference; Customer, Account and Project are filled in Manager's Batch Create preview.
+
+## Retest after the Manager lookup fix
+- [ ] "1. Manager setup files" downloads a ZIP (no "accounts 404" error).
+- [ ] Draft invoices: the README in the ZIP lists any name not found. If the account is listed, paste its key in Settings > Finance export (Account key) and export again.
+- [ ] Time page guide is shorter (two columns).
