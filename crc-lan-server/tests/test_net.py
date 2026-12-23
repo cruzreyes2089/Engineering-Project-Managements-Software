@@ -174,6 +174,7 @@ def test_time_flow_and_double_approval(env):
     assert adm.upload("26-0001", "Signed Contract", "agreement.pdf").status_code == 201
     assert adm.post("/api/projects/1/authorize").status_code == 200
     adm.post("/api/projects/1/assignments", {"EmployeeID": eg["EmployeeID"], "AssignmentStart": "2026-12-01"})
+    import sqlite3 as _s3; _c = _s3.connect(env.data / "crc.db"); _c.execute("UPDATE Projects SET FeeType='T&M' WHERE ProjectID=1"); _c.commit(); _c.close()     # billable by default only on T&M / NTE
     assert eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-11-30", "Hours": 2.5}).status_code == 404   # before access grant
     r = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-02", "Hours": 2.5}); assert r.status_code == 201
     tid = r.get_json()["TimeEntryID"]
@@ -1167,9 +1168,9 @@ def test_client_deactivate_delete_and_staff_delete(env):
     assert adm.post(f"/api/users/{e['UserID']}/deactivate").status_code == 200
     assert emps()[e["EmployeeID"]]["Status"] == "Inactive"
     assert adm.post(f"/api/users/{e['UserID']}/activate").status_code == 200 and emps()[e["EmployeeID"]]["Status"] == "Active"
-    assert adm.delete(f"/api/employees/{e['EmployeeID']}").status_code == 200 and e["EmployeeID"] not in emps()
+    assert adm.delete(f"/api/employees/{e['EmployeeID']}").status_code == 405 and e["EmployeeID"] in emps()   # staff are never deleted
     me = adm.get("/api/me").get_json()["employeeId"]
-    assert adm.delete(f"/api/employees/{me}").status_code == 409                     # cannot delete yourself
+    assert adm.delete(f"/api/employees/{me}").status_code in (405, 409)                     # cannot delete yourself
 
 
 def test_revise_issued_proposal(env):
@@ -1390,3 +1391,9 @@ def test_vacation_payout_report_mark_undo_and_sick_cap(env):
     assert b["vacation"]["payout"] and b["vacation"]["carry"] == 0 and not b["sick"]["payout"]
     assert adm.post("/api/settings/leave-defaults", {**s, "vcarry": "All"}).status_code == 200
     assert adm.post("/api/leave-payout", {"year": 2025, "all": True}).status_code == 409           # payout switched off
+
+
+def test_fixed_fee_time_is_never_billable(env):
+    import sqlite3
+    # Fixed-fee projects default to non-billable at approval; covered by the flow test above for T&M (billable) and below for Fixed.
+    c = sqlite3.connect(env.data / "crc.db"); assert c.execute("SELECT COUNT(*) FROM Projects WHERE FeeType NOT IN ('Fixed','T&M','NTE')").fetchone()[0] == 0

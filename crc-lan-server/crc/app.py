@@ -764,6 +764,7 @@ def create_app(data_dir, today=None):
     @app.delete("/api/employees/<int:eid>")
     @need("Users.Admin")
     def employee_delete(eid):
+        raise ApiError(405, "Staff are never deleted: their time, expense and approval history must stay for audits. Use Deactivate instead.")
         with Tx():
             if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=?", (eid,)).fetchone(): raise ApiError(404, "Not found.")
             if eid == g.user["emp"]: raise ApiError(409, "You cannot delete yourself.")
@@ -1021,14 +1022,21 @@ def create_app(data_dir, today=None):
         mon, sun = week_bounds(request.args.get("week") or business_today().isoformat())
         emp = int(request.args.get("employee") or g.user["emp"])
         if emp != g.user["emp"] and "TimeApproval.View" not in g.user["perms"]: raise ApiError(403, "Not permitted.")
-        rows = conn().execute("""SELECT t.TimeEntryID,t.ProjectID,t.Activity,t.WorkDate,t.Hours,t.ApprovalStatus,t.Notes,p.ProjectNo FROM TimeEntries t
+        rows = conn().execute("""SELECT t.TimeEntryID,t.ProjectID,t.Activity,t.WorkDate,t.Hours,t.ApprovalStatus,t.Notes,p.ProjectNo,p.FeeType FROM TimeEntries t
               LEFT JOIN Projects p ON p.ProjectID=t.ProjectID WHERE t.EmployeeID=? AND t.WorkDate BETWEEN ? AND ? AND t.ApprovalStatus<>'Rejected' ORDER BY p.ProjectNo,t.Activity""", (emp, mon.isoformat(), sun.isoformat())).fetchall()
         wr = conn().execute("SELECT * FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
         leave = conn().execute("SELECT StartDate,EndDate,LeaveType,HoursPerDay FROM TimeOff WHERE EmployeeID=? AND Status='Approved' AND StartDate<=? AND EndDate>=?", (emp, sun.isoformat(), mon.isoformat())).fetchall()
         clocked = {(mon + timedelta(days=i)).isoformat(): round(clocked_hours(emp, (mon + timedelta(days=i)).isoformat()), 2) for i in range(7)} if emp_row(emp)["TimeMethod"] == "Clock" else None
+        er = emp_row(emp); cards = cards_for(emp, mon.isoformat(), sun.isoformat()) if er["TimeMethod"] == "Card" else None
+        ot = meal = None
+        if cards is not None:
+            meal = [dd for dd, cv in sorted(cards.items()) if cv["hours"] > 6 and cv["lunch"] < 30]
+            rule = overtime_rule()
+            if not er["Exempt"] and rule != "None":
+                dh = [round(cards[(mon + timedelta(days=i)).isoformat()]["hours"], 2) if (mon + timedelta(days=i)).isoformat() in cards else 0.0 for i in range(7)]
+                r_, o_, d_ = split_week(dh, rule); ot = {"regular": r_, "ot": o_, "dt": d_, "rule": rule}
         return jsonify(week=mon.isoformat(), employee=emp, status=(wr["Status"] if wr else "Open"), reviewNotes=(wr["Notes"] if wr else None),
-                       entries=[dict(r) for r in rows], leave=[dict(r) for r in leave], clocked=clocked,
-                       cards=cards_for(emp, mon.isoformat(), sun.isoformat()) if emp_row(emp)["TimeMethod"] == "Card" else None)
+                       entries=[dict(r) for r in rows], leave=[dict(r) for r in leave], clocked=clocked, cards=cards, overtime=ot, mealMissing=meal)
 
     @app.put("/api/timesheet")
     @need("TimeEntries.Edit")
@@ -1139,7 +1147,7 @@ def create_app(data_dir, today=None):
                 rate = emp_rate(emp)
                 nb = set(d.get("nonBillableProjectIds") or [])
                 for e in conn().execute("SELECT TimeEntryID,ProjectID,Activity FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Pending'", (emp, mon.isoformat(), sun.isoformat())).fetchall():
-                    bill = 1 if e["ProjectID"] and e["ProjectID"] not in nb else 0
+                    bill = 1 if e["ProjectID"] and e["ProjectID"] not in nb and (conn().execute("SELECT FeeType FROM Projects WHERE ProjectID=?", (e["ProjectID"],)).fetchone() or [""])[0] in ("T&M", "NTE") else 0   # Fixed-fee time is never billed by the hour
                     conn().execute("UPDATE TimeEntries SET ApprovalStatus='Approved',Approved=1,ApprovedByEmployeeID=?,ApprovalDate=?,ApprovalNotes=?,Billable=?,BillingRate=?,RowVersion=RowVersion+1 WHERE TimeEntryID=?",
                                    (g.user["emp"], utcnow(), d.get("notes"), bill, rate if bill else None, e["TimeEntryID"]))
                     conn().execute("INSERT INTO TimeApprovalAudit(TimeEntryID,ActionDate,ActionByUserID,ActionByEmployeeID,ActionType,PreviousStatus,NewStatus,Notes) VALUES(?,?,?,?,?,?,?,?)",
@@ -2057,6 +2065,7 @@ def create_app(data_dir, today=None):
             totals_csv = csv_bytes(["Project", "Client", "Project name", "Fee type", "Fee / cap", "Hours", "Billable hours", "Billable labor amount (T&M/NTE)", "Billable expenses", "Batch"],
                 [[k, v["c"], v["n"], v["f"], v["fee"], round(v["h"], 2), round(v["bh"], 2), round(v["a"], 2), round(v["x"], 2), bid] for k, v in sorted(tot.items())])
             acct = (conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccount'").fetchone() or [""])[0] or ""
+            dd_ = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerDueDays'").fetchone(); due_days = int(dd_[0]) if dd_ and str(dd_[0]).isdigit() else 30
             inv_rows = []; maxn = 1; norate = 0; unmatched = set(); lk, lk_bad = {"customers": {}, "accounts": {}, "projects": {}}, []
             mu, mk = mgr_cfg()
             if mu and mk:
@@ -2075,10 +2084,10 @@ def create_app(data_dir, today=None):
                 cust = lk["customers"].get((v["c"] or "").strip().lower())
                 if not cust: unmatched.add(f"customer '{v['c']}'")
                 pkey = lk["projects"].get(k.lower())
-                row = [business_today().isoformat(), f"{k}-B{bid}", cust or v["c"], f"{k} {v['n']}" + (f" (Architect: {arch})" if arch else "")]
+                row = [business_today().isoformat(), (business_today() + timedelta(days=due_days)).isoformat(), f"{k}-B{bid}", cust or v["c"], f"{k} {v['n']}" + (f" (Architect: {arch})" if arch else "")]
                 for d_, q_, pr_ in lines: row += [acct_key or acct, d_, q_, pr_, pkey or ""]
                 inv_rows.append(row)
-            hdr = ["IssueDate", "Reference", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
+            hdr = ["IssueDate", "DueDate", "Reference", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
             inv_csv = csv_bytes(hdr, [r + [""] * (len(hdr) - len(r)) for r in inv_rows])
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
@@ -2103,11 +2112,36 @@ def create_app(data_dir, today=None):
         if not p.is_file(): raise ApiError(404, "Not found.")
         return send_file(p, as_attachment=True, download_name=f"crc-finance-batch-{bid}.zip")
 
+    @app.get("/api/finance/manager-setup")
+    @need("Expenses.Admin", "Reports.EmployeeTime")
+    def manager_setup():
+        """Clients and projects that are not in Manager yet, as Manager Batch Create files. Import these BEFORE exporting invoices."""
+        u, k = mgr_cfg()
+        if not u or not k: raise ApiError(409, "Manager is not connected (Staff > Manager link).")
+        try: lk, bad = mgr.lookup(u, k, ttl=0)
+        except mgr.ManagerError as e: raise ApiError(502, str(e))
+        if bad: raise ApiError(502, "Could not read Manager: " + "; ".join(bad))
+        cl = conn().execute("""SELECT DISTINCT COALESCE(NULLIF(c.CompanyName,''),c.LastName) Name,
+              (SELECT k.Email FROM Contacts k WHERE k.ClientID=c.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) Email
+              FROM Clients c JOIN Projects p ON p.ClientID=c.ClientID WHERE p.FeeType IN ('T&M','NTE') AND p.Status NOT IN ('Cancelled')""").fetchall()
+        newc = [r for r in cl if r["Name"] and r["Name"].strip().lower() not in lk["customers"]]
+        pj = conn().execute("SELECT ProjectNo,ProjectName FROM Projects WHERE FeeType IN ('T&M','NTE') AND Status NOT IN ('Cancelled') ORDER BY ProjectNo").fetchall()
+        newp = [r for r in pj if r["ProjectNo"].lower() not in lk["projects"]]
+        cc = csv_bytes(["Name", "Email"], [[r["Name"], r["Email"] or ""] for r in newc])
+        pc = csv_bytes(["Name", "Inactive"], [[f"{r['ProjectNo']} {r['ProjectName'] or ''}".strip(), "FALSE"] for r in newp])
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("manager-new-customers.csv", cc); z.writestr("manager-new-projects.csv", pc)
+            z.writestr("README.txt", (f"{len(newc)} customer(s) and {len(newp)} project(s) are not in Manager yet.\r\n1. Manager > Customers > Batch Operations > Batch Create: paste manager-new-customers.csv.\r\n2. Manager > Projects > Batch Create: paste manager-new-projects.csv.\r\n3. Then run the finance export. Invoices find customers and projects by name.\r\nIf Manager's Batch Create says a column is unknown, delete that column.\r\n").encode())
+        r = app.response_class(buf.getvalue(), mimetype="application/zip"); r.headers["X-New-Customers"] = str(len(newc)); r.headers["X-New-Projects"] = str(len(newp))
+        r.headers["Content-Disposition"] = "attachment; filename=crc-manager-setup.zip"; return r
+
     @app.get("/api/settings/finance-export")
     @need("Users.Admin")
     def fx_get():
         r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerRevenueAccount'").fetchone()
-        return jsonify(account=r[0] if r else "")
+        dd = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ManagerDueDays'").fetchone()
+        return jsonify(account=r[0] if r else "", dueDays=int(dd[0]) if dd and str(dd[0]).isdigit() else 30)
 
     @app.post("/api/settings/finance-export")
     @need("Users.Admin")
@@ -2115,6 +2149,9 @@ def create_app(data_dir, today=None):
         v = (body().get("account") or "").strip()[:100]
         with Tx():
             conn().execute("INSERT INTO Settings VALUES('ManagerRevenueAccount',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (v,)); audit("Setting", "Settings", "ManagerRevenueAccount", v)
+            try: days_ = max(0, min(365, int(body().get("dueDays") if body().get("dueDays") not in (None, "") else 30)))
+            except (TypeError, ValueError): raise ApiError(400, "Due days must be a whole number.")
+            conn().execute("INSERT INTO Settings VALUES('ManagerDueDays',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (str(days_),)); audit("Setting", "Settings", "ManagerDueDays", str(days_))
         return jsonify(ok=True)
 
     @app.get("/api/settings/hsts")

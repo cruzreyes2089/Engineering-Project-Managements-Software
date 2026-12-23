@@ -339,3 +339,13 @@ Ask two employees to do these on their own while you watch.
 - [ ] Staff edit: label reads "Use company default billing rate"; unchecked shows the person's rate.
 - [ ] Reports > Project summary: T&M and NTE projects show Est. revenue = hours x rate, no false LOSS.
 - [ ] Finance export has no project-totals.csv; manager-draft-invoices.csv has Reference (project-Bbatch); Customer/Account/Project hold Manager keys when names match; README lists names not found in Manager.
+
+## Retest after the billable-default, Manager import and time-page polish build
+- [ ] Time (card): add row has "OR"; the guide is a short list on the right; project rows show the number with the address in small text underneath.
+- [ ] Time (card): a day with over 6 h worked and lunch under 30 min gets a red lunch box and a note after saving; an estimated regular / OT / DT line shows under the table.
+- [ ] Approvals > Time: review shows the same estimate and meal note. Billable box is unchecked for Fixed-fee (disabled, "Fixed fee"), checked for T&M and NTE. Approving a Fixed-fee week leaves its hours non-billable.
+- [ ] Reports: tabs are Finance export, Hours, Project summary, Workload, Leave payout. Unlinked Manager invoices (if any) show under Project summary. Summary columns: Est. revenue, Labor cost, Expenses, Est. margin.
+- [ ] Staff, Reports and Settings open without waiting several seconds.
+- [ ] Staff: no Delete button; Deactivate remains.
+- [ ] Reports > Finance export > "1. Manager setup files" downloads a ZIP with only the customers and projects missing in Manager. Import them in Manager (Customers, then Projects, Batch Create), then "2. Export for finance".
+- [ ] Manager draft invoices have DueDate (Settings > Finance export, default 30 days) and Reference; Customer, Account and Project are filled in Manager's Batch Create preview.
