@@ -1439,7 +1439,8 @@ def test_undo_export_and_missing_names_block(env):
         data["customers"] = [{"key": "CUS", "name": "acme"}]; data["projects"] = [{"key": "PRJ", "name": "26-0001 Retaining wall"}]
         r = adm.post("/api/finance/export", {"force": True}); assert r.status_code == 200              # no re-export tick, no override needed
         rows = list(csv.reader(io.StringIO(zipfile.ZipFile(io.BytesIO(r.data)).read("manager-draft-invoices.csv").decode("utf-8-sig"))))
-        v = dict(zip(rows[0], rows[1])); assert (v["Customer"], v["Lines.1.Account"], v["Lines.2.Project"], v["Reference"]) == ("CUS", "ACC", "PRJ", "26-0001-B2")
+        v = dict(zip(rows[0], rows[1])); assert v["DueDate"] == "By" and v["DueDateDate"] == "2027-01-02"     # Manager ignores a date placed in DueDate
+        assert (v["Customer"], v["Lines.1.Account"], v["Lines.2.Project"], v["Reference"]) == ("CUS", "ACC", "PRJ", "26-0001-B2")
         assert float(v["Lines.1.Qty"]) * float(v["Lines.1.SalesUnitPrice"]) + float(v["Lines.2.Qty"]) * float(v["Lines.2.SalesUnitPrice"]) == 1000
         srv.shutdown(); srv.server_close()
         assert adm.post("/api/finance/batches/2/undo", {"reason": "x", "confirm": True}).status_code == 502 and ready() == 0    # cannot check Manager: do not undo

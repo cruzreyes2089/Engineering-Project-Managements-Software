@@ -223,7 +223,7 @@ Write each temporary password on paper, sign in once, and set a new password of 
 
 ### F6. Manager accepts the draft invoice
 - **Do:** In CRC click **1. Manager setup files** and import the customers, then the projects, into Manager. Then click **2. Export for finance**. If CRC lists something not found in Manager, choose **Go back and fix**. Paste `manager-draft-invoices.csv` into Sales Invoices, Batch Create. Click **Next**, then **Batch Create**.
-- **Expect:** The preview shows the Customer, Account and Project filled in. The invoice total is $1,000.00 and it is not marked "Paid in full".
+- **Expect:** The preview shows the Customer, Account and Project filled in, and the due date (not just "Net"). The invoice total is $1,000.00 and it is not marked "Paid in full".
 - [ ] PASS  [ ] FAIL   Date: ______   Notes:
 
 ### F7. CRC agrees with Manager

@@ -2084,7 +2084,7 @@ def create_app(data_dir, today=None):
                 if not cust: unmatched.add(f"customer '{v['c']}'")
                 pkey = lk["projects"].get(k.lower())
                 if not pkey: unmatched.add(f"project '{k}'")
-                row = [business_today().isoformat(), (business_today() + timedelta(days=due_days)).isoformat(), f"{k}-B{bid}", cust or v["c"], f"{k} {v['n']}" + (f" (Architect: {arch})" if arch else "")]
+                row = [business_today().isoformat(), "By", (business_today() + timedelta(days=due_days)).isoformat(), f"{k}-B{bid}", cust or v["c"], f"{k} {v['n']}" + (f" (Architect: {arch})" if arch else "")]
                 for d_, q_, pr_ in lines: row += [acct_key or acct, d_, q_, pr_, pkey or ""]
                 inv_rows.append(row)
             if inv_rows and not acct_key:
@@ -2095,7 +2095,7 @@ def create_app(data_dir, today=None):
                 if mu and mk and inv_rows:
                     probs += [f"not read from Manager: {x}" for x in lk_bad if not x.startswith("accounts")] + [f"not found in Manager: {x}" for x in sorted(unmatched)]
                 if probs: raise ApiError(409, "Nothing was exported. Fix first: " + "; ".join(probs) + ".", missing=probs)
-            hdr = ["IssueDate", "DueDate", "Reference", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
+            hdr = ["IssueDate", "DueDate", "DueDateDate", "Reference", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
             inv_csv = csv_bytes(hdr, [r + [""] * (len(hdr) - len(r)) for r in inv_rows])
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
