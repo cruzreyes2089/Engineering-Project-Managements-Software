@@ -653,7 +653,8 @@ def create_app(data_dir, today=None):
                ORDER BY p.ProjectNo DESC""", (u["emp"], business_today().isoformat(), business_today().isoformat())).fetchall()
         res = [dict(r) for r in rows]
         if "Projects.Admin" not in u["perms"] and "ProjectPlanning.Financial" not in u["perms"]:
-            for r in res: r.pop("ContractAmount", None)
+            for r in res:
+                for k in ("ContractAmount", "HourlyRate", "CapUsed"): r.pop(k, None)      # no fee, rate or cap for people without fee access
         return jsonify(res)
 
     @app.get("/api/projects/<int:pj>/folders")
@@ -2002,6 +2003,48 @@ def create_app(data_dir, today=None):
     def last_period_day():
         s, _ = pay_period(None); return (s - timedelta(days=1)).isoformat()
 
+    # What each payroll file reported is kept day by day (PayrollReported), so hours or time off approved after their pay period
+    # was exported (or corrected later) are found and sent once, with the next export. Nobody goes unpaid because of a late approval.
+    def payroll_current(emp, a, z):
+        """{(day, kind): approved hours} for one employee; kind is Work, Vacation, Sick or Unpaid."""
+        out = {(r[0], "Work"): r[1] for r in conn().execute("SELECT WorkDate,SUM(Hours) FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Approved' GROUP BY WorkDate", (emp, a, z))}
+        for o in conn().execute("SELECT * FROM TimeOff WHERE EmployeeID=? AND Status='Approved' AND StartDate<=? AND EndDate>=?", (emp, z, a)):
+            d, last = max(date.fromisoformat(o["StartDate"]), date.fromisoformat(a)), min(date.fromisoformat(o["EndDate"]), date.fromisoformat(z))
+            while d <= last:
+                if d.weekday() < 5: k = (d.isoformat(), o["LeaveType"]); out[k] = out.get(k, 0.0) + o["HoursPerDay"]
+                d += timedelta(days=1)
+        return out
+
+    def payroll_reported():
+        """{employee: {(day, kind): hours}} already sent to payroll. A newer export of the same period replaces the older one."""
+        rep = {}
+        for b in conn().execute("SELECT BatchID,PeriodStart,PeriodEnd FROM ExportBatches WHERE Kind='finance' AND UndoneAt IS NULL ORDER BY BatchID").fetchall():
+            for m in rep.values():
+                for k in [k for k in m if b["PeriodStart"] <= k[0] <= b["PeriodEnd"]]: del m[k]
+            for r in conn().execute("SELECT EmployeeID,WorkDate,Kind,Hours FROM PayrollReported WHERE BatchID=?", (b["BatchID"],)):
+                m = rep.setdefault(r["EmployeeID"], {}); k = (r["WorkDate"], r["Kind"]); m[k] = m.get(k, 0.0) + r["Hours"]
+        return rep
+
+    def late_payroll(before):
+        """Differences for weeks before the pay period that starts on `before`, back to the first period ever exported."""
+        lo = conn().execute("SELECT MIN(PeriodStart) FROM ExportBatches WHERE Kind='finance'").fetchone()[0]
+        if not lo or lo >= before: return []
+        z = (date.fromisoformat(before) - timedelta(days=1)).isoformat(); rep = payroll_reported(); rule = overtime_rule(); out = []
+        for e in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,Exempt FROM Employees ORDER BY LastName").fetchall():
+            now = payroll_current(e["EmployeeID"], lo, z); old = {k: v for k, v in rep.get(e["EmployeeID"], {}).items() if lo <= k[0] <= z}
+            diff = {k: round(now.get(k, 0.0) - old.get(k, 0.0), 2) for k in set(now) | set(old)}; diff = {k: v for k, v in diff.items() if abs(v) >= 0.01}
+            wk = date.fromisoformat(before) - timedelta(days=7)
+            while wk + timedelta(days=6) >= date.fromisoformat(lo):
+                days = [(wk + timedelta(days=i)).isoformat() for i in range(7)]; dd = {k: v for k, v in diff.items() if k[0] in days}
+                if dd:
+                    w_now, w_old = [now.get((x, "Work"), 0.0) for x in days], [old.get((x, "Work"), 0.0) for x in days]
+                    a_, b_ = (split_week(w_now, rule), split_week(w_old, rule)) if not e["Exempt"] and rule != "None" else ((sum(w_now), 0, 0), (sum(w_old), 0, 0))
+                    g_ = lambda kind: round(sum(v for k, v in dd.items() if k[1] == kind), 2)
+                    out.append({"EmployeeID": e["EmployeeID"], "EmployeeNo": e["EmployeeNo"], "Employee": e["Name"], "WeekOf": days[0], "Before": round(sum(w_old), 2), "Now": round(sum(w_now), 2), "Hours": g_("Work"),
+                                "Regular": round(a_[0] - b_[0], 2), "OT15": round(a_[1] - b_[1], 2), "DT20": round(a_[2] - b_[2], 2), "Vacation": g_("Vacation"), "Sick": g_("Sick"), "Unpaid": g_("Unpaid"), "deltas": dd})
+                wk -= timedelta(days=7)
+        return sorted(out, key=lambda r: (r["Employee"], r["WeekOf"]))
+
     def finance_status(day):
         c = conn(); pd = payroll_data(day)
         batch = c.execute("SELECT BatchID,CreatedAt,CreatedBy FROM ExportBatches WHERE Kind='finance' AND UndoneAt IS NULL AND PeriodStart=? ORDER BY BatchID DESC LIMIT 1", (pd["start"],)).fetchone()
@@ -2010,7 +2053,8 @@ def create_app(data_dir, today=None):
         th = c.execute("SELECT COUNT(*),COALESCE(SUM(Hours),0) FROM TimeEntries WHERE ApprovalStatus='Approved' AND ProjectID IS NOT NULL AND ExportBatchID IS NULL AND WorkDate<=?", (pd["end"],)).fetchone()
         blockers = [{"employee": r["Employee"], "why": ("Time not approved" if r["PendingHours"] else "Needs review") + ("; " + "; ".join(r["Flags"]) if r["Flags"] else "")} for r in pd["rows"] if not r["Final"]]
         return {"periodStart": pd["start"], "periodEnd": pd["end"], "periodOpen": pd["end"] >= business_today().isoformat(), "payrollExported": dict(batch) if batch else None,
-                "payrollBlockers": blockers, "expensesReady": ready[0], "expensesReadyTotal": round(ready[1], 2), "expensesUnreviewed": unrev, "projectHoursReady": round(th[1], 2), "projectEntriesReady": th[0]}
+                "payrollBlockers": blockers, "expensesReady": ready[0], "expensesReadyTotal": round(ready[1], 2), "expensesUnreviewed": unrev, "projectHoursReady": round(th[1], 2), "projectEntriesReady": th[0],
+                "late": [{k: v for k, v in r.items() if k != "deltas"} for r in late_payroll(pd["start"])]}
 
     @app.get("/api/finance/status")
     @need("Expenses.Admin", "Reports.EmployeeTime")
@@ -2043,13 +2087,21 @@ def create_app(data_dir, today=None):
             ex = conn().execute("""SELECT x.ExpenseID,x.ExpenseDate,(SELECT LastName||', '||FirstName FROM Employees e WHERE e.EmployeeID=x.EmployeeID) Emp,p.ProjectNo,x.Category,x.Vendor,x.Amount,x.Reimbursable,x.Billable,x.Miles,x.Description,
                  p.ProjectName,p.FeeType,p.ContractAmount,p.HourlyRate,(SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) Client
                  FROM Expenses x LEFT JOIN Projects p ON p.ProjectID=x.ProjectID WHERE x.FinancialReviewed=1 AND x.ExportBatchID IS NULL ORDER BY x.ExpenseDate,x.ExpenseID""").fetchall()
+            late = late_payroll(pd["start"])
+            late_csv = csv_bytes(["Employee No", "Employee", "Week of", "Hours already reported", "Hours now approved", "Late hrs to pay", "Regular hrs", "OT 1.5x hrs", "DT 2x hrs", "Vacation", "Sick", "Unpaid"],
+                [[r["EmployeeNo"], r["Employee"], r["WeekOf"], r["Before"], r["Now"], r["Hours"], r["Regular"], r["OT15"], r["DT20"], r["Vacation"], r["Sick"], r["Unpaid"]] for r in late])
             total = round(sum(r["Amount"] for r in ex), 2)
             te = conn().execute("""SELECT t.TimeEntryID,t.WorkDate,p.ProjectNo,p.ProjectName,p.FeeType,p.ContractAmount,p.HourlyRate,(SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) Client,
                  e.LastName||', '||e.FirstName Emp,t.Activity,t.Hours,t.Billable,t.BillingRate FROM TimeEntries t JOIN Projects p ON p.ProjectID=t.ProjectID JOIN Employees e ON e.EmployeeID=t.EmployeeID
                  WHERE t.ApprovalStatus='Approved' AND t.ExportBatchID IS NULL AND t.WorkDate<=? ORDER BY p.ProjectNo,t.WorkDate,e.LastName""", (pd["end"],)).fetchall()
-            cur = conn().execute("INSERT INTO ExportBatches(Kind,CreatedAt,CreatedBy,PeriodStart,PeriodEnd,Details) VALUES('finance',?,?,?,?,?)",
-                                 (utcnow(), g.user["name"], pd["start"], pd["end"], f"{len(pd['rows'])} payroll rows; {len(te)} time entries; {len(ex)} expenses ${total:.2f}" + ("; override" if force else "") + ("; re-export" if redo else "")))
+            cur = conn().execute("INSERT INTO ExportBatches(Kind,CreatedAt,CreatedBy,PeriodStart,PeriodEnd,Details,PayrollSnap) VALUES('finance',?,?,?,?,?,1)",
+                                 (utcnow(), g.user["name"], pd["start"], pd["end"], f"{len(pd['rows'])} payroll rows; " + (f"{len(late)} late payroll rows; " if late else "") + f"{len(te)} time entries; {len(ex)} expenses ${total:.2f}" + ("; override" if force else "") + ("; re-export" if redo else "")))
             bid = cur.lastrowid
+            for r in pd["rows"]:
+                for (dy, kind), h in payroll_current(r["EmployeeID"], pd["start"], pd["end"]).items():
+                    if h: conn().execute("INSERT INTO PayrollReported VALUES(?,?,?,?,?,0)", (bid, r["EmployeeID"], dy, kind, h))
+            for r in late:
+                for (dy, kind), h in r["deltas"].items(): conn().execute("INSERT INTO PayrollReported VALUES(?,?,?,?,?,1)", (bid, r["EmployeeID"], dy, kind, h))
             if ex: conn().execute(f"UPDATE Expenses SET ExportBatchID=? WHERE ExpenseID IN ({','.join('?'*len(ex))})", [bid] + [r["ExpenseID"] for r in ex])
             if te: conn().execute(f"UPDATE TimeEntries SET ExportBatchID=? WHERE TimeEntryID IN ({','.join('?'*len(te))})", [bid] + [r["TimeEntryID"] for r in te])
             def amt(r):
@@ -2068,7 +2120,8 @@ def create_app(data_dir, today=None):
                 if not r["Billable"] or not r["ProjectNo"] or not r["Amount"]: continue
                 t = tot.setdefault(r["ProjectNo"], {"c": r["Client"], "n": r["ProjectName"], "f": r["FeeType"], "fee": r["ContractAmount"], "rate": r["HourlyRate"], "h": 0.0, "bh": 0.0, "a": 0.0, "x": 0.0, "L": {}})
                 t["x"] += r["Amount"]
-                what = " - ".join(str(x).strip() for x in (r["Category"], r["Vendor"], f"{r['Miles']:g} mi" if r["Miles"] else "", r["Description"]) if x and str(x).strip())
+                miles = f"{r['Miles']:g} mi" if r["Miles"] and f"{r['Miles']:g} mi" not in (r["Description"] or "") else ""
+                what = " - ".join(str(x).strip() for x in (r["Category"], r["Vendor"], miles, r["Description"]) if x and str(x).strip())
                 t.setdefault("X", []).append((f"{r['ProjectNo']} Expense {r['ExpenseDate']}: {what}"[:200], 1, round(r["Amount"], 2)))
             totals_csv = csv_bytes(["Project", "Client", "Project name", "Fee type", "Fee / cap", "Hours", "Billable hours", "Billable labor amount (T&M/NTE)", "Billable expenses", "Batch"],
                 [[k, v["c"], v["n"], v["f"], v["fee"], round(v["h"], 2), round(v["bh"], 2), round(v["a"], 2), round(v["x"], 2), bid] for k, v in sorted(tot.items())])
@@ -2113,18 +2166,20 @@ def create_app(data_dir, today=None):
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
             readme = (f"CRC finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
-                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\nmanager-draft-invoices.csv: {len(inv_rows)} draft invoices (T&M/NTE labor, plus billable expenses of any project at cost, one line each) in Manager's Batch Create column names, one line per person at their own rate (or one line if the project has a flat rate; {norate} line(s) have no rate and say NO RATE SET). Fixed-fee projects are billed by finance by milestone. If there are 0 draft invoices, either no billable T&M/NTE time was approved and not yet exported, or it was exported in an earlier batch. Reference is automatic (project no + batch). Manager's Batch Create needs Manager's internal keys for Customer, Account and Project; this app looks them up by name through the Manager link. "+("NOT FOUND IN MANAGER (those cells keep the plain name and will import blank): "+", ".join(sorted(unmatched))+". Make the names identical in Manager and CRC, or fix them in Manager. " if unmatched else "All names were found in Manager. ")+f"Test with one row first.\r\nproject-hours.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
+                      f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\n" + (f"payroll-late-hours.csv: PAY THESE TOO. {len(late)} row(s) approved or corrected after their pay period was exported; they are not in payroll-hours.csv and will not be repeated in a later export\r\n" if late else "") + f"manager-draft-invoices.csv: {len(inv_rows)} draft invoices (T&M/NTE labor, plus billable expenses of any project at cost, one line each) in Manager's Batch Create column names, one line per person at their own rate (or one line if the project has a flat rate; {norate} line(s) have no rate and say NO RATE SET). Fixed-fee projects are billed by finance by milestone. If there are 0 draft invoices, either no billable T&M/NTE time was approved and not yet exported, or it was exported in an earlier batch. Reference is automatic (project no + batch). Manager's Batch Create needs Manager's internal keys for Customer, Account and Project; this app looks them up by name through the Manager link. "+("NOT FOUND IN MANAGER (those cells keep the plain name and will import blank): "+", ".join(sorted(unmatched))+". Make the names identical in Manager and CRC, or fix them in Manager. " if unmatched else "All names were found in Manager. ")+f"Test with one row first.\r\nproject-hours.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
                       + "".join(f"WARNING: {x}. Reduce the invoice in Manager or agree the extra with the client.\r\n" for x in overcap)
                       + ("Override used: some payroll rows were not final (see Flags column).\r\n" if force and st["payrollBlockers"] else "")).encode()
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-                z.writestr("payroll-hours.csv", payroll); z.writestr("expenses-and-mileage.csv", exp_csv); z.writestr("project-hours.csv", hrs_csv); z.writestr("manager-draft-invoices.csv", inv_csv); z.writestr("README.txt", readme)
+                z.writestr("payroll-hours.csv", payroll)
+                if late: z.writestr("payroll-late-hours.csv", late_csv)
+                z.writestr("expenses-and-mileage.csv", exp_csv); z.writestr("project-hours.csv", hrs_csv); z.writestr("manager-draft-invoices.csv", inv_csv); z.writestr("README.txt", readme)
             folder = Path(app.config["DATA_DIR"]) / "exports"; folder.mkdir(exist_ok=True); (folder / f"batch-{bid}.zip").write_bytes(buf.getvalue())
             audit("Export", "ExportBatches", bid, f"{pd['start']}..{pd['end']} {len(ex)} expenses")
         nbill = sum(1 for r_ in te if r_["Billable"] and r_["FeeType"] != "Fixed")
         why = "" if inv_rows else ("no approved time that has not been exported already (exported hours never appear again)" if not te else
               "the exported time is all on Fixed-fee projects or marked non-billable" if not nbill else "billable time has no rate set")
-        r = app.response_class(buf.getvalue(), mimetype="application/zip"); r.headers["X-Draft-Invoices"] = str(len(inv_rows)); r.headers["X-Draft-Note"] = why; r.headers["Content-Disposition"] = f"attachment; filename=crc-finance-batch-{bid}.zip"; return r
+        r = app.response_class(buf.getvalue(), mimetype="application/zip"); r.headers["X-Draft-Invoices"] = str(len(inv_rows)); r.headers["X-Draft-Note"] = why; r.headers["X-Late-Rows"] = str(len(late)); r.headers["Content-Disposition"] = f"attachment; filename=crc-finance-batch-{bid}.zip"; return r
 
     @app.post("/api/finance/batches/<int:bid>/undo")
     @need("Expenses.Admin", "Reports.EmployeeTime")
@@ -2163,6 +2218,7 @@ def create_app(data_dir, today=None):
     @need("Expenses.Admin", "Reports.EmployeeTime")
     def manager_setup():
         """Clients and projects that are not in Manager yet, as Manager Batch Create files. Import these BEFORE exporting invoices."""
+        import io, zipfile
         u, k = mgr_cfg()
         if not u or not k: raise ApiError(409, "Manager is not connected (Staff > Manager link).")
         try: lk, bad = mgr.lookup(u, k, ttl=0)
@@ -2256,7 +2312,7 @@ def create_app(data_dir, today=None):
         s, e = pay_period(day)
         days = [(s + timedelta(days=i)).isoformat() for i in range(14)]
         out = []; rule = overtime_rule()
-        for emp in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,TimeMethod,Exempt FROM Employees WHERE Status='Active' AND COALESCE(TimeMethod,'Report')<>'None' ORDER BY LastName"):
+        for emp in conn().execute("SELECT EmployeeID,EmployeeNo,LastName||', '||FirstName Name,TimeMethod,Exempt,Status FROM Employees ORDER BY LastName").fetchall():   # deactivated people stay in: their last hours must be paid
             per = {d: {"approved": 0.0, "pending": 0.0, "draft": 0.0, "leave": 0.0} for d in days}
             for t in conn().execute("SELECT WorkDate,Hours,ApprovalStatus FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus IN ('Approved','Pending','Draft')", (emp["EmployeeID"], days[0], days[-1])):
                 per[t["WorkDate"]]["approved" if t["ApprovalStatus"] == "Approved" else "pending" if t["ApprovalStatus"] == "Pending" else "draft"] += t["Hours"]
@@ -2266,8 +2322,9 @@ def create_app(data_dir, today=None):
                 for d in days:
                     if o["StartDate"] <= d <= o["EndDate"] and date.fromisoformat(d).weekday() < 5: per[d]["leave"] += o["HoursPerDay"]; lv[o["LeaveType"]] += o["HoursPerDay"]
             ap = sum(v["approved"] for v in per.values()); pe = sum(v["pending"] for v in per.values()); dr = sum(v["draft"] for v in per.values())
+            if emp["TimeMethod"] == "None" and not ap: continue                            # does not record time
             flags = punch_flags(emp["EmployeeID"], days, per) if emp["TimeMethod"] == "Clock" else []
-            notes = []
+            notes = ["deactivated employee"] if emp["Status"] != "Active" else []
             if emp["TimeMethod"] == "Card":
                 for dd, cv in cards_for(emp["EmployeeID"], days[0], days[-1]).items():
                     if cv["hours"] > 6 and cv["lunch"] < 30: notes.append(f"{dd[5:]}: worked {cv['hours']:g} h, lunch {cv['lunch']} min (meal period needed)")
@@ -2277,7 +2334,7 @@ def create_app(data_dir, today=None):
                     reg = o15 = d20 = 0.0
                     for wk in (days[:7], days[7:]):
                         r_, o_, d_ = split_week([per[x]["approved"] for x in wk], rule); reg += r_; o15 += o_; d20 += d_
-                out.append({"EmployeeNo": emp["EmployeeNo"], "Employee": emp["Name"], "days": per, "ApprovedHours": ap, "PendingHours": pe, "DraftHours": dr, "Vacation": lv["Vacation"], "Sick": lv["Sick"], "Unpaid": lv["Unpaid"],
+                out.append({"EmployeeID": emp["EmployeeID"], "EmployeeNo": emp["EmployeeNo"], "Employee": emp["Name"], "days": per, "ApprovedHours": ap, "PendingHours": pe, "DraftHours": dr, "Vacation": lv["Vacation"], "Sick": lv["Sick"], "Unpaid": lv["Unpaid"],
                             "Exempt": bool(emp["Exempt"]), "Regular": round(reg, 2), "OT15": round(o15, 2), "DT20": round(d20, 2), "Flags": flags + notes, "Final": pe == 0 and dr == 0 and unresolved_leave == 0 and not flags,
                             "Status": "; ".join(x for x in ["Submitted, awaiting approval" if pe else "", "Not submitted (draft)" if dr else "", "Time off not decided" if unresolved_leave else "", "Clock issue" if flags else ""] if x) or "Approved"})
         return dict(start=s.isoformat(), end=e.isoformat(), days=days, rows=out, overtimeRule=rule,
@@ -2401,7 +2458,7 @@ def create_app(data_dir, today=None):
         if "TimeApproval.Edit" in u["perms"]: out["timesheetsMissing"] = {"week": lm.isoformat(), "employees": [m["Name"] for m in missing]}
         if {"Expenses.Admin", "Reports.EmployeeTime"} <= u["perms"]:
             fs = finance_status(last_period_day())
-            out["financeToExport"] = {"periodStart": fs["periodStart"], "periodEnd": fs["periodEnd"], "payrollDone": bool(fs["payrollExported"]), "blockers": len(fs["payrollBlockers"]), "expenses": fs["expensesReady"], "total": fs["expensesReadyTotal"]}
+            out["financeToExport"] = {"periodStart": fs["periodStart"], "periodEnd": fs["periodEnd"], "payrollDone": bool(fs["payrollExported"]), "blockers": len(fs["payrollBlockers"]), "expenses": fs["expensesReady"], "total": fs["expensesReadyTotal"], "late": len(fs["late"])}
         if "Expenses.Approve" in u["perms"]: out["expensesToReview"] = c.execute("SELECT COUNT(*) FROM Expenses WHERE COALESCE(FinancialReviewed,0)=0").fetchone()[0]
         if "Users.Admin" in u["perms"]: out["backupWarning"] = backups.stale(c, app.config["DATA_DIR"])
         out["myPendingHours"] = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE EmployeeID=? AND ApprovalStatus='Pending'", (u["emp"],)).fetchone()[0]

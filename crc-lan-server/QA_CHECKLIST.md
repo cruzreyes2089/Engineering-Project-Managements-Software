@@ -365,3 +365,11 @@ Ask two employees to do these on their own while you watch.
 - [ ] Approve an expense with **Bill** ticked on a T&M project, then export: the draft invoice has the labor lines plus one line for the expense at cost.
 - [ ] A billable expense on a Fixed-fee project makes a draft invoice with only the expense line.
 - [ ] An NTE project whose exported labor passes its cap shows a warning with the amounts. **Export anyway** still works, and the README in the ZIP repeats the warning. (Expenses do not count toward the cap.)
+
+## Retest after the late-hours build
+- [ ] Approve hours in a pay period that was already exported. Reports > Finance export shows them in red under "Late hours to pay", and Home says "late hours to pay".
+- [ ] The next export has `payroll-late-hours.csv` with those hours (overtime recalculated for that week). The export after that does not repeat them.
+- [ ] Deactivate an employee who has approved hours in the period: they are still in the payroll file, flagged "deactivated employee".
+- [ ] Staff login: the Projects tab has no Fee column.
+- [ ] Reports > Finance export > **1. Manager setup files** downloads a ZIP.
+- [ ] Clients with only one client in the list: the contacts pop-up does not open by itself.

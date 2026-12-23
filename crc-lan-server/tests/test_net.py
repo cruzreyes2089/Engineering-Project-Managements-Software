@@ -1474,3 +1474,72 @@ def test_billable_expense_lines_and_nte_cap_warning(env):
     i, readme = inv(adm.post("/api/finance/export", {"force": True, "reexport": True, "allowMissing": True}))
     assert i["26-0001"]["Lines.1.Qty"] == "1.0" and "26-0002" not in i and "WARNING: over the not-to-exceed cap" in readme
     assert adm.post("/api/finance/batches/1/undo", {"reason": "x", "confirm": True}).get_json()["expenses"] == 3        # undo releases expenses too
+
+def test_late_hours_reach_payroll_once(env):
+    """Hours or leave approved after their pay period was exported go out once, with overtime recomputed for that week; deactivated staff are still paid."""
+    import csv, io, sqlite3, zipfile
+    from datetime import date as D
+    adm, cid = setup(env); c = sqlite3.connect(env.data / "crc.db")
+    _, a = make_user(env, adm, "nonex", "Engineer"); _, b = make_user(env, adm, "gone", "Engineer"); A, B = a["EmployeeID"], b["EmployeeID"]
+    c.execute("UPDATE Employees SET Exempt=0,TimeMethod='Report' WHERE EmployeeID=?", (A,))
+    def log(e, day, h, act="Office"): c.execute("INSERT INTO TimeEntries(EmployeeID,WorkDate,Hours,Activity,Billable,ApprovalStatus,Approved,ApprovalDate) VALUES(?,?,?,?,0,'Approved',1,'2026-12-01 00:00:00')", (e, day, h, act)); c.commit()
+    def export(**k):
+        r = adm.post("/api/finance/export", k); assert r.status_code == 200, r.get_json()
+        z = zipfile.ZipFile(io.BytesIO(r.data)); rd = lambda n: list(csv.DictReader(io.StringIO(z.read(n).decode("utf-8-sig")))) if n in z.namelist() else []
+        return rd("payroll-hours.csv"), rd("payroll-late-hours.csv"), z.read("README.txt").decode()
+    late = lambda: adm.get("/api/finance/status").get_json()["late"]
+    s = adm.get("/api/finance/status").get_json(); p1 = s["periodStart"]; d0 = D.fromisoformat(p1)                     # the pay period that just ended
+    day = lambda n: D.fromordinal(d0.toordinal() + n).isoformat()
+    log(A, day(-5), 9)                                                                       # before the first export ever: history, never "late"
+    log(A, day(0), 8); log(B, day(1), 6)
+    uid = [u for u in adm.get("/api/users").get_json() if u["UserName"] == "gone"][0]["UserID"]; assert adm.post(f"/api/users/{uid}/deactivate").status_code == 200
+    main, l, rd = export(); assert not l and "payroll-late" not in rd
+    m = {r["Employee"]: r for r in main}; assert m["T, nonex"]["Approved hrs"] == "8.0" and m["T, gone"]["Approved hrs"] == "6.0" and "deactivated" in m["T, gone"]["Flags"]
+    env.clock.d = D.fromordinal(env.clock.d.toordinal() + 14)                                       # next pay period
+    assert late() == []
+    log(A, day(0), 5, "Late"); log(A, day(3), 3)                                                # 13 h on day 0 (8 already reported) + 3 h
+    c.execute("INSERT INTO TimeOff(EmployeeID,StartDate,EndDate,HoursPerDay,LeaveType,Status,CreatedAt) VALUES(1,?,?,8,'Vacation','Approved','x')", (day(4), day(7))); c.commit()   # Fri..Mon = 2 weekdays, in two weeks
+    L = late(); r = [x for x in L if x["Employee"] == "T, nonex"][0]
+    assert (r["Before"], r["Now"], r["Hours"], r["Regular"], r["OT15"], r["DT20"]) == (8, 16, 8, 3, 4, 1)       # 13 h day = 8 + 4 + 1
+    assert sorted(x["Vacation"] for x in L if x["Employee"].startswith("Admin")) == [8, 8]
+    assert adm.get("/api/dashboard").get_json()["financeToExport"]["late"] == 3
+    main, l, rd = export(); assert len(l) == 3 and "PAY THESE TOO. 3 row(s)" in rd
+    x = [r for r in l if r["Employee"] == "T, nonex"][0]; assert (x["Late hrs to pay"], x["Regular hrs"], x["OT 1.5x hrs"], x["DT 2x hrs"]) == ("8.0", "3.0", "4.0", "1.0")
+    assert late() == [] and export(reexport=True)[1] == []                                          # sent once only
+    assert adm.post("/api/finance/batches/2/undo", {"reason": "x", "confirm": True}).status_code == 200 and len(late()) == 3      # that file is void: they are owed again
+    # an update from an older version rebuilds what earlier payroll files held
+    c.execute("DELETE FROM PayrollReported"); c.execute("UPDATE ExportBatches SET PayrollSnap=NULL"); c.execute("UPDATE ExportBatches SET CreatedAt='2026-12-02 00:00:00'")
+    c.execute("UPDATE TimeEntries SET ApprovalDate='2026-12-30 00:00:00' WHERE Activity='Late' OR WorkDate=?", (day(3),)); c.execute("UPDATE TimeOff SET DecidedAt='2026-12-30 00:00:00'"); c.commit()
+    db.upgrade(c); db.upgrade(c); L = late(); assert len(L) == 3 and [x["Hours"] for x in L if x["Employee"] == "T, nonex"] == [8]
+    log(B, day(1), 0.5, "More"); assert any(x["Employee"] == "T, gone" and x["Hours"] == 0.5 for x in late())
+
+
+def test_every_route_answers_without_crashing(env):
+    """Calls every address in the app, with real ids, as an administrator and as staff, with and without data: an error message is fine, a crash is not."""
+    import http.server, json as _j, re, sqlite3, urllib.parse
+    from crc import manager as mgr
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            n = urllib.parse.urlparse(self.path).path.split("/")[-1]; self.send_response(200); self.end_headers()
+            self.wfile.write(_j.dumps({"totalRecords": 0, {"sales-invoices": "salesInvoices"}.get(n, n): []}).encode())
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        adm, cid = setup(env); eng, _ = make_user(env, adm, "swp", "Engineer")
+        p = prop(adm, cid).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept"); adm.upload("26-0001", "Signed Contract", "a.pdf"); adm.post("/api/projects/1/authorize")
+        c = sqlite3.connect(env.data / "crc.db"); c.execute("UPDATE Projects SET FeeType='T&M',HourlyRate=150"); c.commit()
+        adm.post("/api/manager/config", {"url": f"http://127.0.0.1:{srv.server_address[1]}", "key": "k"})
+        assert adm.get("/api/finance/manager-setup").headers["X-New-Projects"] == "1"
+        for k in ("HourlyRate", "ContractAmount", "CapUsed"): assert k in adm.get("/api/projects").get_json()[0] and k not in eng.get("/api/projects").get_json()[0]    # staff see no fee, rate or cap
+        crashed = []; env.app.config["PROPAGATE_EXCEPTIONS"] = False
+        for who, u in (("staff", eng), ("admin", adm)):
+            for r in sorted(env.app.url_map.iter_rules(), key=lambda r: r.rule):
+                if r.rule in ("/api/logout", "/api/password") or r.endpoint == "static": continue
+                url = re.sub(r"<(\w+:)?(\w+)>", lambda m: "26-0001" if m.group(2) == "number" else "1", r.rule)
+                for m in sorted(r.methods & {"GET", "POST", "PUT", "DELETE"}):
+                    for body in (None, {}):
+                        if m in ("GET", "DELETE") and body is not None: continue
+                        s = u.req(m.lower(), url, body).status_code
+                        if s >= 500 and s != 502: crashed.append((who, m, url, s))
+        assert not crashed, crashed
+    finally: srv.shutdown(); srv.server_close(); mgr._cache.clear(); mgr._lcache.clear()

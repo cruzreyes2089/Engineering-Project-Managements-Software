@@ -1,7 +1,7 @@
 # Run as Administrator on the HOST.  Usage:  .\update-host.ps1 -Zip C:\Downloads\CRC-Practice-Manager-Windows.zip
 # Steps: stop server -> encrypted backup -> keep current program as .previous -> install new program -> start -> health check.
 # If the health check fails, the previous program is restored automatically. Your data folder is never replaced.
-param([Parameter(Mandatory=$true)][string]$Zip, [string]$Install = $PSScriptRoot, [string]$BackupDir = "$env:ProgramData\CRC\backups")
+param([Parameter(Mandatory=$true)][string]$Zip, [string]$Install = (Split-Path $PSScriptRoot -Parent), [string]$BackupDir = "$env:ProgramData\CRC\backups")
 $ErrorActionPreference = 'Stop'
 $cfg = Get-Content "$env:ProgramData\CRC\config.json" | ConvertFrom-Json
 $exe = Join-Path $Install 'crc-server.exe'

@@ -1,5 +1,6 @@
 """SQLite layer. Schema is generated from the Access back end (62 tables) plus server-side tables."""
 import csv, os, re, sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 
 SEED = Path(__file__).parent / "seed"
@@ -18,7 +19,7 @@ EXTRA_COLUMNS = {
     "Contacts": ["Firm TEXT", "Role TEXT"],
     "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER", "ExportBatchID INTEGER"],
     "Expenses": ["CreatedByUserID INTEGER", "Miles REAL", "ExportBatchID INTEGER"],
-    "ExportBatches": ["UndoneAt TEXT", "UndoneBy TEXT", "UndoReason TEXT"],
+    "ExportBatches": ["UndoneAt TEXT", "UndoneBy TEXT", "UndoReason TEXT", "PayrollSnap INTEGER"],
     "Users": ["LastLoginAt TEXT"],
     "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1", "VacationHoursYear REAL", "SickHoursYear REAL", "SelfApprove INTEGER DEFAULT 0", "ClockSince TEXT"],
     "ProjectDocuments": ["EngagementNo TEXT", "StorageArea TEXT", "Sha256 TEXT", "Subfolder TEXT", "AddedByUserID INTEGER", "ChangeOrderID INTEGER"],
@@ -27,6 +28,7 @@ SERVER_DDL = """
 CREATE TABLE IF NOT EXISTS TimeCards(EmployeeID INTEGER NOT NULL, WorkDate TEXT NOT NULL, StartTime TEXT NOT NULL, EndTime TEXT NOT NULL, LunchMin INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(EmployeeID, WorkDate));
 CREATE TABLE IF NOT EXISTS LeavePayouts(PayoutID INTEGER PRIMARY KEY AUTOINCREMENT, EmployeeID INTEGER NOT NULL, Year INTEGER NOT NULL, LeaveType TEXT NOT NULL, Hours REAL NOT NULL, PaidDate TEXT NOT NULL, RecordedBy INTEGER);
 CREATE TABLE IF NOT EXISTS ExportBatches(BatchID INTEGER PRIMARY KEY AUTOINCREMENT, Kind TEXT NOT NULL, CreatedAt TEXT NOT NULL, CreatedBy TEXT, PeriodStart TEXT, PeriodEnd TEXT, Details TEXT);
+CREATE TABLE IF NOT EXISTS PayrollReported(BatchID INTEGER NOT NULL, EmployeeID INTEGER NOT NULL, WorkDate TEXT NOT NULL, Kind TEXT NOT NULL, Hours REAL NOT NULL, Late INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(BatchID,EmployeeID,WorkDate,Kind));
 CREATE TABLE IF NOT EXISTS Company(Id INTEGER PRIMARY KEY CHECK(Id=1), CompanyUid TEXT NOT NULL, Name TEXT NOT NULL,
   TimeZone TEXT NOT NULL DEFAULT 'America/Los_Angeles', SchemaVersion INTEGER NOT NULL, CreatedAt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS NumberSequences(Year INTEGER PRIMARY KEY, LastNumber INTEGER NOT NULL);
@@ -133,6 +135,17 @@ def upgrade(c):
         for code in ("Expenses.Approve", "Expenses.View"):
             c.execute("""INSERT INTO RolePermissions(RoleID,PermissionID,Allowed) SELECT r.RoleID,p.PermissionID,1 FROM Roles r,Permissions p WHERE r.RoleName=? AND p.PermissionCode=?
                          AND NOT EXISTS(SELECT 1 FROM RolePermissions x WHERE x.RoleID=r.RoleID AND x.PermissionID=p.PermissionID)""", (rn, code))
+    # exports made before PayrollReported existed: rebuild what each payroll file held (approved at or before the export). Runs once per batch.
+    for b in c.execute("SELECT BatchID,CreatedAt,PeriodStart,PeriodEnd FROM ExportBatches WHERE Kind='finance' AND PayrollSnap IS NULL").fetchall():
+        bid, made, a, z = b[0], b[1], b[2], b[3]
+        c.execute("""INSERT OR IGNORE INTO PayrollReported(BatchID,EmployeeID,WorkDate,Kind,Hours) SELECT ?,EmployeeID,WorkDate,'Work',SUM(Hours) FROM TimeEntries
+                     WHERE ApprovalStatus='Approved' AND WorkDate BETWEEN ? AND ? AND COALESCE(ApprovalDate,'')<=? GROUP BY EmployeeID,WorkDate""", (bid, a, z, made))
+        for o in c.execute("SELECT EmployeeID,StartDate,EndDate,HoursPerDay,LeaveType FROM TimeOff WHERE Status='Approved' AND StartDate<=? AND EndDate>=? AND COALESCE(DecidedAt,'')<=?", (z, a, made)).fetchall():
+            d, last = max(date.fromisoformat(o[1]), date.fromisoformat(a)), min(date.fromisoformat(o[2]), date.fromisoformat(z))
+            while d <= last:
+                if d.weekday() < 5: c.execute("INSERT OR IGNORE INTO PayrollReported(BatchID,EmployeeID,WorkDate,Kind,Hours) VALUES(?,?,?,?,?)", (bid, o[0], d.isoformat(), o[4], o[3]))
+                d += timedelta(days=1)
+        c.execute("UPDATE ExportBatches SET PayrollSnap=1 WHERE BatchID=?", (bid,))
     # contacts no longer show a separate Title: keep any old title by using it as the Role (safe to repeat)
     c.execute("UPDATE Contacts SET Role=SUBSTR(TRIM(Title),1,40) WHERE (Role IS NULL OR TRIM(Role)='') AND Title IS NOT NULL AND TRIM(Title)<>''")
     for k, v in (("ProjectVisibility", "All"), ("MileageRate", "0.70"), ("RequireConflict", "1"), ("OvertimeRule", "CA"), ("VacationHoursYear", "80"), ("SickHoursYear", "40")):
