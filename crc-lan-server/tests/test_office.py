@@ -109,3 +109,9 @@ def test_folder_check(env):
     try: r = look(d); assert r["state"] == "open" and r["shares"] == [n]
     finally: env.app.config["OFFICE"].windows(f"Remove-SmbShare -Name {n} -Force")
     subprocess.run(["icacls", str(d), "/inheritance:r", "/remove", "*S-1-1-0", "/grant", "*S-1-5-32-544:(OI)(CI)F"], check=True, capture_output=True); r = look(d); assert r["state"] == "ok" and not r["who"]
+
+
+def test_a_one_letter_reason_is_not_a_reason(env):
+    adm, cid = setup(env); adm.post("/api/settings/agencies", {"agencies": "City of Oakville"}); p = adm.post("/api/proposals", {"ClientID": cid, "ProjectSummary": "Shed", "ProjectLocationText": "1 Elm, Oakville", "Fee": 10}).get_json()["ProposalID"]
+    n = len(adm.get("/api/settings/conflict-checklist").get_json()["items"]); go = lambda t: adm.post(f"/api/proposals/{p}/conflict", {"cleared": True, "answers": [True] * n, "note": t}).status_code
+    assert go("1") == 400 and go("County land, no city review") == 200

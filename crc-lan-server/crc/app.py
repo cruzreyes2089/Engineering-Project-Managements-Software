@@ -548,7 +548,7 @@ def create_app(data_dir, today=None):
                 if not (isinstance(ans, list) and len(ans) == len(items) and all(a is True for a in ans)):
                     raise ApiError(400, "Confirm every statement on the checklist to clear this proposal, or place it on HOLD.")
                 a = prop_restricted(p)
-                if a and not note: raise ApiError(400, f"{a} is on your restricted agency list. Write in Notes why this project is allowed, or place it on HOLD.")
+                if a and len((note or "").strip()) < 10: raise ApiError(400, f"{a} is on your restricted agency list. Write in Notes why this project is allowed (a full reason, at least 10 letters), or place it on HOLD.")
             elif not note: raise ApiError(400, "Say why it is on HOLD.")
             snap = json.dumps([{"item": it, "ok": bool(ans[i]) if isinstance(ans, list) and i < len(ans) else None} for i, it in enumerate(items)])
             conn().execute("UPDATE Proposals SET ConflictCleared=?,ConflictNote=?,ConflictBy=?,ConflictAt=?,ConflictAnswers=? WHERE ProposalID=?",
