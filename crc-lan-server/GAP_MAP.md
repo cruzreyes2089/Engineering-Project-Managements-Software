@@ -113,3 +113,10 @@ Reading Access forms and VBA code. The `.accdb` front-end is a binary file that 
 - Fixed: on the Time page, adding a row erased hours that were typed but not saved. Typed hours are now kept, and saved as a draft when you leave the page.
 - Fewer clicks: a full job went from 52 clicks to 40 (new client inside the proposal, windows stay open, authorize right after the contract, submit and approve in one go for a solo owner, same rows as last week).
 - Not built: daily email (needs a stored mail password), outside access (use a VPN), client portal, Gantt charts, invoicing.
+
+## Fifth build, December 23, 2026
+- Proposal and project share name, address, discipline and type. An automated test changes every linked field and looks for the old value on every list.
+- Restricted agency check on projects, not only on proposals and permits.
+- Checklists by discipline and project type, with an item editor. Feasibility checklist on proposals.
+- Filters: consultants (Active first), expenses (Pending review first). Sections that fold.
+- Accessibility: larger text, headings, keyboard, screen reader labels. Checked with axe (WCAG 2.2 AA) on every screen. An automatic check does not replace a test by a person who uses a screen reader.

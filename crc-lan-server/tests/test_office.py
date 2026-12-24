@@ -28,15 +28,42 @@ def test_mileage_uses_the_rate_of_the_day_driven(env):
     for bad in ({"Rate": 1}, {"StartDate": "2027-01-01", "Rate": 0}, {"StartDate": "x", "Rate": 1}): assert adm.post("/api/settings/mileage-rates", bad).status_code == 400
 
 
-def test_submittal_checklist_learns(env):
-    adm, _ = world(env); eng, _x = make_user(env, adm, "eee", E); fin, _x = make_user(env, adm, "fff", FI); J = "/api/projects/1/checks"; adm.put("/api/projects/1", {"ProjectType": "Sign"})
-    assert fin.post(J + "/start").status_code == 403 and eng.post(J + "/start").status_code == 201; d = eng.get(J).get_json(); t = [r["Title"] for r in d["rows"]]; assert d["open"] == len(t) > 15 and any("Wind load" in x for x in t) and not any("Bedroom" in x for x in t) and not any(x.startswith("#") for x in t)
-    a, b = d["rows"][0]["CheckID"], d["rows"][1]["CheckID"]; eng.put(f"/api/checks/{a}", {"State": "ok"}); eng.put(f"/api/checks/{b}", {"State": "na"}); assert eng.get(J).get_json()["open"] == len(t) - 2 and eng.put(f"/api/checks/{a}", {"State": "x"}).status_code == 400
-    assert eng.post(J, {"Title": "Pole base plate grout", "List": "Sign"}).status_code == 403 and eng.post(J, {"Title": "One time only"}).status_code == 201 and adm.post(J, {"Title": "Pole base plate grout", "List": "Sign"}).status_code == 201
-    L = adm.get("/api/settings/submittal-lists").get_json(); assert "Pole base plate grout" in L["Sign"] and "# Learned from plan check" in L["Sign"] and "One time only" not in str(L)
-    eng.post(J + "/start"); s = {r["Title"]: r["State"] for r in eng.get(J).get_json()["rows"]}; assert s[t[0]] == "open" and s[t[1]] == "na" and len(s) == len(t) + 2              # next round: ticks cleared, "does not apply" kept, nothing doubled
-    assert adm.post("/api/settings/submittal-lists", {"Castle": "x"}).status_code == 400 and eng.post("/api/settings/submittal-lists", {"Sign": ""}).status_code == 403
+def test_submittal_checklist_by_discipline_and_type(env):
+    adm, _ = world(env); eng, _x = make_user(env, adm, "eee", E); fin, _x = make_user(env, adm, "fff", FI); J = "/api/projects/1/checks"; L = "/api/settings/check-items"; adm.put("/api/projects/1", {"ProjectType": "Sign", "Discipline": "Structural"})
+    assert fin.post(J + "/start").status_code == 403 and eng.get(J).get_json()["missing"] > 10 and eng.post(J + "/start").status_code == 201; d = eng.get(J).get_json(); t = [r["Title"] for r in d["rows"]]
+    assert d["missing"] == 0 and {r["Heading"] for r in d["rows"]} == {"General", "Structural"} and any("Wind load, exposure" in x for x in t) and not any("Shear wall" in x or "Bedroom" in x for x in t)                       # sign: no shear walls; structural only: nothing architectural
+    adm.put("/api/projects/1", {"ProjectType": "Residential (1-2 units)", "Discipline": "Structural + Architectural"}); assert eng.get(J).get_json()["missing"] > 5
+    a, b = d["rows"][0]["CheckID"], d["rows"][1]["CheckID"]; eng.put(f"/api/checks/{a}", {"State": "ok"}); eng.put(f"/api/checks/{b}", {"State": "na", "Note": "No old comments"}); assert eng.put(f"/api/checks/{a}", {"State": "x"}).status_code == 400
+    eng.post(J + "/start"); s = {r["CheckID"]: (r["State"], r["Note"]) for r in eng.get(J).get_json()["rows"]}; assert s[a] == ("ok", None) and s[b] == ("na", "No old comments") and any("Bedroom" in r["Title"] for r in eng.get(J).get_json()["rows"])      # adding the new ones keeps the ticks
+    eng.post(J + "/start", {"again": True}); s = {r["CheckID"]: r["State"] for r in eng.get(J).get_json()["rows"]}; assert s[a] == "open" and s[b] == "na"                                                                # next round
+    new = {"Title": "Pole base plate grout", "Discipline": "Structural", "Types": ["Sign"], "Standard": True}; assert eng.post(J, new).status_code == 403 and adm.post(J, new).status_code == 201 and adm.post(J, new).status_code == 409 and eng.post(J, {"Title": "One time only"}).status_code == 201
+    I = adm.get(L).get_json()["items"]["Submittal"]; assert {"d": "Structural", "t": "Pole base plate grout", "types": ["Sign"]} in I and "One time only" not in str(I)
+    assert eng.post(L, {"kind": "Submittal", "items": []}).status_code == 403 and adm.post(L, {"kind": "Submittal", "items": [{"d": "Magic", "t": "x"}]}).status_code == 400 and adm.post(L, {"kind": "Submittal", "items": [{"d": "General", "t": "Only this"}, {"d": "General", "t": "only THIS"}]}).status_code == 200 and len(adm.get(L).get_json()["items"]["Submittal"]) == 1 and len(adm.get(L).get_json()["items"]["Feasibility"]) > 15
     adm.post("/api/projects/1/restricted", {"restricted": True}); assert eng.get(J).status_code in (403, 404) and eng.put(f"/api/checks/{a}", {"State": "ok"}).status_code in (403, 404)
+
+
+def test_lists_edited_in_the_first_version_are_carried_over(env):
+    import json
+    from crc.office import TYPES
+    adm, _ = world(env); c = sqlite3.connect(env.data / "crc.db"); old = {"All projects": "# Sheets and forms\nScope of work is on the cover sheet\n# Structural\nOur own structural item", **{t: "" for t in TYPES}}; old["Sign"] = "# Learned from plan check\nPole paint"
+    c.execute("INSERT INTO Settings VALUES('SubmittalLists',?)", (json.dumps(old),)); c.commit(); I = adm.get("/api/settings/check-items").get_json()["items"]["Submittal"]; by = {i["t"]: i for i in I}
+    assert by["Our own structural item"] == {"d": "Structural", "t": "Our own structural item", "types": []} and by["Pole paint"]["types"] == ["Sign"] and "Scope of work is on the cover sheet" in by and "Special inspections are listed" not in by          # removed by the firm: stays removed
+
+
+def test_feasibility_starts_on_the_proposal_and_follows_the_project(env):
+    adm, cid = setup(env); eng, _x = make_user(env, adm, "eee", E); p = adm.post("/api/proposals", {"ClientID": cid, "ProjectSummary": "ADU", "ProjectLocationText": "1 Elm, Ventura", "Fee": 10, "Discipline": "Architectural", "ProjectType": "Residential (1-2 units)"}).get_json()["ProposalID"]; K = "/checks?kind=Feasibility"
+    assert adm.post(f"/api/proposals/{p}/checks/start", {"kind": "Feasibility"}).status_code == 201 and adm.post(f"/api/proposals/{p}/checks/start", {"kind": "Submittal"}).status_code == 404 and eng.get(f"/api/proposals/{p}{K}").status_code == 403
+    r = adm.get(f"/api/proposals/{p}{K}").get_json()["rows"]; assert {x["Heading"] for x in r} == {"General", "Architectural"}; assert adm.put(f"/api/checks/{r[0]['CheckID']}", {"State": "issue", "Note": "ADU over 1,200 sq ft"}).status_code == 200 and eng.put(f"/api/checks/{r[0]['CheckID']}", {"State": "ok"}).status_code == 403
+    issue_accept(adm, p); adm.post(f"/api/proposals/{p}/accept"); a = eng.get(f"/api/projects/1{K}").get_json(); assert len(a["rows"]) == len(r) and a["problems"] == 1 and a["missing"] == 0 and any(x["Note"] == "ADU over 1,200 sq ft" for x in a["rows"])
+    assert eng.get("/api/projects/1/checks").get_json()["rows"] == [] and adm.post("/api/projects/1/checks", {"kind": "Feasibility", "Title": "Oak tree permit"}).status_code == 201 and any(x["Title"] == "Oak tree permit" for x in adm.get(f"/api/proposals/{p}{K}").get_json()["rows"])
+
+
+def test_a_project_that_moves_into_a_restricted_agency_needs_a_reason(env):
+    adm, _ = world(env); adm.post("/api/settings/agencies", {"agencies": "City of Oakville"}); P = "/api/projects/1"; row = lambda: adm.get("/api/projects").get_json()[0]
+    r = adm.put(P, {"ProjectAddress": "123 Test, Oakville"}); assert r.status_code == 409 and r.get_json()["agency"] == "City of Oakville" and "Oakville" not in row()["ProjectAddress"]                      # nothing was saved
+    assert adm.put(P, {"ProjectAddress": "123 Test, Oakville", "AgencyReason": "County land, no city review"}).status_code == 200 and row()["Agency"] == "City of Oakville" and row()["AgencyWhy"].startswith("County") and adm.get("/api/deadlines").get_json() == []
+    c = sqlite3.connect(env.data / "crc.db"); c.execute("UPDATE Projects SET AgencyReason=NULL"); c.commit(); assert "Restricted agency" in adm.get("/api/deadlines").get_json()[0]["What"] and adm.put(P, {"ProjectName": "New name"}).status_code == 200          # an old one is reported, not blocked
+    assert adm.post(P + "/agency-reason", {"reason": "x"}).status_code == 400 and adm.post(P + "/agency-reason", {"reason": "Approved by my supervisor"}).status_code == 200 and adm.get("/api/deadlines").get_json() == []
 
 
 def test_follow_up_and_win_rate(env):

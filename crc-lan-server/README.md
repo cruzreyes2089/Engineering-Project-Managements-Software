@@ -211,9 +211,26 @@ Only roles that see fees see the agreed fee. The project's Accounting window sho
 
 **Settings > Projects and rates > Restricted agencies:** list the city or agency you work for, one per line. A proposal whose address, title or client names one shows a warning. It cannot be issued or accepted until the conflict screen is cleared **with a written reason**. A permit with that agency needs a reason in Notes. Always include the city in the address, because that is what the app looks at.
 
-## Submittal checklist
+## Feasibility and submittal checklists
 
-Open a project, then **Submittal checklist > Start checklist**. The app adds the list for every project plus the list for the project type. If you record a submittal while items are open, it asks first. After plan check, use **+ Add item** and choose "Also add it to our standard list", so the next project does not get the same comment. Edit the lists in **Settings > Checklists**.
+- **Feasibility:** open a proposal, **Feasibility checklist > Start checklist**. Mark each item OK, Problem or Not needed and write a note. It stays with the project after the proposal is accepted.
+- **Submittal:** open a project, **Submittal checklist > Start checklist**. If you record a submittal while items are open, the app asks first.
+- **What you get:** General items, plus the items of the project's discipline, and only those that match its project type. Set both with **Edit** first. If you change them later, the checklist offers the items that are missing.
+- **Change the lists:** **Settings > Checklists > Feasibility and submittal checklists**. Each item has one discipline and a tick for each project type. From a project, **+ Add item** can also add it to the standard list. Projects that already started keep what they have.
+
+## One fact, one place
+
+- Project Name, address, discipline and type are the same fact on the proposal and on the project. Change either one and the other follows.
+- The fee is separate on purpose: the proposal keeps what you offered. Use a scope change for new fees.
+- Folder names keep the number and name they were created with, so links do not break.
+- If you rename a client, rename it in Manager.io too. The exports match customers by name.
+- Moving a project into a restricted agency asks for a written reason, the same as a proposal.
+
+## Reading and finding things
+
+- Click a section title to hide or show it. The browser remembers. Finished lists and Settings start closed.
+- Expenses show **Pending review** first, Consultants show **Active** first. Change it under **Show**.
+- Text follows the size set in the browser (Ctrl and +). Every screen works with the keyboard and was checked against WCAG 2.2 AA with axe, in light and dark.
 
 ## Board and notes
 

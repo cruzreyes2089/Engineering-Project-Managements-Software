@@ -706,6 +706,9 @@ def create_app(data_dir, today=None):
         if "Projects.Admin" not in u["perms"] and "ProjectPlanning.Financial" not in u["perms"]:
             for r in res:
                 for k in ("ContractAmount", "HourlyRate", "CapUsed"): r.pop(k, None)      # no fee, rate or cap for people without fee access
+        for r in res:
+            r["Agency"], why = project_agency({**r, "AgencyReason": None}) if r["Status"] not in ("Cancelled", "Closed") else (None, None)
+            if r["Agency"]: r["AgencyWhy"] = why or conn().execute("SELECT AgencyReason FROM Projects WHERE ProjectID=?", (r["ProjectID"],)).fetchone()[0]
         return jsonify(res)
 
     @app.get("/api/projects/<int:pj>/folders")
@@ -1432,6 +1435,28 @@ def create_app(data_dir, today=None):
     # ---------- edit / status ----------
     PROJECT_STATUSES = ("Pending Authorization", "Active", "On Hold", "Completed", "Closed", "Cancelled")
 
+    LINKED = (("ProjectSummary", "ProjectName"), ("ProjectLocationText", "ProjectAddress"), ("Discipline", "Discipline"), ("ProjectType", "ProjectType"))      # one fact, kept on the proposal and on its project
+
+    def link_fields(pj, source):
+        """Copy the shared facts from the side that was just edited to the other side. Fees are NOT shared: the proposal keeps what was offered."""
+        a, b, j = ("Projects", "Proposals", 1) if source == "project" else ("Proposals", "Projects", 0)
+        r = conn().execute(f"SELECT * FROM {a} WHERE ProjectID=?", (pj,)).fetchone()
+        if r: conn().execute(f"UPDATE {b} SET {','.join(k[1 - j] + '=?' for k in LINKED)},RowVersion=COALESCE(RowVersion,1)+1 WHERE ProjectID=?", (*[r[k[j]] for k in LINKED], pj))
+
+    def project_agency(p):
+        """(agency, reason on file) for a project: the reason can come from the proposal's conflict screen or from the project itself."""
+        a = restricted_match(p["ProjectAddress"], p["ProjectName"], *(conn().execute("SELECT CompanyName,LastName FROM Clients WHERE ClientID=?", (p["ClientID"],)).fetchone() or ()))
+        if not a: return None, None
+        q = conn().execute("SELECT ConflictNote FROM Proposals WHERE ProjectID=? AND ConflictCleared=1", (p["ProjectID"],)).fetchone(); return a, (p["AgencyReason"] or (q and q[0]) or None)
+
+    @app.post("/api/projects/<int:pj>/agency-reason")
+    @need("Projects.Edit")
+    def agency_reason(pj):
+        t = (body().get("reason") or "").strip()[:500]
+        if len(t) < 10: raise ApiError(400, "Write a full reason, at least 10 letters.")
+        with Tx(): visible_project(pj); conn().execute("UPDATE Projects SET AgencyReason=? WHERE ProjectID=?", (t, pj)); audit("Agency", "Projects", pj, t)
+        return jsonify(ok=True)
+
     @app.put("/api/projects/<int:pj>")
     @need("Projects.Edit")
     def project_edit(pj):
@@ -1457,7 +1482,14 @@ def create_app(data_dir, today=None):
                     if v is not None and v < 0: raise ApiError(400, f"{k} cannot be negative.")
                     sets.append(f"{k}=?"); vals.append(v)
             if not sets: raise ApiError(400, "Nothing to change.")
+            for k in ("ProjectName", "ProjectAddress"):
+                if k in d and not (d[k] or "").strip(): raise ApiError(400, "The project needs a name and an address.")
+            before = project_agency(p)[0]; reason = (d.get("AgencyReason") or "").strip()[:500]
             conn().execute(f"UPDATE Projects SET {','.join(sets)},RowVersion=COALESCE(RowVersion,1)+1 WHERE ProjectID=?", vals + [pj])
+            if reason: conn().execute("UPDATE Projects SET AgencyReason=? WHERE ProjectID=?", (reason, pj))
+            a, why = project_agency(visible_project(pj))
+            if a and a != before and len(why or "") < 10: raise ApiError(409, f"{a} is on your restricted agency list. Write why you may work on this project.", agency=a)
+            link_fields(pj, "project")
             audit("Edit", "Projects", pj, ",".join(k for k in d if k != "ProjectNo"))
         return jsonify(ok=True)
 
@@ -1486,7 +1518,12 @@ def create_app(data_dir, today=None):
         with Tx():
             p = conn().execute("SELECT * FROM Proposals WHERE ProposalID=?", (pid,)).fetchone()
             if not p: raise ApiError(404, "Not found.")
-            if p["Status"] != "Draft": raise ApiError(409, "Only draft proposals can be edited. Reject it and create a new one, or use a scope change after acceptance.")
+            if p["Status"] == "Accepted" and p["ProjectID"]:                                  # the shared facts can still be corrected, and the project follows
+                d = {k: v for k, v in d.items() if k in ("ProjectSummary", "ProjectLocationText", "Discipline", "ProjectType")}
+                if not d: raise ApiError(409, "After acceptance only the name, address, discipline and type can change here. Use a scope change for the fee.")
+                visible_project(p["ProjectID"]); hit = restricted_match(d.get("ProjectLocationText"), d.get("ProjectSummary"))
+                if hit and hit != prop_restricted(p) and not (conn().execute("SELECT AgencyReason FROM Projects WHERE ProjectID=?", (p["ProjectID"],)).fetchone()[0]): raise ApiError(409, f"{hit} is on your restricted agency list. Make this change on the project, where you can write the reason.")
+            elif p["Status"] != "Draft": raise ApiError(409, "Only draft proposals can be edited. Use Revise to bring this one back to draft.")
             sets, vals = [], []
             for k in ("ProjectSummary", "ProjectLocationText", "PropertyOwnerName", "DesignCompanyName", "Notes"):
                 if k in d:
@@ -1509,9 +1546,10 @@ def create_app(data_dir, today=None):
                 sets.append("ClientID=?"); vals.append(d["ClientID"])
             sets += ["FeeType=?", "Fee=?", "HourlyRate=?"]; vals += [ft, fee, rate if ft in ("T&M", "NTE") else None]
             changed = ("ClientID" in d and int(d["ClientID"]) != p["ClientID"]) or any(k in d and (d[k] or "").strip() != (p[k] or "") for k in ("ProjectSummary", "ProjectLocationText", "PropertyOwnerName", "DesignCompanyName"))
-            if changed and p["ConflictCleared"] == 1:
+            if changed and p["ConflictCleared"] == 1 and p["Status"] == "Draft":
                 sets += ["ConflictCleared=0", "ConflictNote=?"]; vals += ["Details changed after clearance - re-screen required."]
             conn().execute(f"UPDATE Proposals SET {','.join(sets)},RowVersion=COALESCE(RowVersion,1)+1 WHERE ProposalID=?", vals + [pid])
+            if p["Status"] == "Accepted": link_fields(p["ProjectID"], "proposal")
             audit("Edit", "Proposals", pid)
         return jsonify(ok=True)
 
@@ -3074,7 +3112,7 @@ def create_app(data_dir, today=None):
         t = (Path(app.static_folder) / "index.html").read_text(encoding="utf-8"); return t.replace("{v}", VERSION).replace("{name}", html.escape(app_name()))
 
     from types import SimpleNamespace
-    shared = SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone, mileage_rate=mileage_rate, restricted_match=restricted_match)
+    shared = SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone, mileage_rate=mileage_rate, restricted_match=restricted_match, project_agency=project_agency)
     extras.register(app, shared); people.register(app, shared); office.register(app, shared)
 
     return app

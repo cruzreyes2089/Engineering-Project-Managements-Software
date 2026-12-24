@@ -5,57 +5,36 @@ from flask import g, jsonify
 
 LOST = ["Price", "Went with someone else", "Project cancelled", "No answer", "Timing", "Not our kind of work", "Other"]
 STAGES = ["Not started", "In design", "Waiting on client", "Ready to submit", "In plan check", "Corrections", "Approved / construction"]
-ALL = "All projects"
-# A short starting list from general practice, written for this app. The firm edits it and adds what it learns. Lines that start with # are headings.
-SUBMITTAL = {ALL: """# Sheets and forms
-Address, parcel number and owner match on every sheet and on the application
-Scope of work is on the cover sheet
-Code edition, occupancy, construction type and floor areas are listed
-Every sheet is numbered and matches the sheet index
-Final sheets and calculations are stamped and signed
-# Coordination
-Dimensions, grids and openings match between disciplines
-Every detail called out on a plan exists and matches
-Notes that do not apply were removed
-# Structural
-Calculations cover every element shown on the plans
-Design loads, wind and seismic values are on the plans and match the calculations
-The load path is complete from roof to foundation
-Soils report recommendations are on the foundation plan, if there is a report
-Special inspections are listed
-# Earlier comments
-Every earlier plan check comment has a written answer and a sheet number""",
- "Residential (1-2 units)": """# Residential
-Energy compliance forms are complete and on the plans
-Green building notes are included
-Bedroom escape windows are sized and noted
-Smoke and carbon monoxide alarms are shown
-Stairs, handrails and guards are dimensioned
-Garage separation is detailed
-Shear wall schedule matches the plan and the holdowns""",
- "Multifamily (3+ units)": """# Multifamily
-Fire-rated walls, floors and openings are shown and detailed
-Exits and travel distances are shown
-Accessible and adaptable units are identified
-Sound rating of walls and floors between units is detailed
-Fire sprinkler and alarm scope is stated
-Energy compliance forms are complete and on the plans""",
- "Commercial": """# Commercial
-Occupant load, exits and exit widths are shown
-Accessible route, parking and restrooms are detailed
-Fire-rated construction is shown and detailed
-Equipment weights and anchorage are designed
-Energy forms for envelope, mechanical and lighting are complete
-Other approvals are listed, for example planning, fire or health department""",
- "Sign": """# Sign
-Sign area, height and location match the planning approval
-Wind load, exposure and height used are stated
-Existing wall or structure was checked for the new load
-Anchors, embedment and base material are specified
-Footing size, depth and soil values are shown
-Electrical signs show the listing label and the disconnect
-Clearance above walkways and driveways is dimensioned"""}
-
+DISC = ["General", "Structural", "Architectural"]
+R1, MF, CO, SG = "Residential (1-2 units)", "Multifamily (3+ units)", "Commercial", "Sign"
+TYPES = [R1, MF, CO, SG]; BLD = [R1, MF, CO]
+# Short starting lists from general practice, written for this app: (discipline, item, project types; none = every type). The firm edits them and adds what it learns.
+DEFAULTS = {"Submittal": [
+    ("General", "Address, parcel number and owner match on every sheet and on the application", []), ("General", "Scope of work is on the cover sheet", []),
+    ("General", "Code edition, occupancy, construction type and floor areas are listed", []), ("General", "Every sheet is numbered and matches the sheet index", []),
+    ("General", "Final sheets and calculations are stamped and signed", []), ("General", "Dimensions, grids and openings match between disciplines", []),
+    ("General", "Every detail called out on a plan exists and matches", []), ("General", "Notes that do not apply were removed", []),
+    ("General", "Every earlier plan check comment has a written answer and a sheet number", []), ("General", "Other approvals are listed, for example planning, fire or health department", [CO]),
+    ("General", "Sign area, height and location match the planning approval", [SG]), ("General", "Electrical signs show the listing label and the disconnect", [SG]), ("General", "Clearance above walkways and driveways is dimensioned", [SG]),
+    ("Structural", "Calculations cover every element shown on the plans", []), ("Structural", "Design loads, wind and seismic values are on the plans and match the calculations", []),
+    ("Structural", "The load path is complete from roof to foundation", BLD), ("Structural", "Soils report recommendations are on the foundation plan, if there is a report", []), ("Structural", "Special inspections are listed", []),
+    ("Structural", "Shear wall schedule matches the plan and the holdowns", BLD), ("Structural", "Equipment weights and anchorage are designed", [CO]),
+    ("Structural", "Wind load, exposure and height used are stated", [SG]), ("Structural", "Existing wall or structure was checked for the new load", [SG]), ("Structural", "Anchors, embedment and base material are specified", [SG]), ("Structural", "Footing size, depth and soil values are shown", [SG]),
+    ("Architectural", "Energy compliance forms are complete and on the plans", [R1, MF]), ("Architectural", "Energy forms for envelope, mechanical and lighting are complete", [CO]), ("Architectural", "Green building notes are included", BLD),
+    ("Architectural", "Bedroom escape windows are sized and noted", [R1, MF]), ("Architectural", "Smoke and carbon monoxide alarms are shown", [R1, MF]), ("Architectural", "Stairs, handrails and guards are dimensioned", BLD), ("Architectural", "Garage separation is detailed", [R1, MF]),
+    ("Architectural", "Fire-rated walls, floors and openings are shown and detailed", [MF, CO]), ("Architectural", "Exits, travel distances and exit widths are shown", [MF, CO]), ("Architectural", "Occupant load is shown for every room", [CO]),
+    ("Architectural", "Accessible route, parking and restrooms are detailed", [CO]), ("Architectural", "Accessible and adaptable units are identified", [MF]), ("Architectural", "Sound rating of walls and floors between units is detailed", [MF]), ("Architectural", "Fire sprinkler and alarm scope is stated", [MF, CO])],
+ "Feasibility": [
+    ("General", "Zoning and overlay zones: the use is allowed on this lot", []), ("General", "Setbacks, height, lot coverage and floor area limits", BLD), ("General", "Easements, rights of way and property lines", []),
+    ("General", "Parking required and parking available", BLD), ("General", "Flood, coastal, fire hazard, hillside or historic area", []), ("General", "Planning approval, design review or public hearing needed", []),
+    ("General", "Open permits, code violations or unpermitted work on the property", []), ("General", "Homeowners association or landlord approval", []), ("General", "Water, sewer, gas and power are available and large enough", BLD),
+    ("General", "Survey, as-built drawings and old permits are available", []), ("General", "Agency fees and review time are known", []), ("General", "The client's budget and schedule fit the scope", []), ("General", "Other specialists needed, for example survey, soils or energy", []),
+    ("General", "Sign rules: number, area, height and lighting allowed", [SG]),
+    ("Structural", "Condition, age and type of the existing structure", []), ("Structural", "Soils report needed", []), ("Structural", "The work could trigger an upgrade of the existing structure", BLD),
+    ("Structural", "New loads the existing structure must carry", []), ("Structural", "Retaining walls, slopes or grading", BLD),
+    ("Architectural", "Change of use or occupancy", BLD), ("Architectural", "Accessibility upgrades the work could trigger", [MF, CO]), ("Architectural", "Fire sprinklers or fire-rated construction the work could trigger", BLD),
+    ("Architectural", "Exits and windows possible with this layout", BLD), ("Architectural", "Energy rules that affect the design", BLD)]}
+KINDS = list(DEFAULTS)
 
 def register(app, x):
     app.config["OFFICE"] = x
@@ -149,76 +128,111 @@ ConvertTo-Json -Compress @{folder=@($n|Select-Object -Unique);shares=@($sh);wide
             save_setting("MileageRate", str(x.mileage_rate(today()))); audit("Delete", "Settings", "MileageRate", start)
         return jsonify(ok=True)
 
-    # ---------- submittal checklists ----------
-    def lists():
-        try: d = json.loads(setting("SubmittalLists") or "{}")
+    # ---------- checklists: submittal (project) and feasibility (proposal, then its project) ----------
+    def standard():
+        """The firm's own lists. The first version kept text lists by project type: anything the firm added or removed there is carried over."""
+        raw = setting("CheckItems")
+        try: d = json.loads(raw) if raw else {}
         except ValueError: d = {}
-        return {k: d.get(k, v) for k, v in SUBMITTAL.items()}
-
-    def parse(t):
-        out, head = [], ""
-        for l in str(t or "").splitlines():
-            l = re.sub(r"\s+", " ", l).strip()
-            if l.startswith("#"): head = l.lstrip("# ").strip()[:60]
-            elif l: out.append((head, l[:250]))
+        out = {k: d[k] if k in d else [{"d": a, "t": t, "types": list(ty)} for a, t, ty in v] for k, v in DEFAULTS.items()}
+        old = setting("SubmittalLists") if "Submittal" not in d else ""
+        if old:
+            try: old = json.loads(old)
+            except ValueError: old = {}
+            have = {}; head = ""
+            for k, text_ in old.items():
+                for l in str(text_).splitlines():
+                    if l.startswith("#"): head = l
+                    elif l.strip(): have[l.strip()] = (k, head)
+            new = {t for _, t, _ in DEFAULTS["Submittal"]}; renamed = {"Occupant load, exits and exit widths are shown", "Exits and travel distances are shown", "Fire-rated construction is shown and detailed"}
+            if set(old) >= {"All projects", *TYPES}: out["Submittal"] = [i for i in out["Submittal"] if i["t"] in have or i["t"] in ("Occupant load is shown for every room", "Exits, travel distances and exit widths are shown")]
+            out["Submittal"] += [{"d": "Structural" if "struct" in h.lower() else "General", "t": t, "types": [k] if k in TYPES else []} for t, (k, h) in have.items() if t not in new and t not in renamed]
         return out
 
-    @app.get("/api/settings/submittal-lists")
-    @need("Projects.View")
-    def sub_lists(): return jsonify(lists())
+    def clean_item(i):
+        t = re.sub(r"\s+", " ", str(i.get("t") or "")).strip()[:250]; ty = i.get("types") or []
+        if not t: raise ApiError(400, "An item has no text.")
+        if i.get("d") not in DISC or not isinstance(ty, list) or any(k not in TYPES for k in ty): raise ApiError(400, "Choose the discipline and the project types from the lists.")
+        return {"d": i["d"], "t": t, "types": [k for k in TYPES if k in ty] if set(ty) != set(TYPES) else []}
 
-    @app.post("/api/settings/submittal-lists")
+    def save_standard(kind, items):
+        seen, out = set(), []
+        for i in map(clean_item, items):
+            if i["t"].lower() not in seen: seen.add(i["t"].lower()); out.append(i)
+        cur = standard(); cur[kind] = sorted(out, key=lambda i: DISC.index(i["d"])); save_setting("CheckItems", json.dumps(cur)); audit("Setting", "Settings", "CheckItems", f"{kind}: {len(out)} items")
+
+    @app.get("/api/settings/check-items")
+    @need("Projects.View", "Proposals.View", any_=True)
+    def items_get(): return jsonify(items=standard(), disciplines=DISC, types=TYPES)
+
+    @app.post("/api/settings/check-items")
     @need("Projects.Edit")
-    def sub_lists_set():
-        d = body(); cur = lists()
-        with Tx():
-            for k, v in d.items():
-                if k not in SUBMITTAL: raise ApiError(400, "Unknown list.")
-                if len(parse(v)) > 150: raise ApiError(400, "Keep each list under 150 items.")
-                cur[k] = "\n".join(l.strip() for l in str(v or "").splitlines() if l.strip())
-            save_setting("SubmittalLists", json.dumps(cur)); audit("Setting", "Settings", "SubmittalLists", ", ".join(d))
+    def items_set():
+        d = body(); k = d.get("kind"); it = d.get("items")
+        if k not in KINDS or not isinstance(it, list) or not all(isinstance(i, dict) for i in it): raise ApiError(400, "Nothing to save.")
+        if len(it) > 400: raise ApiError(400, "Keep each list under 400 items.")
+        with Tx(): save_standard(k, it)
         return jsonify(ok=True)
 
-    def check(cid):
-        r = conn().execute("SELECT * FROM SubmittalChecks WHERE CheckID=?", (cid,)).fetchone()
-        if not r: raise ApiError(404, "Not found.")
-        x.visible_project(r["ProjectID"]); return r
+    def subject(scope, sid, kind, write=False):
+        """The project or proposal a checklist belongs to: (discipline, type, where, parameters, project id, proposal id)."""
+        if kind not in KINDS or (scope == "proposals" and kind != "Feasibility"): raise ApiError(404, "Not found.")
+        u = x.current(); g.user = u; code = {"projects": ("Projects.View", "Permits.Edit"), "proposals": ("Proposals.View", "Proposals.Edit")}[scope][write]
+        if code not in u["perms"]: raise ApiError(403, "Not permitted.")
+        if scope == "projects": p = x.visible_project(sid); pj, pr = sid, p["ProposalID"]
+        else:
+            p = conn().execute("SELECT * FROM Proposals WHERE ProposalID=?", (sid,)).fetchone()
+            if not p: raise ApiError(404, "Not found.")
+            pj, pr = p["ProjectID"] or 0, sid
+            if pj: x.visible_project(pj)
+        w = "Kind='Submittal' AND ProjectID=?" if kind == "Submittal" else "Kind='Feasibility' AND ((ProjectID=? AND ProjectID<>0) OR (ProposalID IS NOT NULL AND ProposalID=?))"
+        return p["Discipline"] or "", p["ProjectType"] or "", w, (pj,) if kind == "Submittal" else (pj, pr), pj, pr
 
-    @app.get("/api/projects/<int:pj>/checks")
-    @need("Projects.View")
-    def checks(pj):
-        p = x.visible_project(pj); rows = [dict(r) for r in conn().execute("SELECT * FROM SubmittalChecks WHERE ProjectID=? ORDER BY CheckID", (pj,))]
-        return jsonify(rows=rows, type=p["ProjectType"], open=sum(r["State"] == "open" for r in rows))
+    def applies(kind, disc, typ):
+        every = not any(k in disc for k in DISC)                             # no discipline chosen yet: show both
+        return [i for i in standard()[kind] if (i["d"] == "General" or every or i["d"] in disc) and (not i["types"] or typ in i["types"])]
 
-    @app.post("/api/projects/<int:pj>/checks/start")
-    @need("Permits.Edit")
-    def checks_start(pj):
-        """First time: copies the firm's lists. Later: opens every item again for the next round and adds what is new on the lists."""
-        p = x.visible_project(pj); L = lists(); want = parse(L[ALL]) + (parse(L[p["ProjectType"]]) if p["ProjectType"] in L and p["ProjectType"] != ALL else [])
+    def rows_of(w, prm): return [dict(r) for r in conn().execute(f"SELECT * FROM SubmittalChecks WHERE {w} ORDER BY CheckID", prm)]
+
+    @app.get("/api/<any(projects,proposals):scope>/<int:sid>/checks")
+    def checks(scope, sid):
+        from flask import request
+        kind = request.args.get("kind") or "Submittal"; disc, typ, w, prm, _, _ = subject(scope, sid, kind); rows = rows_of(w, prm); have = {r["Title"].lower() for r in rows}
+        rows.sort(key=lambda r: DISC.index(r["Heading"]) if r["Heading"] in DISC else 9)
+        return jsonify(rows=rows, type=typ, discipline=disc, open=sum(r["State"] == "open" for r in rows), problems=sum(r["State"] == "issue" for r in rows), missing=sum(i["t"].lower() not in have for i in applies(kind, disc, typ)), disciplines=DISC, types=TYPES)
+
+    @app.post("/api/<any(projects,proposals):scope>/<int:sid>/checks/start")
+    def checks_start(scope, sid):
+        """Adds what is on the firm's list and not here yet. again=true also opens the ticked submittal items for the next round."""
+        d = body(); kind = d.get("kind") or "Submittal"; disc, typ, w, prm, pj, pr = subject(scope, sid, kind, True)
         with Tx():
-            have = {r[0] for r in conn().execute("SELECT Title FROM SubmittalChecks WHERE ProjectID=?", (pj,))}; conn().execute("UPDATE SubmittalChecks SET State='open',DoneBy=NULL,DoneAt=NULL WHERE ProjectID=? AND State='ok'", (pj,))
-            for h, t in want:
-                if t not in have: have.add(t); conn().execute("INSERT INTO SubmittalChecks(ProjectID,Heading,Title,State) VALUES(?,?,?,'open')", (pj, h, t))
-            audit("Start", "SubmittalChecks", pj, f"{len(have)} items")
+            have = {r["Title"].lower() for r in rows_of(w, prm)}
+            if d.get("again") and kind == "Submittal": conn().execute(f"UPDATE SubmittalChecks SET State='open',DoneBy=NULL,DoneAt=NULL WHERE {w} AND State='ok'", prm)
+            for i in applies(kind, disc, typ):
+                if i["t"].lower() not in have: have.add(i["t"].lower()); conn().execute("INSERT INTO SubmittalChecks(ProjectID,ProposalID,Kind,Heading,Title,State) VALUES(?,?,?,?,?,'open')", (pj or 0, pr if kind == "Feasibility" else None, kind, i["d"], i["t"]))
+            audit("Start", "SubmittalChecks", sid, f"{kind}, {len(have)} items")
         return jsonify(ok=True), 201
 
-    @app.post("/api/projects/<int:pj>/checks")
-    @need("Permits.Edit")
-    def check_add(pj):
-        x.visible_project(pj); d = body(); t = text(d, "Title", 250); L = d.get("List")
-        if not t: raise ApiError(400, "Enter the item.")
-        if L and (L not in SUBMITTAL or "Projects.Edit" not in g.user["perms"]): raise ApiError(403, "You cannot change the firm's list.")
+    @app.post("/api/<any(projects,proposals):scope>/<int:sid>/checks")
+    def check_add(scope, sid):
+        d = body(); kind = d.get("kind") or "Submittal"; _, _, w, prm, pj, pr = subject(scope, sid, kind, True); i = clean_item({"t": d.get("Title"), "d": d.get("Discipline") or "General", "types": d.get("Types")})
+        if d.get("Standard") and "Projects.Edit" not in g.user["perms"]: raise ApiError(403, "You cannot change the firm's list.")
         with Tx():
-            conn().execute("INSERT INTO SubmittalChecks(ProjectID,Heading,Title,State) VALUES(?,?,?,'open')", (pj, "Added", t)); audit("Create", "SubmittalChecks", pj, t)
-            if L and t not in [i for _, i in parse(lists()[L])]: cur = lists(); cur[L] = cur[L].rstrip() + ("" if "# Learned from plan check" in cur[L] else "\n# Learned from plan check") + "\n" + t; save_setting("SubmittalLists", json.dumps(cur)); audit("Setting", "Settings", "SubmittalLists", f"{L}: {t}")
+            if i["t"].lower() in {r["Title"].lower() for r in rows_of(w, prm)}: raise ApiError(409, "That item is already here.")
+            conn().execute("INSERT INTO SubmittalChecks(ProjectID,ProposalID,Kind,Heading,Title,State) VALUES(?,?,?,?,?,'open')", (pj or 0, pr if kind == "Feasibility" else None, kind, i["d"], i["t"])); audit("Create", "SubmittalChecks", sid, i["t"])
+            if d.get("Standard"): save_standard(kind, standard()[kind] + [i])
         return jsonify(ok=True), 201
 
     @app.put("/api/checks/<int:cid>")
-    @need("Permits.Edit")
+    @need("Permits.Edit", "Proposals.Edit", any_=True)
     def check_set(cid):
-        r = check(cid); s = body().get("State")
-        if s not in ("open", "ok", "na"): raise ApiError(400, "Choose done, open or not needed.")
-        with Tx(): conn().execute("UPDATE SubmittalChecks SET State=?,DoneBy=?,DoneAt=? WHERE CheckID=?", (s, None if s == "open" else g.user["name"], None if s == "open" else today(), cid)); audit("Edit", "SubmittalChecks", cid, f"{r['Title'][:80]}: {s}")
+        r = conn().execute("SELECT * FROM SubmittalChecks WHERE CheckID=?", (cid,)).fetchone(); d = body(); s = d.get("State", r and r["State"])
+        if not r: raise ApiError(404, "Not found.")
+        if r["ProjectID"]: x.visible_project(r["ProjectID"])
+        if ("Permits.Edit" if r["ProjectID"] else "Proposals.Edit") not in g.user["perms"] and not (r["Kind"] == "Feasibility" and "Proposals.Edit" in g.user["perms"]): raise ApiError(403, "Not permitted.")
+        if s not in ("open", "ok", "na", "issue"): raise ApiError(400, "Choose done, open, problem or not needed.")
+        note = text(d, "Note", 1000) if "Note" in d else r["Note"]
+        with Tx(): conn().execute("UPDATE SubmittalChecks SET State=?,Note=?,DoneBy=?,DoneAt=? WHERE CheckID=?", (s, note, None if s == "open" else g.user["name"], None if s == "open" else today(), cid)); audit("Edit", "SubmittalChecks", cid, f"{r['Title'][:80]}: {s}")
         return jsonify(ok=True)
 
     # ---------- proposals: follow-up and win rate ----------

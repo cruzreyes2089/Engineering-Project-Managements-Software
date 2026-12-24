@@ -14,7 +14,8 @@ EXTRA_COLUMNS = {
     "Proposals": ["ConflictAnswers TEXT", "ConflictCleared INTEGER", "ConflictNote TEXT", "ConflictBy TEXT", "ConflictAt TEXT",
                   "SignedAgreementAttached INTEGER DEFAULT 0", "CreatedBy INTEGER", "CreatedAt TEXT",
                   "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Discipline TEXT", "ProjectType TEXT", "FollowUpDate TEXT", "LostCategory TEXT"],
-    "Projects": ["Stage TEXT", "StageSince TEXT", "Discipline TEXT", "CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
+    "SubmittalChecks": ["Kind TEXT DEFAULT 'Submittal'", "ProposalID INTEGER", "Note TEXT"],
+    "Projects": ["AgencyReason TEXT", "Stage TEXT", "StageSince TEXT", "Discipline TEXT", "CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
                  "WorkAuthorizedAt TEXT", "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'"],
     "Contacts": ["Firm TEXT", "Role TEXT"],
     "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER", "ExportBatchID INTEGER"],
@@ -189,6 +190,11 @@ def upgrade(c):
     for code, area, what in (("Permits.Edit", "Permits", "Update permits, plan check rounds, RFIs and submittals"), ("Consultants.Edit", "Consultants", "Update the consultant list and project agreements")):
         c.execute("INSERT INTO Permissions(PermissionCode,Area,ActionName,Description,PermissionGroup) SELECT ?,?,'Edit',?,'Projects' WHERE NOT EXISTS(SELECT 1 FROM Permissions WHERE PermissionCode=?)", (code, area, what, code))
     repair_roles(c)
+    # name, address, discipline and type are one fact kept on both the proposal and its project. Until December 2026 only the project could be corrected after acceptance, so the project is right. Once.
+    if not c.execute("SELECT 1 FROM Settings WHERE SettingName='LinkedFieldsFixed'").fetchone():
+        c.execute("""UPDATE Proposals SET (ProjectSummary,ProjectLocationText,Discipline,ProjectType)=(SELECT COALESCE(NULLIF(j.ProjectName,''),Proposals.ProjectSummary),COALESCE(NULLIF(j.ProjectAddress,''),Proposals.ProjectLocationText),j.Discipline,j.ProjectType
+                     FROM Projects j WHERE j.ProjectID=Proposals.ProjectID) WHERE ProjectID IN (SELECT ProjectID FROM Projects)""")
+        c.execute("INSERT INTO Settings VALUES('LinkedFieldsFixed','1')")
     # exports made before PayrollReported existed: rebuild what each payroll file held (approved at or before the export). Runs once per batch.
     for b in c.execute("SELECT BatchID,CreatedAt,PeriodStart,PeriodEnd FROM ExportBatches WHERE Kind='finance' AND PayrollSnap IS NULL").fetchall():
         bid, made, a, z = b[0], b[1], b[2], b[3]

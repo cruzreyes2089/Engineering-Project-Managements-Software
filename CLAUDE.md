@@ -21,6 +21,10 @@ Internal practice-management app for CRC Engineering: Flask + SQLite LAN server,
 - Built-in roles can be changed and reset, except Administrator; an edited role is marked RoleEdited:<name> in Settings and start-up repairs must skip it. Custom roles are made from the plain-language list in crc/extras.py CAPS. No custom role may manage logins, roles or settings.
 - Consultants (outside firms): list, insurance dates and agreed fee per project only. Their bills belong in Manager.io.
 - Every project can have a discipline (Structural, Architectural, both, Other). No drawing issue log, no Access import, no clear-test-data tool.
+- Proposal and project share Project Name, address, discipline and type (LINKED in app.py): both sides always change together. Fees never sync. A new shared or copied field needs a line in tests/test_links.py.
+- Checklist items (Settings.CheckItems) have one discipline and the project types they apply to (none = all). Kinds: Submittal (project), Feasibility (proposal, then its project).
+- Accessibility: text in rem (never under 13px), contrast AA, every control labelled, real headings, keyboard works. Run axe on changed screens, light and dark.
+- Lists that grow start filtered to what needs work; finished lists start folded (FOLDSHUT in office.js).
 - Develop with Claude Code as commits on the repo.
 
 ## Security (keep in force)

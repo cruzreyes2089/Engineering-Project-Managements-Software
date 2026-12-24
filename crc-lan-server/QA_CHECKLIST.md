@@ -423,3 +423,11 @@ Fixed afterwards, retest once:
 - [ ] Project > Submittal checklist: start it, tick some items, then record a submittal: the app warns about open items.
 - [ ] Settings > Projects and rates > Mileage rate: add 0.76 from 2026-07-01. A trip today uses it.
 - [ ] Settings > Company > Check who can open the Administration folder: read the result.
+
+## Retest after the linked fields and checklists build
+- [ ] Project > Edit: change the address. The proposal shows the new one. Proposal > Edit: change the Project Name. The project shows it.
+- [ ] Project > Edit: type an address in a restricted city. The app asks for the reason before it saves.
+- [ ] Proposal > Feasibility checklist: start it, mark one Problem with a note. Accept the proposal: the project has the same checklist.
+- [ ] Settings > Checklists: add an item for Sign only. A sign project offers it, a residential project does not.
+- [ ] Approvals and Settings: close and open a section, press F5: it stays as you left it.
+- [ ] Consultants show Active first. Expenses show Pending review first.
