@@ -1,4 +1,4 @@
-# Plumbline - go-live test list
+# Mex Pipe - go-live test list
 
 **Goal:** decide with evidence that this version is safe to use for real work.
 
@@ -381,10 +381,18 @@ Ask two employees to do these on their own while you watch.
 - [ ] Reports > Leave and final pay: the person shows unpaid hours and unused vacation. **Mark paid** clears it, and the next payroll file leaves those hours out. **Undo** brings it back.
 
 ## Retest after the roles, permits and RFI build
-- [ ] The browser tab and sign-in page show the new name. Settings > Company > App name changes it.
-- [ ] Settings > Roles: press **Try this role** on each role and look around. Saving anything is refused. **Stop** brings you back.
+- [ ] The browser tab and sign-in page show the new name. Settings > Company > Names changes it.
+- [ ] Staff > Roles and permissions: press **Try this role** on each role and look around. Saving anything is refused. **Stop** brings you back.
 - [ ] Copy **Staff**, name it, tick one more line, save. Give it to tester-staff on the Staff page. Sign in as tester-staff: the extra item is there.
 - [ ] Open a project > Edit: set the **Discipline**. The Projects list filter **Discipline** finds it.
 - [ ] Project > **Permits**: add a permit, press **Submitted (round 1)**, then Edit the round and fill Comments received and a past Our response due. Home shows it as late.
 - [ ] Project > **RFIs and submittals**: add an RFI due tomorrow. Home shows it. Answer it: it leaves Home.
 - [ ] Reports > Finance export: the two buttons read "1. New clients and projects for Manager.io" and "2. Hours, expenses and invoices (ZIP)".
+
+## Retest after the Home, buttons and consultants build
+- [ ] Settings > Company > Names: set the company name to your firm's name. The top of the page changes.
+- [ ] Scroll down in Approvals, Reports, Staff and Settings: the sub-tabs stay visible.
+- [ ] Home: every line in the to-do list opens the right place.
+- [ ] Staff > Roles and permissions > Change permissions on Staff: remove one item, save, sign in as tester-staff and see that it is gone. **Undo changes** brings it back.
+- [ ] Consultants: add a firm with insurance that expired last week. Add it to an active project without a signed date. Home shows both problems.
+- [ ] Sign in as a Project Manager: the consultant's agreed fee is not shown.

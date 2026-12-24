@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS TimeCards(EmployeeID INTEGER NOT NULL, WorkDate TEXT 
 CREATE TABLE IF NOT EXISTS LeavePayouts(PayoutID INTEGER PRIMARY KEY AUTOINCREMENT, EmployeeID INTEGER NOT NULL, Year INTEGER NOT NULL, LeaveType TEXT NOT NULL, Hours REAL NOT NULL, PaidDate TEXT NOT NULL, RecordedBy INTEGER);
 CREATE TABLE IF NOT EXISTS ExportBatches(BatchID INTEGER PRIMARY KEY AUTOINCREMENT, Kind TEXT NOT NULL, CreatedAt TEXT NOT NULL, CreatedBy TEXT, PeriodStart TEXT, PeriodEnd TEXT, Details TEXT);
 CREATE TABLE IF NOT EXISTS SessionViews(TokenHash TEXT PRIMARY KEY, ViewRole TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS Consultants(ConsultantID INTEGER PRIMARY KEY AUTOINCREMENT, CompanyName TEXT NOT NULL, Service TEXT, ContactName TEXT, Phone TEXT, Email TEXT, LicenseNo TEXT, LicenseExpires TEXT,
+  ProfessionalExpires TEXT, GeneralExpires TEXT, WorkersExpires TEXT, W9 INTEGER NOT NULL DEFAULT 0, Inactive INTEGER NOT NULL DEFAULT 0, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT);
+CREATE TABLE IF NOT EXISTS ProjectConsultants(ProjectConsultantID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, ConsultantID INTEGER NOT NULL, Scope TEXT NOT NULL, Fee REAL, SignedDate TEXT, DueDate TEXT, ReceivedDate TEXT,
+  Cancelled INTEGER NOT NULL DEFAULT 0, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT);
 CREATE TABLE IF NOT EXISTS Permits(PermitID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Agency TEXT NOT NULL, PermitType TEXT, PermitNo TEXT, ApprovedDate TEXT, ExpiresDate TEXT, Withdrawn INTEGER NOT NULL DEFAULT 0, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT);
 CREATE TABLE IF NOT EXISTS PlanCheckRounds(RoundID INTEGER PRIMARY KEY AUTOINCREMENT, PermitID INTEGER NOT NULL, RoundNo INTEGER NOT NULL, SubmittedDate TEXT NOT NULL, ExpectedDate TEXT, CommentsDate TEXT, ResponseDue TEXT, Notes TEXT, UNIQUE(PermitID,RoundNo));
 CREATE TABLE IF NOT EXISTS ProjectLog(LogID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Kind TEXT NOT NULL, Seq INTEGER NOT NULL, LogNo TEXT NOT NULL, RefNo TEXT, Title TEXT NOT NULL, FromParty TEXT, ReceivedDate TEXT NOT NULL,
@@ -129,6 +133,41 @@ def seed_lookups(c):
     c.execute("INSERT OR IGNORE INTO Settings VALUES('RequireConflict','1')")
 
 
+ROLE_FIXES = {"Permits.Edit": ("Administrator", "Management / Principal", "Project Manager", "Engineer", "Administrative"),
+              "Consultants.Edit": ("Administrator", "Management / Principal", "Project Manager", "Administrative"),
+              "TimeEntries.View": ("Administrative", "HR", "Financial / Accounting"), "TimeEntries.Edit": ("Administrative", "HR", "Financial / Accounting"),   # everyone who works must be able to report hours
+              "Expenses.View": ("HR",), "Expenses.Edit": ("HR", "Financial / Accounting"),
+              "Reports.EmployeeTime": ("Financial / Accounting",), "Expenses.Admin": ("Financial / Accounting",),                                              # the bookkeeper runs the finance export
+              "Projects.Admin": ("Management / Principal",)}                                                                                                # a principal can authorize work
+
+
+def set_permission(c, role_id, code, allowed):
+    """Rows are switched off, not deleted: the start-up repairs add missing rows but must respect what an administrator turned off."""
+    p = c.execute("SELECT PermissionID FROM Permissions WHERE PermissionCode=?", (code,)).fetchone()[0]
+    if not c.execute("UPDATE RolePermissions SET Allowed=? WHERE RoleID=? AND PermissionID=?", (allowed, role_id, p)).rowcount: c.execute("INSERT INTO RolePermissions(RoleID,PermissionID,Allowed) VALUES(?,?,?)", (role_id, p, allowed))
+
+
+def repair_roles(c, only=None):
+    """Gives the built-in roles what the original Access table left out. A role that an administrator has edited is never touched."""
+    for code, names in ROLE_FIXES.items():
+        for rn in names:
+            r = c.execute("SELECT RoleID FROM Roles WHERE RoleName=?", (rn,)).fetchone()
+            if r and rn in (only or (rn,)) and not c.execute("SELECT 1 FROM Settings WHERE SettingName=?", ("RoleEdited:" + rn,)).fetchone(): set_permission(c, r[0], code, 1)
+
+
+def reset_role(c, name):
+    """Back to how the role came: the original table plus the repairs."""
+    rid = c.execute("SELECT RoleID FROM Roles WHERE RoleName=?", (name,)).fetchone()[0]
+    rd = lambda t: list(csv.DictReader(open(SEED / (t + ".csv"), encoding="utf-8-sig", newline="")))
+    codes = {p["PermissionID"]: p["PermissionCode"] for p in rd("Permissions")}; seed = next(r["RoleID"] for r in rd("Roles") if r["RoleName"] == name)
+    c.execute("UPDATE RolePermissions SET Allowed=0 WHERE RoleID=?", (rid,)); c.execute("DELETE FROM Settings WHERE SettingName=?", ("RoleEdited:" + name,))
+    for r in rd("RolePermissions"):
+        if r["RoleID"] == seed and r["Allowed"] not in ("0", "", "False"): set_permission(c, rid, codes[r["PermissionID"]], 1)
+    if name in ("Management / Principal", "Financial / Accounting"):
+        for code in ("Expenses.Approve", "Expenses.View"): set_permission(c, rid, code, 1)
+    repair_roles(c, (name,))
+
+
 def upgrade(c):
     """Run on every start: bring an older database up to the current layout without touching data."""
     c.executescript(SERVER_DDL)
@@ -140,17 +179,9 @@ def upgrade(c):
         for code in ("Expenses.Approve", "Expenses.View"):
             c.execute("""INSERT INTO RolePermissions(RoleID,PermissionID,Allowed) SELECT r.RoleID,p.PermissionID,1 FROM Roles r,Permissions p WHERE r.RoleName=? AND p.PermissionCode=?
                          AND NOT EXISTS(SELECT 1 FROM RolePermissions x WHERE x.RoleID=r.RoleID AND x.PermissionID=p.PermissionID)""", (rn, code))
-    c.execute("INSERT INTO Permissions(PermissionCode,Area,ActionName,Description,PermissionGroup) SELECT 'Permits.Edit','Permits','Edit','Update permits, plan check rounds, RFIs and submittals','Projects' WHERE NOT EXISTS(SELECT 1 FROM Permissions WHERE PermissionCode='Permits.Edit')")
-    fix = {"Permits.Edit": ("Administrator", "Management / Principal", "Project Manager", "Engineer", "Administrative"),
-           "TimeEntries.View": ("Administrative", "HR", "Financial / Accounting"), "TimeEntries.Edit": ("Administrative", "HR", "Financial / Accounting"),        # everyone who works must be able to report hours
-           "Expenses.View": ("HR",), "Expenses.Edit": ("HR", "Financial / Accounting"),
-           "Reports.EmployeeTime": ("Financial / Accounting",), "Expenses.Admin": ("Financial / Accounting",),                                                   # the bookkeeper runs the finance export
-           "Projects.Admin": ("Management / Principal",)}                                                                                                     # a principal can authorize work
-    for code, names in fix.items():
-        for rn in names:
-            c.execute("UPDATE RolePermissions SET Allowed=1 WHERE RoleID=(SELECT RoleID FROM Roles WHERE RoleName=?) AND PermissionID=(SELECT PermissionID FROM Permissions WHERE PermissionCode=?) AND Allowed=0", (rn, code))
-            c.execute("""INSERT INTO RolePermissions(RoleID,PermissionID,Allowed) SELECT r.RoleID,p.PermissionID,1 FROM Roles r,Permissions p WHERE r.RoleName=? AND p.PermissionCode=?
-                         AND NOT EXISTS(SELECT 1 FROM RolePermissions x WHERE x.RoleID=r.RoleID AND x.PermissionID=p.PermissionID)""", (rn, code))
+    for code, area, what in (("Permits.Edit", "Permits", "Update permits, plan check rounds, RFIs and submittals"), ("Consultants.Edit", "Consultants", "Update the consultant list and project agreements")):
+        c.execute("INSERT INTO Permissions(PermissionCode,Area,ActionName,Description,PermissionGroup) SELECT ?,?,'Edit',?,'Projects' WHERE NOT EXISTS(SELECT 1 FROM Permissions WHERE PermissionCode=?)", (code, area, what, code))
+    repair_roles(c)
     # exports made before PayrollReported existed: rebuild what each payroll file held (approved at or before the export). Runs once per batch.
     for b in c.execute("SELECT BatchID,CreatedAt,PeriodStart,PeriodEnd FROM ExportBatches WHERE Kind='finance' AND PayrollSnap IS NULL").fetchall():
         bid, made, a, z = b[0], b[1], b[2], b[3]

@@ -1,4 +1,4 @@
-# Plumbline (working name; formerly CRC Practice Manager)
+# Mex Pipe (formerly CRC Practice Manager)
 
 One PC (the **server PC**) holds the company data. Everyone else uses a web browser. Nothing is installed on employee PCs except one certificate.
 
@@ -157,7 +157,7 @@ Billing rates: each person bills at their own rate. A project can have one flat 
 
 ## Roles: who sees and does what
 
-**Settings > Roles.** Give each person a role on the **Staff** page (Open, Edit, Role).
+**Staff > Roles and permissions.** Give each person a role under **People** (Open, Edit, Role).
 
 | Built-in role | For |
 |---|---|
@@ -170,7 +170,8 @@ Billing rates: each person bills at their own rate. A project can have one flat 
 | HR | Staff records and everyone's hours. No projects, no pay rates |
 
 - **Try this role** shows you the app as that role sees it. Nothing can be saved until you press **Stop**. It affects only your browser tab.
-- Built-in roles cannot be changed. **Copy** one, name it, tick what it can do.
+- **Change permissions** adds or removes what a role can do, with tick boxes. It applies right away to everyone with that role. **Undo changes** puts a built-in role back.
+- **Copy** or **New role** makes your own. The Administrator role cannot be changed, so nobody gets locked out.
 - A custom role can never manage logins, roles or settings.
 
 ## Permits, RFIs and submittals
@@ -183,4 +184,12 @@ Open a project, then **Permits** or **RFIs and submittals**.
 
 ## App name
 
-**Settings > Company > App name** changes the name on the browser tab and sign-in page. Folders such as `C:\CRC-App` and `C:\ProgramData\CRC` keep their names so updates and backups keep working.
+**Settings > Company > Names** sets the company name shown at the top of every page. App name there changes the name on the browser tab and sign-in page. Folders such as `C:\CRC-App` and `C:\ProgramData\CRC` keep their names so updates and backups keep working.
+
+## Consultants
+
+1. **Consultants** page: add each outside firm once, with its contact, license and insurance dates.
+2. Open a project, then **Consultants**: add the firm, what it will do, the agreed fee and when its work is due.
+3. Home reminds you about unsigned agreements, late work, and insurance or licenses that expire within 30 days on open projects.
+
+Only roles that see fees see the agreed fee. The project's Accounting window shows it next to the total cost, but does not add it, because the consultant's bills belong in Manager.io.

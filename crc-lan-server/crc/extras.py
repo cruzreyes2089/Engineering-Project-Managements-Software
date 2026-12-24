@@ -2,6 +2,7 @@
 import re
 from datetime import date, timedelta
 from flask import g, jsonify
+from . import db as dbm
 
 DISCIPLINES = ["Structural", "Architectural", "Structural + Architectural", "Other"]
 RESULTS = {"RFI": ["Answered"], "Submittal": ["No exceptions taken", "Make corrections noted", "Revise and resubmit", "Rejected"]}
@@ -13,6 +14,7 @@ CAPS = [
     ("projects_view", "Projects", "See projects", "Project list, documents, tasks, permits, RFIs. No fees", ["Projects.View", "Documents.View", "ProjectParties.View", "Tasks.View", "QAQC.View", "QAQC.Respond"], None),
     ("docs_add", "Projects", "Add documents", "Upload files to a project", ["Documents.Add"], "projects_view"),
     ("permits", "Projects", "Update permits, RFIs and submittals", "Add and edit plan check rounds, RFIs and submittals", ["Permits.Edit"], "projects_view"),
+    ("consultants", "Projects", "Manage consultants", "Consultant list, agreements, due dates and insurance dates", ["Consultants.Edit"], "projects_view"),
     ("projects_manage", "Projects", "Manage projects", "Edit projects, teams, tasks, QA/QC and scope changes. Sees every project", ["Projects.Edit", "ProjectAssignments.Edit", "Tasks.Edit", "ProjectParties.Edit", "Documents.Edit", "QAQC.ViewAll", "QAQC.Manage", "ScopeChange.View", "ScopeChange.ViewAll", "ScopeChange.Manage"], "projects_view"),
     ("projects_control", "Projects", "Authorize work and sign off", "Authorize, cancel or restrict a project, approve change orders, sign off QA/QC. Sees fees", ["Projects.Admin", "QAQC.Approve", "ScopeChange.Authorize"], "projects_manage"),
     ("clients_view", "Clients and proposals", "See clients and contacts", "", ["Clients.View", "Contacts.View"], None),
@@ -36,6 +38,8 @@ BUILTIN = ["Administrator", "Management / Principal", "Project Manager", "Engine
 def register(app, x):
     conn, need, audit, Tx, ApiError, body = x.conn, x.need, x.audit, x.Tx, x.ApiError, x.body
 
+    def setting(k): r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName=?", (k,)).fetchone(); return r[0] if r else ""
+
     def real_admin():
         u = x.current(); g.user = u
         if u["realRole"] != "Administrator": raise ApiError(403, "Only an administrator can do this.")
@@ -48,6 +52,14 @@ def register(app, x):
         n = re.sub(r"\s+", " ", str(body().get("name") or "")).strip()
         if not 2 <= len(n) <= 40: raise ApiError(400, "The app name must be 2 to 40 characters.")
         with Tx(): conn().execute("INSERT INTO Settings VALUES('AppName',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (n,)); audit("Setting", "Settings", "AppName", n)
+        return jsonify(ok=True, name=n)
+
+    @app.post("/api/settings/company-name")
+    @need("Users.Admin")
+    def company_name_set():
+        n = re.sub(r"\s+", " ", str(body().get("name") or "")).strip()
+        if not 2 <= len(n) <= 80: raise ApiError(400, "The company name must be 2 to 80 characters.")
+        with Tx(): conn().execute("UPDATE Company SET Name=?", (n,)); audit("Setting", "Company", "Name", n)
         return jsonify(ok=True, name=n)
 
     # ---------- roles ----------
@@ -63,54 +75,70 @@ def register(app, x):
         out = []
         for r in conn().execute("SELECT RoleID,RoleName,Description FROM Roles"):
             n = conn().execute("SELECT COUNT(*),COALESCE(SUM(IsActive),0) FROM Users WHERE Role=?", (r["RoleName"],)).fetchone()
-            out.append({"id": r["RoleID"], "name": r["RoleName"], "label": LABELS.get(r["RoleName"], r["RoleName"]), "builtin": r["RoleName"] in BUILTIN, "admin": r["RoleName"] == "Administrator", "description": r["Description"] or "",
+            out.append({"id": r["RoleID"], "name": r["RoleName"], "label": LABELS.get(r["RoleName"], r["RoleName"]), "builtin": r["RoleName"] in BUILTIN, "edited": bool(setting("RoleEdited:" + r["RoleName"])), "admin": r["RoleName"] == "Administrator", "description": r["Description"] or "",
                         "logins": n[0], "activeLogins": n[1], "caps": cap_state(role_codes(r["RoleID"])) if r["RoleName"] != "Administrator" else {c[0]: "yes" for c in CAPS}})
         out.sort(key=lambda r: (BUILTIN.index(r["name"]) if r["builtin"] else 99, r["name"].lower()))
         return jsonify(roles=out, caps=[{"key": c[0], "group": c[1], "label": c[2], "help": c[3], "needs": c[5]} for c in CAPS])
 
-    def clean_role_body(rid=None):
-        d = body(); n = re.sub(r"\s+", " ", str(d.get("name") or "")).strip(); caps = d.get("caps")
-        if not re.fullmatch(r"[\w][\w /&+().,'-]{2,39}", n): raise ApiError(400, "Give the role a name of 3 to 40 letters or numbers.")
-        if n.lower() in {b.lower() for b in BUILTIN} | {v.lower() for v in LABELS.values()} or conn().execute("SELECT 1 FROM Roles WHERE LOWER(RoleName)=? AND RoleID<>?", (n.lower(), rid or 0)).fetchone(): raise ApiError(409, "There is already a role with that name.")
-        if not isinstance(caps, list) or not caps or any(c not in CAP for c in caps): raise ApiError(400, "Choose at least one thing this role can do.")
-        caps = set(caps)
+    def clean_role_body(rid=None, name=None):
+        d = body(); n = name or re.sub(r"\s+", " ", str(d.get("name") or "")).strip(); caps, keep = d.get("caps"), d.get("keep") or []
+        if not name:
+            if not re.fullmatch(r"[\w][\w /&+().,'-]{2,39}", n): raise ApiError(400, "Give the role a name of 3 to 40 letters or numbers.")
+            if n.lower() in {b.lower() for b in BUILTIN} | {v.lower() for v in LABELS.values()} or conn().execute("SELECT 1 FROM Roles WHERE LOWER(RoleName)=? AND RoleID<>?", (n.lower(), rid or 0)).fetchone(): raise ApiError(409, "There is already a role with that name.")
+        if not isinstance(caps, list) or not isinstance(keep, list) or not caps + keep or any(not isinstance(c, str) or c not in CAP for c in caps + keep): raise ApiError(400, "Choose at least one thing this role can do.")
+        caps, keep = set(caps), set(keep) - set(caps)
         for c in list(caps):                                             # a line that needs another line brings it along
-            while CAP[c][5]: c = CAP[c][5]; caps.add(c)
-        return n, caps
+            while CAP[c][5]:
+                c = CAP[c][5]
+                if c not in keep: caps.add(c)
+        return n, caps, keep
 
-    def write_caps(rid, caps):
-        conn().execute("DELETE FROM RolePermissions WHERE RoleID=?", (rid,))
-        for code in sorted({p for c in caps for p in CAP[c][4]}):
-            conn().execute("INSERT INTO RolePermissions(RoleID,PermissionID,Allowed) SELECT ?,PermissionID,1 FROM Permissions WHERE PermissionCode=?", (rid, code))
+    def write_caps(rid, caps, keep=()):
+        """keep = lines the role has only partly and the administrator left alone: those stay exactly as they were."""
+        now = role_codes(rid); want = (now - {p for c in CAPS for p in c[4]}) | {p for c in caps for p in CAP[c][4]} | {p for c in keep for p in CAP[c][4] if p in now}
+        for code in now | want: dbm.set_permission(conn(), rid, code, 1 if code in want else 0)
 
     @app.post("/api/roles")
     def role_add():
         real_admin()
         with Tx():
-            n, caps = clean_role_body(); rid = conn().execute("INSERT INTO Roles(RoleName,Description) VALUES(?,?)", (n, "Custom role")).lastrowid
+            n, caps, _ = clean_role_body(); rid = conn().execute("INSERT INTO Roles(RoleName,Description) VALUES(?,?)", (n, "Custom role")).lastrowid
             write_caps(rid, caps); audit("Create", "Roles", rid, f"{n}: {', '.join(sorted(caps))}")
         return jsonify(id=rid), 201
 
-    def custom_role(rid):
+    def one_role(rid, custom=False):
         r = conn().execute("SELECT * FROM Roles WHERE RoleID=?", (rid,)).fetchone()
         if not r: raise ApiError(404, "Not found.")
-        if r["RoleName"] in BUILTIN: raise ApiError(409, "The built-in roles cannot be changed, so there is always a safe one to go back to. Copy it and change the copy.")
+        if r["RoleName"] == "Administrator": raise ApiError(409, "The Administrator role always has everything, so nobody can be locked out of the settings.")
+        if custom and r["RoleName"] in BUILTIN: raise ApiError(409, "A built-in role cannot be deleted. You can change what it can do.")
         return r
 
     @app.put("/api/roles/<int:rid>")
     def role_edit(rid):
         real_admin()
         with Tx():
-            r = custom_role(rid); n, caps = clean_role_body(rid)
-            conn().execute("UPDATE Roles SET RoleName=? WHERE RoleID=?", (n, rid)); conn().execute("UPDATE Users SET Role=? WHERE Role=?", (n, r["RoleName"])); conn().execute("DELETE FROM SessionViews WHERE ViewRole=?", (r["RoleName"],))
-            write_caps(rid, caps); audit("Edit", "Roles", rid, f"{r['RoleName']} -> {n}: {', '.join(sorted(caps))}")
+            r = one_role(rid); old = r["RoleName"]; n, caps, keep = clean_role_body(rid, old if old in BUILTIN else None); before = role_codes(rid)
+            if n != old:
+                conn().execute("UPDATE Roles SET RoleName=? WHERE RoleID=?", (n, rid)); conn().execute("UPDATE Users SET Role=? WHERE Role=?", (n, old)); conn().execute("DELETE FROM SessionViews WHERE ViewRole=?", (old,))
+            write_caps(rid, caps, keep); after = role_codes(rid)
+            if old in BUILTIN: conn().execute("INSERT INTO Settings VALUES(?,'1') ON CONFLICT(SettingName) DO UPDATE SET SettingValue='1'", ("RoleEdited:" + old,))
+            audit("Edit", "Roles", rid, f"{old}{' -> ' + n if n != old else ''}. Added: {', '.join(sorted(after - before)) or 'nothing'}. Removed: {', '.join(sorted(before - after)) or 'nothing'}")
+        return jsonify(ok=True)
+
+    @app.post("/api/roles/<int:rid>/reset")
+    def role_reset(rid):
+        real_admin()
+        with Tx():
+            r = one_role(rid)
+            if r["RoleName"] not in BUILTIN: raise ApiError(409, "Only a built-in role has an original version.")
+            dbm.reset_role(conn(), r["RoleName"]); audit("Reset", "Roles", rid, r["RoleName"])
         return jsonify(ok=True)
 
     @app.delete("/api/roles/<int:rid>")
     def role_delete(rid):
         real_admin()
         with Tx():
-            r = custom_role(rid); n = conn().execute("SELECT COUNT(*) FROM Users WHERE Role=?", (r["RoleName"],)).fetchone()[0]
+            r = one_role(rid, custom=True); n = conn().execute("SELECT COUNT(*) FROM Users WHERE Role=?", (r["RoleName"],)).fetchone()[0]
             if n: raise ApiError(409, f"{n} login(s) use this role, counting deactivated people. Give them another role first.")
             conn().execute("DELETE FROM RolePermissions WHERE RoleID=?", (rid,)); conn().execute("DELETE FROM Roles WHERE RoleID=?", (rid,)); conn().execute("DELETE FROM SessionViews WHERE ViewRole=?", (r["RoleName"],))
             audit("Delete", "Roles", rid, r["RoleName"])
@@ -279,6 +307,107 @@ def register(app, x):
         with Tx(): conn().execute(f"UPDATE ProjectLog SET {','.join(k + '=?' for k in f)} WHERE LogID=?", [*f.values(), lid]); audit("Edit", "ProjectLog", lid, f"{l['LogNo']} {f['Result'] or 'open'}")
         return jsonify(ok=True)
 
+    # ---------- consultants ----------
+    INSURANCE = (("ProfessionalExpires", "professional liability insurance"), ("GeneralExpires", "general liability insurance"), ("WorkersExpires", "workers' compensation insurance"), ("LicenseExpires", "license"))
+    sees_fee = lambda: bool({"ProjectPlanning.Financial", "Reports.ProjectFinancial"} & g.user["perms"])
+
+    def text(d, k, n): return (str(d.get(k) or "")).strip()[:n] or None
+
+    def expired(r, by): return [f"{t} {'expired' if r[k] < x.business_today().isoformat() else 'expires'} {r[k]}" for k, t in INSURANCE if r[k] and r[k] <= by]
+
+    def consultant_fields(d):
+        n = text(d, "CompanyName", 120)
+        if not n: raise ApiError(400, "Enter the consultant's company or name.")
+        flag = lambda k: 1 if d.get(k) in (True, 1, "1", "Yes") else 0
+        return {"CompanyName": n, "Service": text(d, "Service", 80), "ContactName": text(d, "ContactName", 100), "Phone": x.fmt_phone(text(d, "Phone", 40)), "Email": text(d, "Email", 120), "LicenseNo": text(d, "LicenseNo", 60),
+                **{k: day(d, k) for k, _ in INSURANCE}, "W9": flag("W9"), "Inactive": flag("Inactive"), "Notes": text(d, "Notes", 500)}
+
+    @app.get("/api/consultants")
+    @need("Projects.View")
+    def consultants():
+        soon = (x.business_today() + timedelta(days=30)).isoformat(); cond, prm = x.project_visibility_cond(g.user)
+        rows = [dict(r) for r in conn().execute(f"""SELECT c.*,(SELECT COUNT(DISTINCT a.ProjectID) FROM ProjectConsultants a JOIN Projects p ON p.ProjectID=a.ProjectID WHERE a.ConsultantID=c.ConsultantID AND a.Cancelled=0 AND {cond}
+                  AND p.Status NOT IN ('Cancelled','Completed','Closed')) OpenProjects FROM Consultants c ORDER BY c.Inactive,LOWER(c.CompanyName)""", prm)]
+        for r in rows: r["Warnings"] = expired(r, soon)
+        return jsonify(rows)
+
+    @app.post("/api/consultants")
+    @need("Consultants.Edit")
+    def consultant_add():
+        with Tx():
+            f = consultant_fields(body())
+            if conn().execute("SELECT 1 FROM Consultants WHERE LOWER(CompanyName)=LOWER(?)", (f["CompanyName"],)).fetchone(): raise ApiError(409, "That consultant is already on the list.")
+            cid = conn().execute(f"INSERT INTO Consultants(CreatedAt,CreatedBy,{','.join(f)}) VALUES(?,?,{','.join('?' * len(f))})", [x.utcnow(), g.user["name"], *f.values()]).lastrowid; audit("Create", "Consultants", cid, f["CompanyName"])
+        return jsonify(ConsultantID=cid), 201
+
+    @app.put("/api/consultants/<int:cid>")
+    @need("Consultants.Edit")
+    def consultant_edit(cid):
+        with Tx():
+            if not conn().execute("SELECT 1 FROM Consultants WHERE ConsultantID=?", (cid,)).fetchone(): raise ApiError(404, "Not found.")
+            f = consultant_fields(body())
+            if conn().execute("SELECT 1 FROM Consultants WHERE LOWER(CompanyName)=LOWER(?) AND ConsultantID<>?", (f["CompanyName"], cid)).fetchone(): raise ApiError(409, "That consultant is already on the list.")
+            conn().execute(f"UPDATE Consultants SET {','.join(k + '=?' for k in f)} WHERE ConsultantID=?", [*f.values(), cid]); audit("Edit", "Consultants", cid, f["CompanyName"])
+        return jsonify(ok=True)
+
+    @app.delete("/api/consultants/<int:cid>")
+    @need("Consultants.Edit")
+    def consultant_delete(cid):
+        with Tx():
+            r = conn().execute("SELECT CompanyName FROM Consultants WHERE ConsultantID=?", (cid,)).fetchone()
+            if not r: raise ApiError(404, "Not found.")
+            if conn().execute("SELECT 1 FROM ProjectConsultants WHERE ConsultantID=?", (cid,)).fetchone(): raise ApiError(409, "This consultant is on a project. Edit it and set Inactive to Yes instead.")
+            conn().execute("DELETE FROM Consultants WHERE ConsultantID=?", (cid,)); audit("Delete", "Consultants", cid, r["CompanyName"])
+        return jsonify(ok=True)
+
+    AGQ = """SELECT a.*,c.CompanyName,c.Service,c.ContactName,c.Phone,c.Email,c.LicenseExpires,c.ProfessionalExpires,c.GeneralExpires,c.WorkersExpires,p.ProjectNo,p.ProjectName
+             FROM ProjectConsultants a JOIN Consultants c ON c.ConsultantID=a.ConsultantID JOIN Projects p ON p.ProjectID=a.ProjectID"""
+
+    def agreement_state(r):
+        if r["Cancelled"]: return "Cancelled"
+        if r["ReceivedDate"]: return "Work received"
+        if not r["SignedDate"]: return "Agreement not signed"
+        return "Overdue" if r["DueDate"] and r["DueDate"] < x.business_today().isoformat() else "In progress"
+
+    def agreement_fields(d):
+        s = text(d, "Scope", 300)
+        if not s: raise ApiError(400, "Enter what the consultant will do.")
+        f = {"Scope": s, "SignedDate": day(d, "SignedDate"), "DueDate": day(d, "DueDate"), "ReceivedDate": day(d, "ReceivedDate"), "Cancelled": 1 if d.get("Cancelled") in (True, 1, "1", "Yes") else 0, "Notes": text(d, "Notes", 500)}
+        if sees_fee() and "Fee" in d:                                      # someone who cannot see fees must not overwrite one
+            try: f["Fee"] = float(d["Fee"]) if d["Fee"] not in (None, "") else None
+            except (TypeError, ValueError): raise ApiError(400, "The agreed fee must be a number.")
+            if f["Fee"] is not None and not 0 <= f["Fee"] < 1e9: raise ApiError(400, "The agreed fee must be a positive number.")
+        return f
+
+    @app.get("/api/projects/<int:pj>/consultants")
+    @need("Projects.View")
+    def agreements(pj):
+        x.visible_project(pj); rows = [dict(r) for r in conn().execute(AGQ + " WHERE a.ProjectID=? ORDER BY a.Cancelled,a.ProjectConsultantID", (pj,))]; soon = (x.business_today() + timedelta(days=30)).isoformat()
+        for r in rows:
+            r["StatusText"] = agreement_state(r); r["Warnings"] = expired(r, soon) if r["StatusText"] not in ("Cancelled", "Work received") else []
+            if not sees_fee(): r.pop("Fee")
+        return jsonify(rows=rows, fee=sees_fee(), consultants=[dict(r) for r in conn().execute("SELECT ConsultantID,CompanyName,Service FROM Consultants WHERE Inactive=0 ORDER BY LOWER(CompanyName)")])
+
+    @app.post("/api/projects/<int:pj>/consultants")
+    @need("Consultants.Edit")
+    def agreement_add(pj):
+        x.visible_project(pj)
+        with Tx():
+            d = body(); c = conn().execute("SELECT * FROM Consultants WHERE ConsultantID=? AND Inactive=0", (d.get("ConsultantID"),)).fetchone()
+            if not c: raise ApiError(400, "Choose a consultant from the list.")
+            f = agreement_fields(d); aid = conn().execute(f"INSERT INTO ProjectConsultants(ProjectID,ConsultantID,CreatedAt,CreatedBy,{','.join(f)}) VALUES(?,?,?,?,{','.join('?' * len(f))})", [pj, c["ConsultantID"], x.utcnow(), g.user["name"], *f.values()]).lastrowid
+            audit("Create", "ProjectConsultants", aid, f"{c['CompanyName']}: {f['Scope']}")
+        return jsonify(ProjectConsultantID=aid), 201
+
+    @app.put("/api/agreements/<int:aid>")
+    @need("Consultants.Edit")
+    def agreement_edit(aid):
+        a = conn().execute("SELECT * FROM ProjectConsultants WHERE ProjectConsultantID=?", (aid,)).fetchone()
+        if not a: raise ApiError(404, "Not found.")
+        x.visible_project(a["ProjectID"]); f = agreement_fields(body())
+        with Tx(): conn().execute(f"UPDATE ProjectConsultants SET {','.join(k + '=?' for k in f)} WHERE ProjectConsultantID=?", [*f.values(), aid]); audit("Edit", "ProjectConsultants", aid, "cancelled" if f["Cancelled"] else "details")
+        return jsonify(ok=True)
+
     # ---------- what needs attention (Home) ----------
     @app.get("/api/deadlines")
     @need("Projects.View")
@@ -293,4 +422,10 @@ def register(app, x):
             elif st == "Approved" and p["ExpiresDate"] and p["ExpiresDate"] <= (t + timedelta(days=30)).isoformat(): add(p, "Permit", f"{nm}: permit {'expired' if p['ExpiresDate'] < today else 'expires soon'}", p["ExpiresDate"], p["ExpiresDate"] < today)
         for l in conn().execute(f"{LOGQ} WHERE l.AnsweredDate IS NULL AND {live}", prm):
             if l["AssignedEmployeeID"] == g.user["emp"] or (l["DueDate"] and l["DueDate"] <= soon): add(l, l["Kind"], f"{l['LogNo']} {l['Title']}" + (f" ({l['AssignedTo']})" if l["AssignedTo"] else ""), l["DueDate"], bool(l["DueDate"] and l["DueDate"] < today))
+        seen = set()
+        for a in conn().execute(f"{AGQ} WHERE a.Cancelled=0 AND a.ReceivedDate IS NULL AND {live}", prm):
+            if not a["SignedDate"]: add(a, "Consultant", f"{a['CompanyName']}: agreement not signed", None, False)
+            if a["DueDate"] and a["DueDate"] <= soon: add(a, "Consultant", f"{a['CompanyName']}: {a['Scope']}", a["DueDate"], a["DueDate"] < today)
+            for k, t_ in INSURANCE:                                       # once per consultant, even on several projects
+                if a[k] and a[k] <= (t + timedelta(days=30)).isoformat() and (a["ConsultantID"], k) not in seen: seen.add((a["ConsultantID"], k)); add(a, "Consultant", f"{a['CompanyName']}: {t_} {'expired' if a[k] < today else 'expires soon'}", a[k], a[k] < today)
         return jsonify(sorted(out, key=lambda r: (not r["Overdue"], r["Date"] or "9999", r["ProjectNo"]))[:60])

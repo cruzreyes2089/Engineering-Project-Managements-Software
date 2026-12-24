@@ -9,7 +9,7 @@ EXPECT = [
     ("GET", "/api/timesheet?week=2026-11-30", ALL), ("POST", "/api/timeoff", ALL), ("GET", "/api/expenses", ALL), ("GET", "/api/deadlines", ALL - {HR}),
     ("GET", "/api/projects", ALL - {HR}), ("GET", "/api/projects/1/permits", ALL - {HR}), ("POST", "/api/projects/1/permits", {E, PM, MG, AD}), ("POST", "/api/projects/1/log", {E, PM, MG, AD}),
     ("PUT", "/api/projects/1", {PM, MG}), ("POST", "/api/projects/1/status", {MG}), ("POST", "/api/projects/1/restricted", {MG}),
-    ("GET", "/api/clients", ALL - {HR}), ("GET", "/api/proposals", {MG, AD}),
+    ("GET", "/api/consultants", ALL - {HR}), ("POST", "/api/consultants", {PM, MG, AD}), ("POST", "/api/projects/1/consultants", {PM, MG, AD}), ("POST", "/api/settings/company-name", set()), ("POST", "/api/roles/2/reset", set()), ("GET", "/api/clients", ALL - {HR}), ("GET", "/api/proposals", {MG, AD}),
     ("GET", "/api/reports/payroll-hours", {MG, PM, HR, FI}), ("GET", "/api/finance/status", {FI}), ("POST", "/api/finance/export", {FI}), ("GET", "/api/finance/manager-setup", {FI}),
     ("POST", "/api/employees", set()), ("GET", "/api/users", set()), ("POST", "/api/users/1/role", set()), ("POST", "/api/users/1/reset-password", set()), ("GET", "/api/audit", set()), ("GET", "/api/backup", set()),
     ("POST", "/api/backup/run", set()), ("POST", "/api/manager/config", set()), ("POST", "/api/settings/visibility", set()), ("POST", "/api/settings/app-name", set()), ("GET", "/api/roles", set()), ("POST", "/api/roles", set()), ("POST", "/api/roles/preview", set()),
@@ -60,7 +60,7 @@ def test_custom_role_add_edit_delete(env):
     assert adm.delete(f"/api/roles/{rid}").status_code == 409                                       # in use
     uid = next(x for x in adm.get("/api/users").get_json() if x["UserName"] == "dra")["UserID"]; adm.post(f"/api/users/{uid}/role", {"Role": "Engineer"})
     assert adm.delete(f"/api/roles/{rid}").status_code == 200
-    for b in adm.get("/api/roles").get_json()["roles"]: assert adm.put(f"/api/roles/{b['id']}", {"name": "Other name", "caps": ["own_time"]}).status_code == 409 and adm.delete(f"/api/roles/{b['id']}").status_code == 409
+    for b in adm.get("/api/roles").get_json()["roles"]: assert adm.delete(f"/api/roles/{b['id']}").status_code == 409        # built-in roles cannot be deleted
     from crc.extras import CAPS
     assert not {p for c in CAPS for p in c[4] if p.startswith(("Users.", "DocumentStorage."))}       # no custom role can ever manage logins, roles or settings
 
@@ -146,3 +146,50 @@ def test_screen_files_do_not_declare_the_same_name():
     import crc
     d = Path(crc.__file__).parent / "static"; names = lambda f: set(re.findall(r"^(?:async )?(?:function|let|const) ([A-Za-z0-9_$]+)", (d / f).read_text(encoding="utf-8"), re.M))
     assert not names("app.js") & names("extra.js")
+
+
+def test_builtin_role_can_be_changed_and_put_back(env):
+    from crc.app import create_app
+    adm, _ = world(env); roles = lambda: {r["name"]: r for r in adm.get("/api/roles").get_json()["roles"]}; codes = lambda u: set(u.get("/api/me").get_json()["permissions"])
+    eng, _x = make_user(env, adm, "eee", E); fin, _x = make_user(env, adm, "fff", FI); e0, f0 = codes(eng), codes(fin); R = roles()
+    assert adm.put(f"/api/roles/{R['Administrator']['id']}", {"caps": ["own_time"]}).status_code == 409                         # nobody can lock the owner out
+    yes = [k for k, v in R[E]["caps"].items() if v == "yes"]; part = [k for k, v in R[E]["caps"].items() if v == "part"]
+    assert adm.put(f"/api/roles/{R[E]['id']}", {"caps": yes, "keep": part}).status_code == 200 and codes(eng) == e0              # saving without a change changes nothing
+    r = roles()[E]; assert r["edited"] and r["label"].startswith("Staff")
+    assert adm.put(f"/api/roles/{R[E]['id']}", {"caps": [c for c in yes if c != "permits"] + ["proposals_edit"], "keep": part}).status_code == 200
+    assert eng.get("/api/proposals").status_code == 200 and eng.post("/api/projects/1/permits", {"Agency": "x"}).status_code == 403          # works at once
+    env.app = create_app(str(env.data), today=env.clock); eng.c = env.app.test_client(); adm.c = env.app.test_client()
+    assert "Permits.Edit" not in codes(eng) and "Proposals.Edit" in codes(eng)                                                   # a restart (or an update) does not undo it
+    part_f = [k for k, v in R[FI]["caps"].items() if v == "part"]; yes_f = [k for k, v in R[FI]["caps"].items() if v == "yes"]; assert part_f
+    fin.c = env.app.test_client(); assert adm.put(f"/api/roles/{R[FI]['id']}", {"caps": yes_f, "keep": part_f}).status_code == 200 and codes(fin) == f0      # "partly" stays exactly as it was
+    for n, u, was in ((E, eng, e0), (FI, fin, f0)): assert adm.post(f"/api/roles/{R[n]['id']}/reset").status_code == 200 and codes(u) == was and not roles()[n]["edited"]
+    for n in ALL: b = roles()[n]["caps"]; assert adm.post(f"/api/roles/{R[n]['id']}/reset").status_code == 200 and roles()[n]["caps"] == b, n
+    assert eng.put(f"/api/roles/{R[E]['id']}", {"caps": ["money"]}).status_code == 403
+    assert "Removed: Permits.Edit" in str(adm.get("/api/audit?q=Roles").get_json())
+
+
+def test_consultants_agreements_and_reminders(env):
+    adm, _ = world(env); pm, _x = make_user(env, adm, "ppp", PM); eng, _x = make_user(env, adm, "eee", E); J = "/api/projects/1/consultants"
+    assert pm.post("/api/consultants", {}).status_code == 400
+    c = {"CompanyName": "GeoTech Inc", "Service": "Geotechnical", "Phone": "8055551234", "ProfessionalExpires": "2026-12-20", "GeneralExpires": "2027-06-01"}
+    cid = pm.post("/api/consultants", c).get_json()["ConsultantID"]; assert pm.post("/api/consultants", {"CompanyName": "geotech inc"}).status_code == 409
+    row = eng.get("/api/consultants").get_json()[0]; assert row["Phone"] == "(805)555-1234" and row["Warnings"] == ["professional liability insurance expires 2026-12-20"] and eng.post("/api/consultants", c).status_code == 403
+    assert eng.get("/api/deadlines").get_json() == []                                                  # not on any project: no reminder
+    assert adm.post(J, {"ConsultantID": 99, "Scope": "x"}).status_code == 400 and adm.post(J, {"ConsultantID": cid, "Scope": "x", "Fee": "abc"}).status_code == 400 and adm.post(J, {"ConsultantID": cid, "Scope": "x", "Fee": -5}).status_code == 400
+    aid = adm.post(J, {"ConsultantID": cid, "Scope": "Soils report", "Fee": 3500, "DueDate": "2026-12-01"}).get_json()["ProjectConsultantID"]
+    d = [(q["What"], q["Overdue"]) for q in eng.get("/api/deadlines").get_json()]; assert d == [("GeoTech Inc: Soils report", True), ("GeoTech Inc: professional liability insurance expires soon", False), ("GeoTech Inc: agreement not signed", False)]
+    a = pm.get(J).get_json(); assert not a["fee"] and "Fee" not in a["rows"][0] and a["rows"][0]["StatusText"] == "Agreement not signed" and "Fee" not in eng.get(J).get_json()["rows"][0]
+    assert pm.put(f"/api/agreements/{aid}", {"Scope": "Soils report", "SignedDate": "2026-11-20", "DueDate": "2026-12-01", "Fee": 1}).status_code == 200
+    r = adm.get(J).get_json()["rows"][0]; assert r["Fee"] == 3500 and r["StatusText"] == "Overdue"                                   # a hidden fee is never overwritten
+    p = adm.get("/api/projects/1/profitability").get_json(); assert p["consultants"] == 3500 and p["totalCost"] == 0
+    assert adm.put(f"/api/agreements/{aid}", {"Scope": "Soils report", "SignedDate": "2026-11-20", "ReceivedDate": "2026-12-02"}).status_code == 200 and eng.get("/api/deadlines").get_json() == [] and adm.get(J).get_json()["rows"][0]["Fee"] == 3500
+    assert adm.delete(f"/api/consultants/{cid}").status_code == 409 and pm.put(f"/api/consultants/{cid}", {**c, "Inactive": "1"}).status_code == 200 and adm.post(J, {"ConsultantID": cid, "Scope": "x"}).status_code == 400
+    adm.post("/api/projects/1/restricted", {"restricted": True}); assert eng.get(J).status_code in (403, 404) and eng.get("/api/consultants").get_json()[0]["OpenProjects"] == 0
+
+
+def test_company_name_and_home_counts(env):
+    adm, _ = world(env); assert adm.post("/api/settings/company-name", {"name": " "}).status_code == 400 and adm.post("/api/settings/company-name", {"name": "CRC Engineering"}).status_code == 200
+    me = adm.get("/api/me").get_json(); assert me["company"] == "CRC Engineering" == adm.get("/api/info").get_json()["company"]["Name"] and me["firstName"]
+    c = sqlite3.connect(env.data / "crc.db"); e = me["employeeId"]
+    for d in ("2026-11-23", "2026-11-29", "2026-11-30"): c.execute("INSERT INTO TimeEntries(EmployeeID,WorkDate,Hours,ApprovalStatus) VALUES(?,?,8,'Pending')", (e, d))
+    c.commit(); assert adm.get("/api/dashboard").get_json()["pendingWeeks"] == 2                          # Monday to Sunday is one timesheet

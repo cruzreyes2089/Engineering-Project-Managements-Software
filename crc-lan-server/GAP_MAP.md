@@ -1,4 +1,4 @@
-# Plumbline - what is built, what is open
+# Mex Pipe - what is built, what is open
 
 Last updated December 23, 2026, with the build that adds roles, permits, RFIs and disciplines.
 
@@ -75,7 +75,9 @@ Invoices, payments, A/R, billing review, printable invoices and financial report
 - Manager over HTTPS (optional test, not needed).
 
 ## 5. Open decisions
-1. **App name.** "Plumbline" is a working name. It is a setting, so it can change without a new build.
+1. **Pay rate history.** Project labor cost uses each person's current cost rate, so a raise also changes the cost of past work. Build dated rates before the first raise.
+2. **HR:** hire and leave checklist, training dates, emergency contact.
+3. **Planning ahead:** project due date and planned hours per person. Useful from about the third person.
 
 
 ## 6. Not planned
@@ -83,7 +85,7 @@ Importing old Access data: the owner starts with an empty company.
 Reading Access forms and VBA code. The `.accdb` front-end is a binary file that cannot be read here, so screens were rebuilt from the tables and the standard operating procedures instead of copied. Tell Claude if a specific Access screen is missed.
 
 ## Added December 23, 2026
-- **Roles screen** (Settings > Roles): 7 locked built-in roles, custom roles from 19 plain-language lines, and a read-only "Try this role". This closes the "editing roles and permissions" gap above.
+- **Roles screen** (Staff > Roles and permissions): 7 built-in roles that can be changed and reset, custom roles, 20 plain-language lines, and a read-only "Try this role". This closes the "editing roles and permissions" gap above.
 - **Role repairs:** Office administrator, Bookkeeper and HR could not enter their own hours; Bookkeeper could not run the finance export; Manager / principal could not authorize work. All fixed, also in existing companies.
 - **Discipline** on proposals and projects, **permit and plan check tracker**, **RFI and submittal log**, deadlines on Home.
 - **New-version notice** in open browser pages. App name is a setting.
@@ -95,3 +97,8 @@ Reading Access forms and VBA code. The `.accdb` front-end is a binary file that 
 
 ## Open before the first employee starts
 - Check the Windows permissions of the shared **Administration** folder. The app hides contracts from staff, but Windows decides who can open the folder directly.
+
+## Added after that, December 23, 2026
+- Consultants: list, insurance and license dates, agreements per project, reminders on Home.
+- Home is one to-do list and four numbers. Larger buttons in one style. Project and proposal windows group their buttons. Sub-tabs stay in place while scrolling.
+- Known limit: "Go back to previous version" to the build of December 23 (d57204a) switches a few permissions back on in changed built-in roles. Check the roles after going back.

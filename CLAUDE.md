@@ -1,4 +1,4 @@
-# Plumbline (formerly CRC Practice Manager) - standing decisions (read first)
+# Mex Pipe (formerly CRC Practice Manager) - standing decisions (read first)
 
 Internal practice-management app for CRC Engineering: Flask + SQLite LAN server, browser UI, Windows build via GitHub Actions. Replaces a split Access database (FE_V2_PRODUCTION + BE). Must run on any Windows PC; other companies may use it, so keep it configurable and friendly.
 
@@ -13,7 +13,8 @@ Internal practice-management app for CRC Engineering: Flask + SQLite LAN server,
 - Conflict screen is a configurable checklist; admins can turn it off (Settings.RequireConflict).
 - Do not just agree with the owner. Challenge ideas, stay on task, no going in circles. Responses: concise, bullets/tables, no pleasantries.
 - App name has no "CRC" in it and is a setting (Settings.AppName). Keep internal names (crc-server.exe, C:\CRC-App, C:\ProgramData\CRC, Windows task name): "Go back to previous version" depends on them.
-- Built-in roles are locked; custom roles are made from the plain-language list in crc/extras.py CAPS. No custom role may manage logins, roles or settings.
+- Built-in roles can be changed and reset, except Administrator; an edited role is marked RoleEdited:<name> in Settings and start-up repairs must skip it. Custom roles are made from the plain-language list in crc/extras.py CAPS. No custom role may manage logins, roles or settings.
+- Consultants (outside firms): list, insurance dates and agreed fee per project only. Their bills belong in Manager.io.
 - Every project can have a discipline (Structural, Architectural, both, Other). No drawing issue log, no Access import, no clear-test-data tool.
 - Develop with Claude Code as commits on the repo.
 

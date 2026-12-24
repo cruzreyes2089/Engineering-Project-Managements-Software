@@ -230,7 +230,7 @@ def create_app(data_dir, today=None):
 
     @app.get("/api/me")
     def me():
-        u = current(); return jsonify(user=u["name"], role=u["role"], roleLabel=extras.LABELS.get(u["role"], u["role"]), preview=u["view"], appName=app_name(), disciplines=extras.DISCIPLINES, employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
+        u = current(); return jsonify(user=u["name"], firstName=(conn().execute("SELECT FirstName FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or [""])[0], role=u["role"], roleLabel=extras.LABELS.get(u["role"], u["role"]), preview=u["view"], appName=app_name(), disciplines=extras.DISCIPLINES, employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
                                       businessDate=business_today().isoformat(), company=company()["Name"],
                        clockUsers=conn().execute("SELECT COUNT(*) FROM Employees WHERE Status='Active' AND TimeMethod='Clock'").fetchone()[0])
 
@@ -1379,7 +1379,7 @@ def create_app(data_dir, today=None):
         nocost = c.execute("""SELECT COUNT(DISTINCT t.EmployeeID) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
               WHERE t.ProjectID=? AND t.ApprovalStatus='Approved' AND COALESCE(e.CostRate,0)=0""", (pj,)).fetchone()[0]
         out = {"projectNo": p["ProjectNo"], "approvedHours": hrs, "pendingHours": pend, "laborCost": round(labor, 2), "expenses": round(exp, 2), "totalCost": round(labor + exp, 2),
-               "employeesWithoutCostRate": nocost, "invoiced": None, "paid": None, "margin": None, "capUsedPct": None,
+               "employeesWithoutCostRate": nocost, "consultants": c.execute("SELECT COALESCE(SUM(Fee),0) FROM ProjectConsultants WHERE ProjectID=? AND Cancelled=0", (pj,)).fetchone()[0], "invoiced": None, "paid": None, "margin": None, "capUsedPct": None,
                "note": "Management estimate, not accounting. Labor cost = approved hours x employee cost rate. Revenue comes from Manager.io."}
         if p["FeeType"] == "NTE" and p["ContractAmount"]:
             val = conn().execute("SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,(SELECT e.BillableRate FROM Employees e WHERE e.EmployeeID=t.EmployeeID),(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t JOIN Projects p ON p.ProjectID=t.ProjectID WHERE t.ProjectID=? AND t.ApprovalStatus IN ('Draft','Pending','Approved')", (pj,)).fetchone()[0]
@@ -2544,6 +2544,8 @@ def create_app(data_dir, today=None):
         out = {"pendingTime": 0, "openProposals": 0, "myPendingHours": 0}
         if "TimeApproval.Edit" in u["perms"]:
             out["pendingTime"] = c.execute("SELECT COUNT(*) FROM TimeEntries WHERE ApprovalStatus='Pending'").fetchone()[0]
+            out["pendingWeeks"] = c.execute("SELECT COUNT(*) FROM (SELECT DISTINCT EmployeeID,date(WorkDate,'-6 days','weekday 1') FROM TimeEntries WHERE ApprovalStatus='Pending')").fetchone()[0]
+            out["pendingTimeOff"] = c.execute("SELECT COUNT(*) FROM TimeOff WHERE Status='Pending'").fetchone()[0]
         if "Proposals.View" in u["perms"]:
             out["openProposals"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status IN ('Draft','Issued')").fetchone()[0]
         if "Proposals.View" in u["perms"]:
@@ -3024,6 +3026,6 @@ def create_app(data_dir, today=None):
         t = (Path(app.static_folder) / "index.html").read_text(encoding="utf-8"); return t.replace("{v}", VERSION).replace("{name}", html.escape(app_name()))
 
     from types import SimpleNamespace
-    extras.register(app, SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond))
+    extras.register(app, SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone))
 
     return app
