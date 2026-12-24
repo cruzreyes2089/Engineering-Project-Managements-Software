@@ -52,7 +52,7 @@ async function permitsPanel(id,no){const rows=await api('GET',`/projects/${id}/p
  if($('#pnew'))$('#pnew').onclick=()=>xForm('#xf','New permit',F.filter(f=>!['ApprovedDate','ExpiresDate','Withdrawn'].includes(f[0])),{},o=>api('POST',`/projects/${id}/permits`,o),re);
  q('[data-pe]').forEach(b=>b.onclick=()=>xForm('#xf','Edit permit',F,rows.find(p=>p.PermitID==b.dataset.pe),o=>api('PUT','/permits/'+b.dataset.pe,o),re));
  q('[data-px]').forEach(b=>b.onclick=async()=>{if(await askOk('Delete this permit?','Delete'))try{await api('DELETE','/permits/'+b.dataset.px);re()}catch(e){}});
- q('[data-ra]').forEach(b=>b.onclick=()=>xForm('#xf','New submittal to the agency',R.filter(f=>!['CommentsDate','ResponseDue'].includes(f[0])),{SubmittedDate:ME.businessDate},o=>api('POST',`/permits/${b.dataset.ra}/rounds`,o),re));
+ q('[data-ra]').forEach(b=>b.onclick=async()=>await submitReady(id)&&xForm('#xf','New submittal to the agency',R.filter(f=>!['CommentsDate','ResponseDue'].includes(f[0])),{SubmittedDate:ME.businessDate},o=>api('POST',`/permits/${b.dataset.ra}/rounds`,o),re));
  q('[data-re]').forEach(b=>b.onclick=()=>{const r=all.find(x=>x.RoundID==b.dataset.re);xForm('#xf','Round '+r.RoundNo,R,r,o=>api('PUT','/rounds/'+r.RoundID,o),re)});
  q('[data-rx]').forEach(b=>b.onclick=async()=>{if(await askOk('Remove this round?','Remove'))try{await api('DELETE','/rounds/'+b.dataset.rx);re()}catch(e){}})}
 
@@ -71,11 +71,11 @@ function frameTop(){const set=()=>{const b=[...document.querySelectorAll('.banne
 const toTop=()=>scrollTo(0,0);
 const facts=a=>`<dl class=facts>${a.filter(x=>x[1]).map(x=>`<div><dt>${x[0]}</dt><dd>${esc(x[1])}</dd></div>`).join('')}</dl>`;
 const projFee=r=>r.FeeType=='NTE'?`NTE $${Number(r.ContractAmount||0).toLocaleString()} - ${r.CapUsed??0}% used${r.CapUsed>=100?' - CAP REACHED':r.CapUsed>=80?' - near cap':''}`:r.FeeType=='T&M'?r.HourlyRate?`T&M $${r.HourlyRate}/hr`:"T&M, each person's rate":'$'+Number(r.ContractAmount||0).toLocaleString();
-const PROJGROUPS=[['Next step',['authorize']],['Files',['docs','folders']],['Project work',['permits','log','qa','scope','tasks']],['People',['team','cons','parties']],['Manage',['pedit','pstatus','restrict','acct']]];
-const PROPGROUPS=[['Next step',['conflict','issue','accept','reject']],['Files',['docs']],['Manage',['pedit','revise','reopen','close']]];
-function groupBtns(groups){const box=$('#po .pbtns');if(!box)return;const all=[...box.querySelectorAll('[data-a]')];box.className='bgroups';box.innerHTML='';
+const PROJGROUPS=[['Next step',['authorize']],['Files',['docs','folders','notes']],['Project work',['checks','permits','log','qa','scope','tasks']],['People',['team','cons','parties']],['Manage',['pedit','pstatus','restrict','acct']]];
+const PROPGROUPS=[['Next step',['conflict','issue','accept','reject','follow']],['Files',['docs']],['Manage',['pedit','revise','reopen','close']]];
+function groupBtns(groups,main){const box=$('#po .pbtns');if(!box)return;const all=[...box.querySelectorAll('[data-a]')];box.className='bgroups';box.innerHTML='';
  const used=new Set(),add=(t,bs)=>{if(!bs.length)return;const d=document.createElement('div');d.className='bgroup';d.innerHTML=`<h4>${t}</h4><div class=pbtns></div>`;bs.forEach(b=>{used.add(b);d.lastChild.appendChild(b)});box.appendChild(d)};
- groups.forEach(([t,keys],i)=>{const bs=keys.flatMap(k=>all.filter(b=>b.dataset.a==k));if(t=='Next step'&&bs.length){const m=bs.find(b=>['authorize','accept'].includes(b.dataset.a))||bs[0];m.className='p'}add(t,bs)});add('More',all.filter(b=>!used.has(b)))}
+ groups.forEach(([t,keys],i)=>{const bs=keys.flatMap(k=>all.filter(b=>b.dataset.a==k));if(t=='Next step'&&bs.length){const m=bs.find(b=>b.dataset.a==main)||bs.find(b=>['authorize','accept'].includes(b.dataset.a))||bs[0];m.className='p'}add(t,bs)});add('More',all.filter(b=>!used.has(b)))}
 
 // ---------- consultants ----------
 const YN=[['0','No'],['1','Yes']],SERVICES=['','Structural','Architectural','Civil','Geotechnical','Surveying','Mechanical','Electrical','Plumbing','Energy / Title 24','Landscape','Fire protection','Special inspection','Drafting','Other'];
@@ -107,6 +107,7 @@ async function home(){ME=await api('GET','/me');const [d,pr,dl]=await Promise.al
  if(d.pendingWeeks)add(1,n(d.pendingWeeks,'timesheet')+' to approve','','Review','Approvals','at','time');
  if(d.pendingTimeOff)add(1,n(d.pendingTimeOff,'time off request')+' to decide','','Review','Approvals','at','time');
  if(d.expensesToReview)add(1,n(d.expensesToReview,'expense')+' to review','','Review','Approvals','at','exp');
+ (d.followUps||[]).forEach(x=>L.push({lvl:x.FollowUpDate<ME.businessDate?2:1,t:`Follow up on ${x.ProposalNo}`,sub:[x.ClientName,x.ProjectSummary].filter(Boolean).join(', '),btn:'Open',prop:x.ProposalID}));
  if(d.proposalsExpired)add(1,n(d.proposalsExpired,'proposal')+' expired without an answer','','Open','Proposals');
  if(d.proposalsExpiringSoon)add(1,n(d.proposalsExpiringSoon,'proposal')+(d.proposalsExpiringSoon==1?' expires':' expire')+' within 7 days','','Open','Proposals');
  if(f&&!f.payrollDone)add(1,'Payroll is ready to export','Period '+sd(f.periodStart)+' to '+sd(f.periodEnd)+(f.blockers?', '+n(f.blockers,'person','people')+' not ready':''),'Open','Reports','rt','rfx');
@@ -123,6 +124,7 @@ async function home(){ME=await api('GET','/me');const [d,pr,dl]=await Promise.al
  bindClock();if($('#hall'))$('#hall').onclick=()=>{HOMEALL=!HOMEALL;home()};document.querySelectorAll('#v [data-go]').forEach(b=>b.onclick=()=>{sessionStorage.setItem('pt','list');shell(b.dataset.go)});
  document.querySelectorAll('[data-hi]').forEach(b=>b.onclick=async()=>{const x=show[b.dataset.hi];
   if(x.task){try{await api('POST','/tasks/'+x.task+'/complete');note('Task completed',1);home()}catch(e){}return}
+  if(x.prop){keepOpen('proposals',x.prop);return shell('Proposals')}
   if(x.ppl){const plan=x.ppl.Kind=='Plan',h=plan?'#fo':'#ep';sessionStorage.setItem(plan?'pt':'st',plan?'plan':'people');shell(plan?'Projects':'Staff');for(let i=0;i<80&&!$(h);i++)await new Promise(z=>setTimeout(z,50));return plan?planPanel(x.ppl.EmployeeID):hrPanel(x.ppl.EmployeeID)}
-  if(x.dgo){const [id,no,k]=x.dgo.split('|');sessionStorage.setItem('pt','list');shell('Projects');for(let i=0;i<60&&!$('#fo');i++)await new Promise(z=>setTimeout(z,50));if(k=='Project'){const b=document.querySelector(`[data-a=open][data-id="${id}"]`);return b&&b.click()}return k=='Permit'?permitsPanel(id,no):k=='Consultant'?projConsultants(id,no):logPanel(id,no)}
+  if(x.dgo){const [id,no,k]=x.dgo.split('|');sessionStorage.setItem('pt','list');keepOpen('projects',id);shell('Projects');for(let i=0;i<60&&!$('#po .detail');i++)await new Promise(z=>setTimeout(z,50));if(k=='Project')return;return k=='Permit'?permitsPanel(id,no):k=='Consultant'?projConsultants(id,no):logPanel(id,no)}
   if(x.k)sessionStorage.setItem(x.k,x.v);shell(x.tab)})}

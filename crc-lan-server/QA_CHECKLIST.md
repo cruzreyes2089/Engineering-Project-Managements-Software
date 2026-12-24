@@ -413,3 +413,13 @@ Fixed afterwards, retest once:
 - [ ] Try the Staff role, open a project, QA/QC: no "Not permitted" message.
 - [ ] A proposal's button now says **Withdraw** instead of a second Close.
 - [ ] A person set to "Does not record time" is not in Workload ahead.
+
+## Retest after the board, checklist and agency build
+- [ ] Settings > Projects and rates > Restricted agencies: add your employer. Make a proposal with an address in that city: it cannot be issued until you write a reason.
+- [ ] New proposal > Client > "+ New client...": the client and contact are created with the proposal.
+- [ ] Upload a signed contract right after accepting: the app offers to authorize the work.
+- [ ] Time: type hours, add another project: the hours stay. Click another page: "saved as a draft".
+- [ ] Projects > Board: drag a card. Record a permit submittal: the card moves to "In plan check".
+- [ ] Project > Submittal checklist: start it, tick some items, then record a submittal: the app warns about open items.
+- [ ] Settings > Projects and rates > Mileage rate: add 0.76 from 2026-07-01. A trip today uses it.
+- [ ] Settings > Company > Check who can open the Administration folder: read the result.

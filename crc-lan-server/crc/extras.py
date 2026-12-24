@@ -203,7 +203,8 @@ def register(app, x):
     @app.post("/api/projects/<int:pj>/permits")
     @need("Permits.Edit")
     def permit_add(pj):
-        x.visible_project(pj); f = permit_fields(body())
+        x.visible_project(pj); d = body(); f = permit_fields(d); a = x.restricted_match(f["Agency"])
+        if a and len(f["Notes"] or "") < 10: raise ApiError(409, f"{a} is on your restricted agency list. Write in Notes why you may work on this permit.")
         with Tx():
             pid = conn().execute(f"INSERT INTO Permits(ProjectID,CreatedAt,CreatedBy,{','.join(f)}) VALUES(?,?,?,{','.join('?' * len(f))})", [pj, x.utcnow(), g.user["name"], *f.values()]).lastrowid; audit("Create", "Permits", pid, f["Agency"])
         return jsonify(PermitID=pid), 201
@@ -211,9 +212,9 @@ def register(app, x):
     @app.put("/api/permits/<int:pmid>")
     @need("Permits.Edit")
     def permit_edit(pmid):
-        permit_for(pmid); f = permit_fields(body()); last = conn().execute("SELECT MAX(SubmittedDate) FROM PlanCheckRounds WHERE PermitID=?", (pmid,)).fetchone()[0]
+        old = permit_for(pmid); f = permit_fields(body()); last = conn().execute("SELECT MAX(SubmittedDate) FROM PlanCheckRounds WHERE PermitID=?", (pmid,)).fetchone()[0]
         if f["ApprovedDate"] and last and f["ApprovedDate"] < last: raise ApiError(400, "The approval date is before the last submittal.")
-        with Tx(): conn().execute(f"UPDATE Permits SET {','.join(k + '=?' for k in f)} WHERE PermitID=?", [*f.values(), pmid]); audit("Edit", "Permits", pmid, permit_status(f, []) if f["ApprovedDate"] or f["Withdrawn"] else "details")
+        with Tx(): conn().execute(f"UPDATE Permits SET {','.join(k + '=?' for k in f)} WHERE PermitID=?", [*f.values(), pmid]); audit("Edit", "Permits", pmid, permit_status(f, []) if f["ApprovedDate"] or f["Withdrawn"] else "details"); (x.auto_stage(old["ProjectID"], "Approved / construction") if f["ApprovedDate"] and not old["ApprovedDate"] else None)
         return jsonify(ok=True)
 
     @app.delete("/api/permits/<int:pmid>")
@@ -239,7 +240,7 @@ def register(app, x):
             if p["ApprovedDate"] or p["Withdrawn"]: raise ApiError(409, "This permit is closed. Edit it first if that is wrong.")
             if prev and not prev["CommentsDate"]: raise ApiError(409, f"Round {prev['RoundNo']} is still in review. Record when the comments arrived first.")
             f = round_fields(body(), prev); n = (prev["RoundNo"] if prev else 0) + 1
-            rid = conn().execute(f"INSERT INTO PlanCheckRounds(PermitID,RoundNo,{','.join(f)}) VALUES(?,?,{','.join('?' * len(f))})", [pmid, n, *f.values()]).lastrowid; audit("Create", "PlanCheckRounds", rid, f"round {n} submitted {f['SubmittedDate']}")
+            rid = conn().execute(f"INSERT INTO PlanCheckRounds(PermitID,RoundNo,{','.join(f)}) VALUES(?,?,{','.join('?' * len(f))})", [pmid, n, *f.values()]).lastrowid; audit("Create", "PlanCheckRounds", rid, f"round {n} submitted {f['SubmittedDate']}"); x.auto_stage(p["ProjectID"], "Corrections" if f["CommentsDate"] else "In plan check")
         return jsonify(RoundID=rid, RoundNo=n), 201
 
     @app.put("/api/rounds/<int:rid>")
@@ -247,10 +248,10 @@ def register(app, x):
     def round_edit(rid):
         r = conn().execute("SELECT * FROM PlanCheckRounds WHERE RoundID=?", (rid,)).fetchone()
         if not r: raise ApiError(404, "Not found.")
-        permit_for(r["PermitID"]); q = "SELECT * FROM PlanCheckRounds WHERE PermitID=? AND RoundNo=?"
+        pj = permit_for(r["PermitID"])["ProjectID"]; q = "SELECT * FROM PlanCheckRounds WHERE PermitID=? AND RoundNo=?"
         prev, nxt = conn().execute(q, (r["PermitID"], r["RoundNo"] - 1)).fetchone(), conn().execute(q, (r["PermitID"], r["RoundNo"] + 1)).fetchone(); f = round_fields(body(), prev)
         if nxt and (not f["CommentsDate"] or f["CommentsDate"] > nxt["SubmittedDate"]): raise ApiError(400, "The next round was already submitted, so this round needs a comments date before it.")
-        with Tx(): conn().execute(f"UPDATE PlanCheckRounds SET {','.join(k + '=?' for k in f)} WHERE RoundID=?", [*f.values(), rid]); audit("Edit", "PlanCheckRounds", rid, f"round {r['RoundNo']}")
+        with Tx(): conn().execute(f"UPDATE PlanCheckRounds SET {','.join(k + '=?' for k in f)} WHERE RoundID=?", [*f.values(), rid]); audit("Edit", "PlanCheckRounds", rid, f"round {r['RoundNo']}"); (x.auto_stage(pj, "Corrections") if f["CommentsDate"] and not r["CommentsDate"] and not nxt else None)
         return jsonify(ok=True)
 
     @app.delete("/api/rounds/<int:rid>")

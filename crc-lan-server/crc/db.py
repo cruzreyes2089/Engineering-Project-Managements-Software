@@ -13,8 +13,8 @@ NO_AUTO_PK = {"InvoiceSequences", "ProjectDocumentStorageMeta", "CRCBackendInfo"
 EXTRA_COLUMNS = {
     "Proposals": ["ConflictAnswers TEXT", "ConflictCleared INTEGER", "ConflictNote TEXT", "ConflictBy TEXT", "ConflictAt TEXT",
                   "SignedAgreementAttached INTEGER DEFAULT 0", "CreatedBy INTEGER", "CreatedAt TEXT",
-                  "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Discipline TEXT", "ProjectType TEXT"],
-    "Projects": ["Discipline TEXT", "CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
+                  "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Discipline TEXT", "ProjectType TEXT", "FollowUpDate TEXT", "LostCategory TEXT"],
+    "Projects": ["Stage TEXT", "StageSince TEXT", "Discipline TEXT", "CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
                  "WorkAuthorizedAt TEXT", "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'"],
     "Contacts": ["Firm TEXT", "Role TEXT"],
     "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER", "ExportBatchID INTEGER"],
@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS EmployeeRates(RateID INTEGER PRIMARY KEY AUTOINCREMEN
 CREATE TABLE IF NOT EXISTS HRItems(ItemID INTEGER PRIMARY KEY AUTOINCREMENT, EmployeeID INTEGER NOT NULL, List TEXT NOT NULL, Title TEXT NOT NULL, DueDate TEXT, DoneDate TEXT, DoneBy TEXT, NotNeeded INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS Training(TrainingID INTEGER PRIMARY KEY AUTOINCREMENT, EmployeeID INTEGER NOT NULL, Course TEXT NOT NULL, CompletedDate TEXT, NextDue TEXT, Notes TEXT);
 CREATE TABLE IF NOT EXISTS PlannedHours(PlanID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, EmployeeID INTEGER NOT NULL, WeekStart TEXT NOT NULL, Hours REAL NOT NULL, UNIQUE(ProjectID,EmployeeID,WeekStart));
+CREATE TABLE IF NOT EXISTS MileageRates(StartDate TEXT PRIMARY KEY, Rate REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS SubmittalChecks(CheckID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Heading TEXT, Title TEXT NOT NULL, State TEXT NOT NULL DEFAULT 'open', DoneBy TEXT, DoneAt TEXT);
+CREATE TABLE IF NOT EXISTS Updates(UpdateID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER, ProposalID INTEGER, Text TEXT NOT NULL, CreatedAt TEXT, CreatedBy TEXT, UserID INTEGER);
 CREATE TABLE IF NOT EXISTS Permits(PermitID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Agency TEXT NOT NULL, PermitType TEXT, PermitNo TEXT, ApprovedDate TEXT, ExpiresDate TEXT, Withdrawn INTEGER NOT NULL DEFAULT 0, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT);
 CREATE TABLE IF NOT EXISTS PlanCheckRounds(RoundID INTEGER PRIMARY KEY AUTOINCREMENT, PermitID INTEGER NOT NULL, RoundNo INTEGER NOT NULL, SubmittedDate TEXT NOT NULL, ExpectedDate TEXT, CommentsDate TEXT, ResponseDue TEXT, Notes TEXT, UNIQUE(PermitID,RoundNo));
 CREATE TABLE IF NOT EXISTS ProjectLog(LogID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Kind TEXT NOT NULL, Seq INTEGER NOT NULL, LogNo TEXT NOT NULL, RefNo TEXT, Title TEXT NOT NULL, FromParty TEXT, ReceivedDate TEXT NOT NULL,

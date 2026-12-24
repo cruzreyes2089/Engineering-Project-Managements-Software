@@ -198,7 +198,7 @@ Only roles that see fees see the agreed fee. The project's Accounting window sho
 
 - **Staff > Open > HR and training:** hiring and leaving checklists, training with the next due date, emergency contact. Dates only: never type Social Security numbers or medical information.
 - The hiring checklist starts when you add a person. The leaving checklist starts when you deactivate one. Home shows what is left and what is late.
-- **Settings > HR checklists** changes the lists. They are a starting point for California, not legal advice.
+- **Settings > Checklists** changes the lists. They are a starting point for California, not legal advice.
 - **Staff > Open > Pay and billing rates:** for a raise press **+ New rate** and give the start date. Hours worked before that day keep the old rate, so finished projects do not change. **Correct** is only for typing mistakes.
 
 ## Due dates and workload
@@ -206,3 +206,24 @@ Only roles that see fees see the agreed fee. The project's Accounting window sho
 - **Projects > Open > Edit:** due date and type (Residential 1-2 units, Multifamily 3+ units, Commercial, Sign, Other). Home warns 14 days ahead.
 - **Projects > Workload ahead:** planned hours for each person for six weeks, out of the hours they have. Approved time off is taken out. Red means too much. Press **Plan** to set hours.
 - Staff see only their own planned hours. **Staff > Open > Edit > Hours a week** is for part-time people.
+
+## Restricted agencies
+
+**Settings > Projects and rates > Restricted agencies:** list the city or agency you work for, one per line. A proposal whose address, title or client names one shows a warning. It cannot be issued or accepted until the conflict screen is cleared **with a written reason**. A permit with that agency needs a reason in Notes. Always include the city in the address, because that is what the app looks at.
+
+## Submittal checklist
+
+Open a project, then **Submittal checklist > Start checklist**. The app adds the list for every project plus the list for the project type. If you record a submittal while items are open, it asks first. After plan check, use **+ Add item** and choose "Also add it to our standard list", so the next project does not get the same comment. Edit the lists in **Settings > Checklists**.
+
+## Board and notes
+
+- **Projects > Board:** one card per open project. Drag it or use its menu. Cards move by themselves when a permit is submitted, gets comments or is approved. Change the columns in **Settings > Projects and rates**.
+- **Project > Notes:** short dated notes. The newest shows on the board card.
+
+## Proposals: follow-up and win rate
+
+When you issue a proposal the app sets a reminder 7 days later (you can change it). Home shows it. **Follow up** records what the client said and sets the next date. The top of the page shows open value and win rate for 12 months.
+
+## Who can open the Administration folder
+
+The app hides contracts and fees from staff, but Windows decides who can open the folder itself. **Settings > Company > Check who can open the Administration folder** asks Windows and tells you if it is too open and how to fix it. Do this before your first hire.

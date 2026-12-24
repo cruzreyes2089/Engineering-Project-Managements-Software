@@ -8,7 +8,7 @@ from . import db as dbm
 from . import backups
 from .overtime import split_week
 from . import folders as fl
-from . import extras, people, APP_NAME
+from . import extras, office, people, APP_NAME
 from .people import rate_sql
 
 def _version():
@@ -231,9 +231,9 @@ def create_app(data_dir, today=None):
 
     @app.get("/api/me")
     def me():
-        u = current(); return jsonify(user=u["name"], firstName=(conn().execute("SELECT FirstName FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or [""])[0], role=u["role"], roleLabel=extras.LABELS.get(u["role"], u["role"]), preview=u["view"], appName=app_name(), disciplines=extras.DISCIPLINES, projectTypes=extras.PROJECT_TYPES, employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
+        u = current(); g.user = u; return jsonify(user=u["name"], firstName=(conn().execute("SELECT FirstName FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or [""])[0], role=u["role"], roleLabel=extras.LABELS.get(u["role"], u["role"]), preview=u["view"], appName=app_name(), disciplines=extras.DISCIPLINES, projectTypes=extras.PROJECT_TYPES, employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
                                       businessDate=business_today().isoformat(), company=company()["Name"],
-                       clockUsers=conn().execute("SELECT COUNT(*) FROM Employees WHERE Status='Active' AND TimeMethod='Clock'").fetchone()[0])
+                       canSelfApprove="TimeApproval.Edit" in u["perms"] and not u["view"] and may_self_approve(look=True), clockUsers=conn().execute("SELECT COUNT(*) FROM Employees WHERE Status='Active' AND TimeMethod='Clock'").fetchone()[0])
 
     # ---------- visibility helpers ----------
     def sees_all_projects(u): return bool({"Projects.Edit", "Projects.Admin", "TimeApproval.Edit"} & u["perms"])
@@ -421,7 +421,7 @@ def create_app(data_dir, today=None):
         expire_proposals()
         rows = conn().execute("""SELECT p.*,(SELECT ProjectNo FROM Projects j WHERE j.ProjectID=p.ProjectID) ProjectNo,COALESCE(NULLIF(c.CompanyName,''),c.LastName) ClientName,(SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact FROM Proposals p
             LEFT JOIN Clients c ON c.ClientID=p.ClientID ORDER BY p.ProposalID DESC""").fetchall()
-        return jsonify([dict(r) for r in rows])
+        return jsonify([{**dict(r), "Agency": prop_restricted(r) if r["Status"] in ("Draft", "Issued", "Expired") else None} for r in rows])
 
     def discipline(d):
         v = d.get("Discipline") or None
@@ -484,6 +484,23 @@ def create_app(data_dir, today=None):
         "No owner or employee has a personal or financial interest in the project or property.",
         "I know of no other conflict of interest (employer, agency, prior work on this site)."]
 
+    def restricted_match(*texts):
+        """The first restricted agency (Settings) named in any of these texts, or None. 'City of Oakville' also matches an address that ends in Oakville."""
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='RestrictedAgencies'").fetchone(); hay = " " + re.sub(r"[^a-z0-9]+", " ", " ".join(t or "" for t in texts).lower()) + " "
+        for a in (r[0] or "").splitlines() if r else []:
+            w = re.sub(r"[^a-z0-9]+", " ", re.sub(r"^\s*(city|county|town)\s+of\s+", "", a.lower())).strip()
+            if w and f" {w} " in hay: return a.strip()
+        return None
+
+    def prop_restricted(p):
+        c = conn().execute("SELECT CompanyName,LastName FROM Clients WHERE ClientID=?", (p["ClientID"],)).fetchone()
+        return restricted_match(p["ProjectLocationText"], p["ProjectSummary"], *(c or ()))
+
+    def agency_ok(p):
+        """A proposal that names a restricted agency needs a cleared conflict screen WITH a written reason, even when the screen is otherwise turned off."""
+        a = prop_restricted(p)
+        if a and not (p["ConflictCleared"] == 1 and (p["ConflictNote"] or "").strip()): raise ApiError(409, f"This proposal names {a}, which is on your restricted agency list. Open the conflict screen and write why it is allowed, or place it on HOLD.")
+
     def conflict_items():
         r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ConflictChecklist'").fetchone()
         try: items = json.loads(r[0]) if r and r[0] else None
@@ -530,6 +547,8 @@ def create_app(data_dir, today=None):
             if d["cleared"]:
                 if not (isinstance(ans, list) and len(ans) == len(items) and all(a is True for a in ans)):
                     raise ApiError(400, "Confirm every statement on the checklist to clear this proposal, or place it on HOLD.")
+                a = prop_restricted(p)
+                if a and not note: raise ApiError(400, f"{a} is on your restricted agency list. Write in Notes why this project is allowed, or place it on HOLD.")
             elif not note: raise ApiError(400, "Say why it is on HOLD.")
             snap = json.dumps([{"item": it, "ok": bool(ans[i]) if isinstance(ans, list) and i < len(ans) else None} for i, it in enumerate(items)])
             conn().execute("UPDATE Proposals SET ConflictCleared=?,ConflictNote=?,ConflictBy=?,ConflictAt=?,ConflictAnswers=? WHERE ProposalID=?",
@@ -543,6 +562,7 @@ def create_app(data_dir, today=None):
         with Tx():
             p = get_prop(pid)
             if conflict_required() and p["ConflictCleared"] != 1: raise ApiError(409, "Complete the conflict screen (clear) before issuing.")
+            agency_ok(p)
             vu = (body().get("ValidUntil") or "").strip()
             if vu:
                 try: vud = date.fromisoformat(vu)
@@ -551,7 +571,10 @@ def create_app(data_dir, today=None):
             else:
                 r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ProposalValidDays'").fetchone()
                 vu = (business_today() + timedelta(days=int(r[0]) if r and str(r[0]).isdigit() else 30)).isoformat()
-            transition(pid, ["Draft", "Expired"], "Issued", {"IssueDate": business_today().isoformat(), "SentBy": g.user["name"], "ValidUntil": vu})
+            fu = body().get("FollowUpDate")
+            try: fu = date.fromisoformat(fu).isoformat() if fu else (business_today() + timedelta(days=7)).isoformat() if fu is None else None
+            except (TypeError, ValueError): raise ApiError(400, "The follow-up date must look like 2026-12-23.")
+            transition(pid, ["Draft", "Expired"], "Issued", {"IssueDate": business_today().isoformat(), "SentBy": g.user["name"], "ValidUntil": vu, "FollowUpDate": fu})
         return jsonify(ok=True)
 
     @app.post("/api/proposals/<int:pid>/close")
@@ -597,9 +620,10 @@ def create_app(data_dir, today=None):
     def reject(pid):
         d = body()
         if not (d.get("reason") or "").strip(): raise ApiError(400, "A reason is required to reject a proposal.")
+        if d.get("category") and d["category"] not in office.LOST: raise ApiError(400, "Choose the main reason from the list.")
         with Tx():
             get_prop(pid)
-            transition(pid, ["Draft", "Issued"], "Rejected", {"RejectedDate": utcnow()[:10], "RejectedBy": g.user["name"], "RejectedReason": d.get("reason")}, d.get("reason"))
+            transition(pid, ["Draft", "Issued"], "Rejected", {"LostCategory": d.get("category") or None, "RejectedDate": utcnow()[:10], "RejectedBy": g.user["name"], "RejectedReason": d.get("reason")}, d.get("reason"))
         return jsonify(ok=True)
 
     @app.post("/api/proposals/<int:pid>/accept")
@@ -611,6 +635,7 @@ def create_app(data_dir, today=None):
             if p["ProjectID"]:  # already accepted: idempotent, same project
                 return jsonify(ProjectID=p["ProjectID"], ProjectNo=conn().execute("SELECT ProjectNo FROM Projects WHERE ProjectID=?", (p["ProjectID"],)).fetchone()[0], already=True)
             if conflict_required() and p["ConflictCleared"] != 1: raise ApiError(409, "Conflict screen not cleared.")
+            agency_ok(p)
             if p["Status"] not in ("Issued", "Draft"): raise ApiError(409, f"Cannot accept a {p['Status']} proposal.")
             # proposals numbered before separate numbering (no "P") keep their number; new ones get the next project number
             pno = p["ProposalNo"] if not p["ProposalNo"].startswith("P") else allocate_number(business_today().year)
@@ -639,7 +664,9 @@ def create_app(data_dir, today=None):
                 raise ApiError(409, "Upload the signed contract first. Below, choose type Signed Contract, drop or choose the file, and click Upload. Then click Authorize work again.")
             cur = conn().execute("""UPDATE Projects SET WorkAuthorized=1,WorkAuthorizedBy=?,WorkAuthorizedAt=?,Status='Active',
                  StartDate=COALESCE(StartDate,?) WHERE ProjectID=? AND WorkAuthorized=0""", (g.user["name"], utcnow(), utcnow()[:10], pj))
-            if cur.rowcount: audit("Authorize", "Projects", pj)
+            if cur.rowcount:
+                audit("Authorize", "Projects", pj); st = conn().execute("SELECT Stage FROM Projects WHERE ProjectID=?", (pj,)).fetchone()[0]
+                if st in (None, "Not started"): shared.auto_stage(pj, "In design")
         return jsonify(ok=True)
 
     @app.post("/api/folders/reconcile")
@@ -1010,18 +1037,18 @@ def create_app(data_dir, today=None):
 
 
     # ---------- weekly timesheet: enter a week, submit the week, manager approves the week ----------
-    def may_self_approve(code="TimeApproval.Edit"):
+    def may_self_approve(code="TimeApproval.Edit", look=False):
         """Documented exception (also covers the Access SelfApprove permission): allowed only while no OTHER active user holds approval authority. Always audited."""
         p = g.user["perms"]
         if code not in p: return False
         mine = conn().execute("SELECT SelfApprove FROM Employees WHERE EmployeeID=?", (g.user["emp"],)).fetchone()
         if mine and mine[0]:
-            audit("SelfApprovalOwner", code, g.user["id"], "owner flag")
+            if not look: audit("SelfApprovalOwner", code, g.user["id"], "owner flag")
             return True
         others = conn().execute("""SELECT 1 FROM Users u JOIN Roles r ON r.RoleName=u.Role JOIN RolePermissions rp ON rp.RoleID=r.RoleID JOIN Permissions pm ON pm.PermissionID=rp.PermissionID
             WHERE u.IsActive=1 AND u.UserID<>? AND pm.PermissionCode=? AND rp.Allowed<>0 LIMIT 1""", (g.user["id"], code)).fetchone()
         if others: return False
-        audit("SelfApprovalException", code, g.user["id"], "no other eligible reviewer")
+        if not look: audit("SelfApprovalException", code, g.user["id"], "no other eligible reviewer")
         return True
 
     def week_bounds(day):
@@ -1882,10 +1909,12 @@ def create_app(data_dir, today=None):
                     pid = d["ProjectID"] or None
                     if pid: visible_project(int(pid), d.get("ExpenseDate") or x["ExpenseDate"])
                     sets.append("ProjectID=?"); vals.append(int(pid) if pid else None)
+                if "ExpenseDate" in d and "Miles" not in d and mileage_rate(d["ExpenseDate"]) != mileage_rate(x["ExpenseDate"]): d["Miles"] = x["Miles"]      # moved to a day with another rate
                 if "Miles" in d:
                     try: miles = float(d["Miles"]); assert 0 < miles <= 2000
                     except (ValueError, TypeError, AssertionError): raise ApiError(400, "Miles must be a number between 0 and 2000.")
-                    rate = x["Amount"] / x["Miles"]          # keep the rate it was recorded at
+                    nd = d.get("ExpenseDate") or x["ExpenseDate"]
+                    rate = x["Amount"] / x["Miles"] if mileage_rate(nd) == mileage_rate(x["ExpenseDate"]) else mileage_rate(nd)          # keep the rate it was recorded at, unless the trip moved to another rate
                     sets += ["Miles=?", "Amount=?", "Description=?"]; vals += [miles, round(miles * rate, 2), f"{miles:g} mi @ ${rate:.3f}/mi"]
                     ch.append(f"miles {x['Miles']:g} -> {miles:g}")
                 if "Billable" in d: sets.append("Billable=?"); vals.append(1 if d["Billable"] else 0)
@@ -1967,13 +1996,16 @@ def create_app(data_dir, today=None):
 
 
     # ---------- mileage (an expense with miles x rate; rate is a setting) ----------
-    def mileage_rate():
+    def mileage_rate(on=None):
+        """Dollars per mile on a day. Before the first dated rate exists, the single setting counts."""
+        r = conn().execute("SELECT Rate FROM MileageRates WHERE StartDate<=? ORDER BY StartDate DESC LIMIT 1", (on or business_today().isoformat(),)).fetchone()
+        if r: return r[0]
         r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='MileageRate'").fetchone()
         return float(r[0]) if r and r[0] else 0.0
 
     @app.get("/api/settings/mileage-rate")
     @need("Expenses.View")
-    def mrate_get(): return jsonify(rate=mileage_rate())
+    def mrate_get(): return jsonify(rate=mileage_rate(), rows=[dict(r) for r in conn().execute("SELECT StartDate,Rate FROM MileageRates ORDER BY StartDate DESC")])
 
     @app.post("/api/settings/mileage-rate")
     @need("Users.Admin")
@@ -1982,6 +2014,7 @@ def create_app(data_dir, today=None):
         except (TypeError, ValueError, AssertionError): raise ApiError(400, "rate must be dollars per mile, e.g. 0.70.")
         with Tx():
             conn().execute("INSERT INTO Settings VALUES('MileageRate',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=?", (str(v), str(v))); audit("Setting", "Settings", "MileageRate", str(v))
+            conn().execute("UPDATE MileageRates SET Rate=? WHERE StartDate=(SELECT MAX(StartDate) FROM MileageRates WHERE StartDate<=?)", (v, business_today().isoformat()))
         return jsonify(ok=True)
 
     @app.post("/api/mileage")
@@ -1995,7 +2028,7 @@ def create_app(data_dir, today=None):
             if d.get("ProjectID"): visible_project(d["ProjectID"], d["ExpenseDate"])
             d.pop("Billable", None)
             if not d.get("ProjectID") and not d.get("Overhead"): raise ApiError(400, "Choose a project, or Overhead if it is not for a project.")
-            rate = mileage_rate(); amt = round(miles * rate, 2)
+            rate = mileage_rate(d["ExpenseDate"]); amt = round(miles * rate, 2)
             cur = conn().execute("""INSERT INTO Expenses(ProjectID,EmployeeID,ExpenseDate,Category,Amount,Reimbursable,Billable,Description,FinancialReviewed,CreatedByUserID,Miles)
                VALUES(?,?,?,?,?,1,?,?,0,?,?)""", (d.get("ProjectID"), g.user["emp"], d["ExpenseDate"], "Mileage", amt, 1 if d.get("Billable") else 0,
                d.get("Description") or f"{miles:g} mi @ ${rate:.3f}/mi", g.user["id"], miles))
@@ -2567,6 +2600,8 @@ def create_app(data_dir, today=None):
                    LEFT JOIN Clients cl ON cl.ClientID=p.ClientID WHERE p.Status='Issued' ORDER BY p.IssueDate LIMIT 15""")]
             out["proposalsExpiringSoon"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status='Issued' AND ValidUntil<=?", (soon,)).fetchone()[0]
             out["proposalsExpired"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status='Expired'").fetchone()[0]
+            out["followUps"] = [dict(r) for r in c.execute("""SELECT p.ProposalID,p.ProposalNo,p.ProjectSummary,p.FollowUpDate,COALESCE(NULLIF(cl.CompanyName,''),cl.LastName) ClientName FROM Proposals p LEFT JOIN Clients cl ON cl.ClientID=p.ClientID
+                   WHERE p.Status='Issued' AND p.FollowUpDate<=? ORDER BY p.FollowUpDate LIMIT 20""", (today.isoformat(),))]
             out["proposalsDraft"] = c.execute("SELECT COUNT(*) FROM Proposals WHERE Status='Draft'").fetchone()[0]
         if "Projects.View" in u["perms"]:
             if sees_all_projects(u): out["activeProjects"] = c.execute("SELECT COUNT(*) FROM Projects WHERE Status='Active'").fetchone()[0]
@@ -3039,7 +3074,7 @@ def create_app(data_dir, today=None):
         t = (Path(app.static_folder) / "index.html").read_text(encoding="utf-8"); return t.replace("{v}", VERSION).replace("{name}", html.escape(app_name()))
 
     from types import SimpleNamespace
-    shared = SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone)
-    extras.register(app, shared); people.register(app, shared)
+    shared = SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone, mileage_rate=mileage_rate, restricted_match=restricted_match)
+    extras.register(app, shared); people.register(app, shared); office.register(app, shared)
 
     return app

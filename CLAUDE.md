@@ -4,8 +4,11 @@ Internal practice-management app for CRC Engineering: Flask + SQLite LAN server,
 
 ## Rules from the owner
 - Accounting is Manager.io (Server Edition). Build NO invoices, payments, A/R, billing or financial reports. Read-only link to Manager is allowed.
-- No phases, Gantt charts or setup wizard. Keep it simple and intuitive. Planning is only: project due date, planned hours per person per week, workload view (approved December 23, 2026).
+- No fee phases, Gantt charts or setup wizard. The board columns (Projects.Stage) only show where work stands. Keep it simple and intuitive. Planning is only: project due date, planned hours per person per week, workload view (approved December 23, 2026).
 - Pay and billing rates are dated (EmployeeRates). Always read a rate through people.rate_sql with the day worked, never from Employees directly.
+- Mileage is dated too: use mileage_rate(day driven).
+- A restricted agency (Settings.RestrictedAgencies) always needs a written reason, even when the conflict screen is off. Never put a real agency name in the code: this repository is public.
+- Typed hours on the Time page must never be lost: any re-render has to go through keep()/TSAVE.
 - HR holds dates only (checklists, training, emergency contact). Never store Social Security numbers, medical information or ID copies.
 - Proposals hold data only (client, address, Fixed or T&M fee). The proposal document is written outside and uploaded to Documents.
 - Change orders: scope and approval side only.

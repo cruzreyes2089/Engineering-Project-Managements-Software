@@ -107,3 +107,9 @@ Reading Access forms and VBA code. The `.accdb` front-end is a binary file that 
 - Project due date, project type, planned hours per person per week and the workload view.
 - App name is final: The Mex Pipe. It shows in the top corner with the company name below it.
 - Known limit: the previous version does not know dated rates. If you go back to it, project cost uses today's rate again until you update.
+
+## Fourth build, December 23, 2026
+- Restricted agencies, submittal checklists that learn, dated mileage rates, proposal follow-up and win rate, project board, project notes, folder access check.
+- Fixed: on the Time page, adding a row erased hours that were typed but not saved. Typed hours are now kept, and saved as a draft when you leave the page.
+- Fewer clicks: a full job went from 52 clicks to 40 (new client inside the proposal, windows stay open, authorize right after the contract, submit and approve in one go for a solo owner, same rows as last week).
+- Not built: daily email (needs a stored mail password), outside access (use a VPN), client portal, Gantt charts, invoicing.

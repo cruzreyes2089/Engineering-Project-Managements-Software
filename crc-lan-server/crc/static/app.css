@@ -74,3 +74,8 @@ fieldset{border:1px solid var(--bd);border-radius:8px;margin:8px 0}fieldset .chk
 .hri{grid-template-columns:20px 1fr auto;padding:8px 2px}.hri input{width:17px;height:17px;margin:0}small.bad{color:var(--bad)!important}summary{cursor:pointer;color:var(--mut);padding:8px 0}textarea{width:100%;box-sizing:border-box}
 .brand{line-height:1.2}.brand b{display:block;font-size:15px}.brand small{color:var(--mut)}
 h2 button.p,h2 button.s{font-size:14px;vertical-align:middle;margin-left:8px}
+.tile.flat{cursor:default}.tile.flat:hover{border-color:var(--bd)}.tile.flat b{font-size:20px}
+.nrow{border-top:1px solid var(--bd);padding:10px 0}.nrow .link{float:right}.off div{color:var(--mut);text-decoration:line-through}.off small{text-decoration:none}
+.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(190px,1fr);gap:10px;overflow-x:auto;padding-bottom:10px;align-items:start}main:has(.board){max-width:1700px}
+.bcol{background:var(--soft);border-radius:8px;padding:10px;min-height:160px}.bcol.over{outline:2px dashed var(--ac)}.bcol h3{margin:0 0 10px;font-size:14px}.bcol h3 span{color:var(--mut);font-weight:400}
+.bcard{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:10px;margin-bottom:8px;cursor:pointer}.bcard:hover{border-color:var(--ac)}.bcard.late{border-color:var(--bad)}.bcard.drag{opacity:.4}.bcard small{display:block;color:var(--mut)}.bcard em{display:block;font-size:12px;margin-top:6px;color:var(--mut)}.bcard select{margin-top:8px;width:100%;font-size:12px}

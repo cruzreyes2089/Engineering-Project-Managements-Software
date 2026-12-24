@@ -21,7 +21,8 @@ Added to payroll | 7
 New employee report sent to EDD, DE 34 | 20
 Added to CalSavers or your retirement plan | 30
 Emergency contact entered | 0
-Computer, keys and logins given | 0"""
+Computer, keys and logins given | 0
+Administration folder checked: this person cannot open it (Settings > Company) | 0"""
 LEAVE = """Final pay given (Reports > Leave and final pay) | 0
 Notice of change in relationship given | 0
 Unemployment pamphlet given, DE 2320 (if you ended the job) | 0
