@@ -707,8 +707,8 @@ def create_app(data_dir, today=None):
             for r in res:
                 for k in ("ContractAmount", "HourlyRate", "CapUsed"): r.pop(k, None)      # no fee, rate or cap for people without fee access
         for r in res:
-            r["Agency"], why = project_agency({**r, "AgencyReason": None}) if r["Status"] not in ("Cancelled", "Closed") else (None, None)
-            if r["Agency"]: r["AgencyWhy"] = why or conn().execute("SELECT AgencyReason FROM Projects WHERE ProjectID=?", (r["ProjectID"],)).fetchone()[0]
+            r["Agency"], why = project_agency(visible_project(r["ProjectID"])) if r["Status"] not in ("Cancelled", "Closed") else (None, None)
+            if r["Agency"]: r["AgencyWhy"] = why
         return jsonify(res)
 
     @app.get("/api/projects/<int:pj>/folders")

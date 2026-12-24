@@ -115,3 +115,10 @@ def test_a_one_letter_reason_is_not_a_reason(env):
     adm, cid = setup(env); adm.post("/api/settings/agencies", {"agencies": "City of Oakville"}); p = adm.post("/api/proposals", {"ClientID": cid, "ProjectSummary": "Shed", "ProjectLocationText": "1 Elm, Oakville", "Fee": 10}).get_json()["ProposalID"]
     n = len(adm.get("/api/settings/conflict-checklist").get_json()["items"]); go = lambda t: adm.post(f"/api/proposals/{p}/conflict", {"cleared": True, "answers": [True] * n, "note": t}).status_code
     assert go("1") == 400 and go("County land, no city review") == 200
+
+
+def test_a_new_reason_on_the_project_replaces_the_one_from_the_proposal(env):
+    adm, cid = setup(env); adm.post("/api/settings/agencies", {"agencies": "City of Oakville"}); p = adm.post("/api/proposals", {"ClientID": cid, "ProjectSummary": "Shed", "ProjectLocationText": "1 Elm, Oakville", "Fee": 10}).get_json()["ProposalID"]
+    n = len(adm.get("/api/settings/conflict-checklist").get_json()["items"]); adm.post(f"/api/proposals/{p}/conflict", {"cleared": True, "answers": [True] * n, "note": "Reason from the proposal"}); adm.post(f"/api/proposals/{p}/issue"); adm.post(f"/api/proposals/{p}/accept")
+    row = lambda: adm.get("/api/projects").get_json()[0]; assert row()["AgencyWhy"] == "Reason from the proposal"
+    assert adm.post("/api/projects/1/agency-reason", {"reason": "Reason written on the project"}).status_code == 200 and row()["AgencyWhy"] == "Reason written on the project"

@@ -431,3 +431,8 @@ Fixed afterwards, retest once:
 - [ ] Settings > Checklists: add an item for Sign only. A sign project offers it, a residential project does not.
 - [ ] Approvals and Settings: close and open a section, press F5: it stays as you left it.
 - [ ] Consultants show Active first. Expenses show Pending review first.
+
+## Live test on the office PC, December 23, 2026, second job (by Claude, project 26-0012 "LIVE TEST 2 renamed", now Cancelled)
+Passed: new client inside the proposal, restricted city blocked without a full reason (proposal and permit), feasibility checklist carried to the project, issue, follow-up, accept, contract, authorize, due date, permit round, board moves, submittal checklist warning, RFI, note, team, task, QA review, scope change, expense, mileage, own expense cannot be approved, rename from the proposal shows everywhere.
+Fixed afterwards, retest once:
+- [ ] Project in a restricted city > **Change the reason**: the new reason shows right away.
