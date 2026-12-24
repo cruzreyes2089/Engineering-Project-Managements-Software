@@ -37,7 +37,7 @@ async function hrPanel(eid){const d=await api('GET',`/employees/${eid}/hr`),re=(
 async function hrListsCard(){const h=$('#hrh');if(!h)return;const d=await api('GET','/settings/hr-checklists');h.value=d.hire;$('#hrl').value=d.leave;$('#hrs').onclick=async()=>{try{await api('POST','/settings/hr-checklists',{hire:val('hrh'),leave:val('hrl')});note('Saved',1)}catch(e){}}}
 
 // ---------- planned hours ----------
-const projTabs=cur=>`<div class=subtabs><button data-pt=list class="${cur=='list'?'on':''}">Projects</button><button data-pt=board class="${cur=='board'?'on':''}">Board</button><button data-pt=plan class="${cur=='plan'?'on':''}">${can('Projects.Edit')||can('Reports.EmployeeTime')?'Workload ahead':'My planned hours'}</button></div>`;
+const projTabs=cur=>`<div class=subtabs><button data-pt=list class="${cur=='list'?'on':''}">Projects</button><button data-pt=board class="${cur=='board'?'on':''}">Board</button><button data-pt=plan class="${cur=='plan'?'on':''}">${can('Projects.Edit')||can('Reports.EmployeeTime')?'Workload ahead':'My planned hours'}</button><button data-pt=lessons class="${cur=='lessons'?'on':''}">Lessons learned</button></div>`;
 const bindProjTabs=()=>document.querySelectorAll('[data-pt]').forEach(b=>b.onclick=()=>{KEEP=null;sessionStorage.setItem('pt',b.dataset.pt);toTop();projects()});
 async function planView(){const d=await api('GET','/plan');
  $('#v').innerHTML=projTabs('plan')+`<div class=card><h2>${d.all?'Workload ahead':'My planned hours'}</h2><p class=muted>Planned hours out of the hours each person has that week. Approved time off is already taken out. ${d.edit?'Press Plan to give someone hours on a project.':''}</p>

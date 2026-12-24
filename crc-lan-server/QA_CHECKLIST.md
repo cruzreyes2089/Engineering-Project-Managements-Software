@@ -436,3 +436,13 @@ Fixed afterwards, retest once:
 Passed: new client inside the proposal, restricted city blocked without a full reason (proposal and permit), feasibility checklist carried to the project, issue, follow-up, accept, contract, authorize, due date, permit round, board moves, submittal checklist warning, RFI, note, team, task, QA review, scope change, expense, mileage, own expense cannot be approved, rename from the proposal shows everywhere.
 Fixed afterwards, retest once:
 - [ ] Project in a restricted city > **Change the reason**: the new reason shows right away.
+
+## Test of the sixth build
+- [ ] Settings > Company > Word templates: upload your proposal template. It says 14 fields found.
+- [ ] Proposal > Proposal letter: the Word file has the client, address, dates and fee. Search for `<<` and see what is left to write.
+- [ ] New proposal with a lead source and 40 estimated hours. After acceptance the project shows the 40 hours. Change them on the project: the proposal follows.
+- [ ] Project > Site visits: add a visit with a follow-up date of tomorrow. Home shows it. Press Word report.
+- [ ] Project > Permits: add a lesson. Open a permit from the same agency in another project: the lesson is there.
+- [ ] Project > Status > Completed: the app asks about the closeout checklist.
+- [ ] Settings > Company > Company renewals: add one that expires next month. Home shows it.
+- [ ] Settings > Payroll and leave > Office closed days: add the usual holidays. The Time page says Closed on those days.

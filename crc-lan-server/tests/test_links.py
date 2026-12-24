@@ -4,7 +4,7 @@ from tests.test_net import env, make_user, setup, prop, issue_accept   # noqa: F
 from tests.test_roles_permits import world, PM, E
 
 READ = ["/api/projects", "/api/proposals", "/api/clients", "/api/board", "/api/plan", "/api/plan/2", "/api/deadlines", "/api/dashboard", "/api/reports/project-summary", "/api/projects/1/parties", "/api/projects/1/team", "/api/projects/1/log", "/api/projects/1/consultants", "/api/projects/1/qa", "/api/projects/1/tasks",
-        "/api/projects/1/checks", "/api/consultants", "/api/employees", "/api/users", "/api/expenses", "/api/timesheet/pending", "/api/timesheet/approved", "/api/timeoff", "/api/people/reminders", "/api/reports/payroll-hours", "/api/workload", "/api/roles", "/api/me", "/api/search?q=Zz"]
+        "/api/projects/1/checks", "/api/consultants", "/api/employees", "/api/users", "/api/expenses", "/api/timesheet/pending", "/api/timesheet/approved", "/api/timeoff", "/api/people/reminders", "/api/reports/payroll-hours", "/api/workload", "/api/roles", "/api/me", "/api/lessons", "/api/projects/1/visits", "/api/search?q=Zz"]
 
 
 def everywhere(u): return {p: json.dumps(u.get(p).get_json()) for p in READ if u.get(p).status_code == 200}
@@ -17,6 +17,7 @@ def fill(env):
     adm.post("/api/projects/1/consultants", {"ConsultantID": con, "Scope": "Soils", "DueDate": "2026-12-04"}); adm.post("/api/projects/1/log", {"Kind": "RFI", "Title": "Q", "ReceivedDate": "2026-12-01", "DueDate": "2026-12-04", "AssignedEmployeeID": eid})
     adm.post("/api/projects/1/tasks", {"TaskName": "Draw", "AssignedEmployeeID": eid}); adm.post("/api/projects/1/assignments", {"EmployeeID": eid}); adm.put(f"/api/plan/{eid}", {"cells": [{"ProjectID": 1, "week": "2026-11-30", "hours": 50}]}); adm.post(f"/api/employees/{eid}/checklist", {"List": "Hire"})
     adm.post("/api/projects/1/qa", {"ReviewTitle": "R", "PreparedByEmployeeID": eid, "ReviewerEmployeeID": 1}); eng.post("/api/expenses", {"ExpenseDate": "2026-12-01", "ProjectID": 1, "Category": "Printing / Reproduction", "Amount": 5}); eng.post("/api/timeoff", {"LeaveType": "Vacation", "StartDate": "2026-12-21", "EndDate": "2026-12-21"})
+    adm.post("/api/projects/1/visits", {"VisitDate": "2026-12-01", "EmployeeID": eid, "Observed": "ok"})
     k = adm.get(f"/api/clients/{cid}/contacts").get_json()[0]["ContactID"]; adm.post("/api/projects/1/parties", {"ClientID": cid, "ContactID": k, "ProjectPartyRoleID": adm.get("/api/party-roles").get_json()[0]["ProjectPartyRoleID"]})
     return adm, eng, cid, eid, con, k
 

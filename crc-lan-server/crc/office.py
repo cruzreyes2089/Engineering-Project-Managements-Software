@@ -33,7 +33,14 @@ DEFAULTS = {"Submittal": [
     ("Structural", "Condition, age and type of the existing structure", []), ("Structural", "Soils report needed", []), ("Structural", "The work could trigger an upgrade of the existing structure", BLD),
     ("Structural", "New loads the existing structure must carry", []), ("Structural", "Retaining walls, slopes or grading", BLD),
     ("Architectural", "Change of use or occupancy", BLD), ("Architectural", "Accessibility upgrades the work could trigger", [MF, CO]), ("Architectural", "Fire sprinklers or fire-rated construction the work could trigger", BLD),
-    ("Architectural", "Exits and windows possible with this layout", BLD), ("Architectural", "Energy rules that affect the design", BLD)]}
+    ("Architectural", "Exits and windows possible with this layout", BLD), ("Architectural", "Energy rules that affect the design", BLD)],
+ "Closeout": [
+    ("General", "Final stamped set and calculations are saved as PDF in the project folder", []), ("General", "Permit is approved, or the client was told what is still open", []), ("General", "All RFIs and submittals are answered", []),
+    ("General", "Everything the client was promised was delivered", []), ("General", "All hours and expenses are entered and approved", []), ("General", "Scope changes are approved in writing", []),
+    ("General", "Final invoice was sent from Manager.io", []), ("General", "Consultants delivered their work and sent their last bill", []), ("General", "Lessons from plan check were written down", []),
+    ("General", "Sign is installed and the final photos are saved", [SG]), ("General", "The client was asked for a review or a referral", []), ("General", "Borrowed plans and documents were returned", []),
+    ("Structural", "Site observation reports are finished, if they were required", []), ("Structural", "Changes made during construction are in the file", []),
+    ("Architectural", "Record drawings were delivered, if they are in the contract", BLD), ("Architectural", "Energy and green building forms for the final inspection were given to the client", BLD)]}
 KINDS = list(DEFAULTS)
 
 def register(app, x):
@@ -185,8 +192,8 @@ ConvertTo-Json -Compress @{folder=@($n|Select-Object -Unique);shares=@($sh);wide
             if not p: raise ApiError(404, "Not found.")
             pj, pr = p["ProjectID"] or 0, sid
             if pj: x.visible_project(pj)
-        w = "Kind='Submittal' AND ProjectID=?" if kind == "Submittal" else "Kind='Feasibility' AND ((ProjectID=? AND ProjectID<>0) OR (ProposalID IS NOT NULL AND ProposalID=?))"
-        return p["Discipline"] or "", p["ProjectType"] or "", w, (pj,) if kind == "Submittal" else (pj, pr), pj, pr
+        w = f"Kind='{kind}' AND ProjectID=?" if kind != "Feasibility" else "Kind='Feasibility' AND ((ProjectID=? AND ProjectID<>0) OR (ProposalID IS NOT NULL AND ProposalID=?))"
+        return p["Discipline"] or "", p["ProjectType"] or "", w, (pj,) if kind != "Feasibility" else (pj, pr), pj, pr
 
     def applies(kind, disc, typ):
         every = not any(k in disc for k in DISC)                             # no discipline chosen yet: show both

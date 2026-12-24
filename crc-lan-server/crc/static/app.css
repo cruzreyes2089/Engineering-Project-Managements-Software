@@ -95,3 +95,5 @@ main:focus,.modal:focus{outline:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 label input,label select,label textarea{font-size:1rem}.fold~*{margin-left:8px}nav{gap:2px}nav button{padding:7px 9px}#gs{width:8.5rem;min-width:0}header{gap:10px}
 .card{position:relative}.vh{left:0}
+.shut{color:var(--bad)}details>.card{margin-top:8px}code{font-size:.875rem;overflow-wrap:anywhere}.nrow h3{margin:0}#leadt{margin-bottom:12px}
+dialog.ask{max-width:min(90vw,36rem)}

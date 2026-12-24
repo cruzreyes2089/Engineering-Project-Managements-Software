@@ -13,9 +13,9 @@ NO_AUTO_PK = {"InvoiceSequences", "ProjectDocumentStorageMeta", "CRCBackendInfo"
 EXTRA_COLUMNS = {
     "Proposals": ["ConflictAnswers TEXT", "ConflictCleared INTEGER", "ConflictNote TEXT", "ConflictBy TEXT", "ConflictAt TEXT",
                   "SignedAgreementAttached INTEGER DEFAULT 0", "CreatedBy INTEGER", "CreatedAt TEXT",
-                  "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Discipline TEXT", "ProjectType TEXT", "FollowUpDate TEXT", "LostCategory TEXT"],
+                  "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Discipline TEXT", "ProjectType TEXT", "FollowUpDate TEXT", "LostCategory TEXT", "LeadSource TEXT", "ReferredBy TEXT", "EstimatedHours REAL", "LetterDate TEXT", "LetterValid TEXT"],
     "SubmittalChecks": ["Kind TEXT DEFAULT 'Submittal'", "ProposalID INTEGER", "Note TEXT"],
-    "Projects": ["AgencyReason TEXT", "Stage TEXT", "StageSince TEXT", "Discipline TEXT", "CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
+    "Projects": ["EstimatedHours REAL", "AgencyReason TEXT", "Stage TEXT", "StageSince TEXT", "Discipline TEXT", "CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
                  "WorkAuthorizedAt TEXT", "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'"],
     "Contacts": ["Firm TEXT", "Role TEXT"],
     "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER", "ExportBatchID INTEGER"],
@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS Training(TrainingID INTEGER PRIMARY KEY AUTOINCREMENT
 CREATE TABLE IF NOT EXISTS PlannedHours(PlanID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, EmployeeID INTEGER NOT NULL, WeekStart TEXT NOT NULL, Hours REAL NOT NULL, UNIQUE(ProjectID,EmployeeID,WeekStart));
 CREATE TABLE IF NOT EXISTS MileageRates(StartDate TEXT PRIMARY KEY, Rate REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS SubmittalChecks(CheckID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Heading TEXT, Title TEXT NOT NULL, State TEXT NOT NULL DEFAULT 'open', DoneBy TEXT, DoneAt TEXT);
+CREATE TABLE IF NOT EXISTS LetterTemplates(TemplateID INTEGER PRIMARY KEY AUTOINCREMENT, Kind TEXT NOT NULL, Name TEXT NOT NULL, FileName TEXT NOT NULL, Data BLOB NOT NULL, UpdatedAt TEXT, UpdatedBy TEXT);
+CREATE TABLE IF NOT EXISTS SiteVisits(VisitID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, VisitNo INTEGER NOT NULL, VisitDate TEXT NOT NULL, EmployeeID INTEGER, Purpose TEXT, Present TEXT, Observed TEXT NOT NULL,
+  FollowUp TEXT, FollowUpDate TEXT, FollowUpDone INTEGER NOT NULL DEFAULT 0, CreatedAt TEXT, CreatedBy TEXT);
+CREATE TABLE IF NOT EXISTS Lessons(LessonID INTEGER PRIMARY KEY AUTOINCREMENT, Agency TEXT, Discipline TEXT NOT NULL, ProjectType TEXT, Lesson TEXT NOT NULL, ProjectID INTEGER, CreatedAt TEXT, CreatedBy TEXT);
+CREATE TABLE IF NOT EXISTS Renewals(RenewalID INTEGER PRIMARY KEY AUTOINCREMENT, Name TEXT NOT NULL, Provider TEXT, ExpiresDate TEXT NOT NULL, RemindDays INTEGER NOT NULL DEFAULT 45, Notes TEXT);
+CREATE TABLE IF NOT EXISTS ClosedDays(Day TEXT PRIMARY KEY, Name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS Updates(UpdateID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER, ProposalID INTEGER, Text TEXT NOT NULL, CreatedAt TEXT, CreatedBy TEXT, UserID INTEGER);
 CREATE TABLE IF NOT EXISTS Permits(PermitID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Agency TEXT NOT NULL, PermitType TEXT, PermitNo TEXT, ApprovedDate TEXT, ExpiresDate TEXT, Withdrawn INTEGER NOT NULL DEFAULT 0, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT);
 CREATE TABLE IF NOT EXISTS PlanCheckRounds(RoundID INTEGER PRIMARY KEY AUTOINCREMENT, PermitID INTEGER NOT NULL, RoundNo INTEGER NOT NULL, SubmittedDate TEXT NOT NULL, ExpectedDate TEXT, CommentsDate TEXT, ResponseDue TEXT, Notes TEXT, UNIQUE(PermitID,RoundNo));

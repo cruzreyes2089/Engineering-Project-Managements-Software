@@ -32,6 +32,10 @@ MAX_FAILS, LOCK_MINUTES = 5, 15
 MIN_PASSWORD = 12
 FEE_TYPES = ("Fixed", "T&M", "NTE")
 
+# hours of a project: approved so far, and the hours added by approved scope changes. "p" is the Projects row.
+HOURS_USED = "(SELECT COALESCE(SUM(t.Hours),0) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved')"
+HOURS_MORE = "(SELECT COALESCE(SUM(a.EstimatedHours),0) FROM AdditionalServices a WHERE a.ProjectID=p.ProjectID AND a.Status='Approved')"
+
 def create_app(data_dir, today=None):
     """data_dir: server-local directory holding crc.db. Never a network share."""
     data_dir = Path(data_dir); data_dir.mkdir(parents=True, exist_ok=True)
@@ -451,9 +455,9 @@ def create_app(data_dir, today=None):
             if cl_["Status"] == "Inactive": raise ApiError(409, "This client is inactive. Reactivate it on the Clients tab first.")
             today = business_today(); no = allocate_number(today.year, "proposal")
             cur = conn().execute("""INSERT INTO Proposals(ProposalNo,ClientID,ProposalDate,Fee,Status,Notes,ProjectSummary,ProjectLocationText,
-               PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate,Discipline,ProjectType) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate,Discipline,ProjectType,LeadSource,ReferredBy,EstimatedHours) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                (no, d["ClientID"], today.isoformat(), fee, "Draft", d.get("Notes"), d["ProjectSummary"], d["ProjectLocationText"],
-                d.get("PropertyOwnerName"), d.get("DesignCompanyName"), g.user["id"], utcnow(), ft, rate if ft in ("T&M", "NTE") else None, discipline(d), project_type(d)))
+                d.get("PropertyOwnerName"), d.get("DesignCompanyName"), g.user["id"], utcnow(), ft, rate if ft in ("T&M", "NTE") else None, discipline(d), project_type(d), shared.source(d.get("LeadSource")), (d.get("ReferredBy") or "").strip()[:120] or None, shared.hours(d.get("EstimatedHours"))))
             conn().execute("INSERT INTO ProposalStatusAudit(ProposalID,ChangedAt,IsAutomatic,NewStatus,ChangedBy,Reason) VALUES(?,?,?,?,?,?)",
                            (cur.lastrowid, utcnow(), 0, "Draft", g.user["name"], "Created"))
             conn().execute("INSERT INTO EngagementFolders VALUES(?,?,?,?,?,?)", (no, None, None, "Pending", None, utcnow()))
@@ -639,9 +643,9 @@ def create_app(data_dir, today=None):
             if p["Status"] not in ("Issued", "Draft"): raise ApiError(409, f"Cannot accept a {p['Status']} proposal.")
             # proposals numbered before separate numbering (no "P") keep their number; new ones get the next project number
             pno = p["ProposalNo"] if not p["ProposalNo"].startswith("P") else allocate_number(business_today().year)
-            cur = conn().execute("""INSERT INTO Projects(ProjectNo,ClientID,ProjectName,ProjectAddress,Status,ContractAmount,ScopeNotes,CreatedAt,ProposalID,FeeType,HourlyRate,BillingMethod,Discipline,ProjectType)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (pno, p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
-               "Pending Authorization", p["Fee"], p["Scope"], utcnow(), pid, p["FeeType"], p["HourlyRate"], p["FeeType"], p["Discipline"], p["ProjectType"]))
+            cur = conn().execute("""INSERT INTO Projects(ProjectNo,ClientID,ProjectName,ProjectAddress,Status,ContractAmount,ScopeNotes,CreatedAt,ProposalID,FeeType,HourlyRate,BillingMethod,Discipline,ProjectType,EstimatedHours)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (pno, p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
+               "Pending Authorization", p["Fee"], p["Scope"], utcnow(), pid, p["FeeType"], p["HourlyRate"], p["FeeType"], p["Discipline"], p["ProjectType"], p["EstimatedHours"]))
             pj = cur.lastrowid
             conn().execute("UPDATE Proposals SET ProjectID=? WHERE ProposalID=?", (pj, pid))
             transition(pid, ["Issued", "Draft"], "Accepted", {"AcceptedDate": utcnow()[:10], "AcceptedBy": g.user["name"], "AcceptanceNote": d.get("note")})
@@ -688,7 +692,7 @@ def create_app(data_dir, today=None):
     def projects():
         u = g.user
         base = f"""SELECT p.ProjectID,p.TargetDate DueDate,p.ProjectNo,p.ProjectName,p.ProjectAddress,p.Status,p.ClientID,p.FolderStatus,p.WorkAuthorized,
-                  p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,p.Discipline,p.ProjectType,(SELECT pr.ProposalNo FROM Proposals pr WHERE pr.ProposalID=p.ProposalID) ProposalNo,
+                  p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,p.Discipline,p.ProjectType,p.EstimatedHours,{HOURS_USED} HoursUsed,{HOURS_MORE} HoursMore,(SELECT pr.ProposalNo FROM Proposals pr WHERE pr.ProposalID=p.ProposalID) ProposalNo,
                   (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
                   (SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact,
                   CASE WHEN p.FeeType='NTE' AND p.ContractAmount>0 THEN ROUND(100.0*(SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,{rate_sql('BillableRate')},(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t
@@ -1435,7 +1439,7 @@ def create_app(data_dir, today=None):
     # ---------- edit / status ----------
     PROJECT_STATUSES = ("Pending Authorization", "Active", "On Hold", "Completed", "Closed", "Cancelled")
 
-    LINKED = (("ProjectSummary", "ProjectName"), ("ProjectLocationText", "ProjectAddress"), ("Discipline", "Discipline"), ("ProjectType", "ProjectType"))      # one fact, kept on the proposal and on its project
+    LINKED = (("ProjectSummary", "ProjectName"), ("ProjectLocationText", "ProjectAddress"), ("Discipline", "Discipline"), ("ProjectType", "ProjectType"), ("EstimatedHours", "EstimatedHours"))      # one fact, kept on the proposal and on its project
 
     def link_fields(pj, source):
         """Copy the shared facts from the side that was just edited to the other side. Fees are NOT shared: the proposal keeps what was offered."""
@@ -1467,6 +1471,7 @@ def create_app(data_dir, today=None):
                 for k in ("FeeType", "ContractAmount", "HourlyRate"): d.pop(k, None)     # someone who cannot see the fee must not overwrite it
             if "Discipline" in d: sets.append("Discipline=?"); vals.append(discipline(d))
             if "ProjectType" in d: sets.append("ProjectType=?"); vals.append(project_type(d))
+            if "EstimatedHours" in d: sets.append("EstimatedHours=?"); vals.append(shared.hours(d["EstimatedHours"]))
             if "DueDate" in d:
                 try: vals.append(date.fromisoformat(d["DueDate"]).isoformat() if d["DueDate"] else None); sets.append("TargetDate=?")
                 except (TypeError, ValueError): raise ApiError(400, "The due date must look like 2026-12-23.")
@@ -1519,7 +1524,7 @@ def create_app(data_dir, today=None):
             p = conn().execute("SELECT * FROM Proposals WHERE ProposalID=?", (pid,)).fetchone()
             if not p: raise ApiError(404, "Not found.")
             if p["Status"] == "Accepted" and p["ProjectID"]:                                  # the shared facts can still be corrected, and the project follows
-                d = {k: v for k, v in d.items() if k in ("ProjectSummary", "ProjectLocationText", "Discipline", "ProjectType")}
+                d = {k: v for k, v in d.items() if k in ("ProjectSummary", "ProjectLocationText", "Discipline", "ProjectType", "EstimatedHours", "LeadSource", "ReferredBy")}
                 if not d: raise ApiError(409, "After acceptance only the name, address, discipline and type can change here. Use a scope change for the fee.")
                 visible_project(p["ProjectID"]); hit = restricted_match(d.get("ProjectLocationText"), d.get("ProjectSummary"))
                 if hit and hit != prop_restricted(p) and not (conn().execute("SELECT AgencyReason FROM Projects WHERE ProjectID=?", (p["ProjectID"],)).fetchone()[0]): raise ApiError(409, f"{hit} is on your restricted agency list. Make this change on the project, where you can write the reason.")
@@ -1532,6 +1537,9 @@ def create_app(data_dir, today=None):
                     sets.append(f"{k}=?"); vals.append(v)
             if "Discipline" in d: sets.append("Discipline=?"); vals.append(discipline(d))
             if "ProjectType" in d: sets.append("ProjectType=?"); vals.append(project_type(d))
+            if "EstimatedHours" in d: sets.append("EstimatedHours=?"); vals.append(shared.hours(d["EstimatedHours"]))
+            if "LeadSource" in d: sets.append("LeadSource=?"); vals.append(shared.source(d["LeadSource"]))
+            if "ReferredBy" in d: sets.append("ReferredBy=?"); vals.append((d["ReferredBy"] or "").strip()[:120] or None)
             ft = d.get("FeeType", p["FeeType"])
             if ft not in FEE_TYPES: raise ApiError(400, "FeeType must be Fixed, T&M or NTE.")
             try:
@@ -2558,7 +2566,7 @@ def create_app(data_dir, today=None):
     @need("Reports.ProjectSummary")
     def rpt_proj():
         u = g.user; fin = "Reports.ProjectFinancial" in u["perms"]; cond, prm = project_visibility_cond(u)
-        rows = conn().execute(f"""SELECT p.ProjectNo,p.ProjectName,p.Discipline,p.ProjectType,p.Status,p.FeeType,p.ContractAmount,p.HourlyRate,
+        rows = conn().execute(f"""SELECT p.ProjectNo,p.ProjectName,p.Discipline,p.ProjectType,p.EstimatedHours,{HOURS_MORE} HoursMore,p.Status,p.FeeType,p.ContractAmount,p.HourlyRate,
           (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
           COALESCE((SELECT SUM(Hours) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) ApprovedHours,
           COALESCE((SELECT SUM(t.Hours*COALESCE({rate_sql('CostRate')},0)) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) LaborCost,
@@ -2569,7 +2577,7 @@ def create_app(data_dir, today=None):
           FROM Projects p WHERE {cond} ORDER BY p.ProjectNo DESC""", prm).fetchall()
         out = []
         for r in rows:
-            d = dict(r); fee = d["ContractAmount"] or 0; rate = d["HourlyRate"] or 0; cost = d["LaborCost"] + d["Expenses"]; d["TotalCost"] = round(cost, 2)
+            d = dict(r); est = (d["EstimatedHours"] or 0) + (d.pop("HoursMore") or 0) if d["EstimatedHours"] else None; d["EstimatedHours"] = est; d["HoursPct"] = round(100 * d["ApprovedHours"] / est) if est else None; fee = d["ContractAmount"] or 0; rate = d["HourlyRate"] or 0; cost = d["LaborCost"] + d["Expenses"]; d["TotalCost"] = round(cost, 2)
             if True:
                 billable = d["BillableAmt"]                      # each hour at its own rate: project rate, else the rate on the entry, else the employee rate, else the company default
                 ft = d["FeeType"]
@@ -3112,7 +3120,7 @@ def create_app(data_dir, today=None):
         t = (Path(app.static_folder) / "index.html").read_text(encoding="utf-8"); return t.replace("{v}", VERSION).replace("{name}", html.escape(app_name()))
 
     from types import SimpleNamespace
-    shared = SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone, mileage_rate=mileage_rate, restricted_match=restricted_match, project_agency=project_agency)
-    extras.register(app, shared); people.register(app, shared); office.register(app, shared)
+    shared = SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone, mileage_rate=mileage_rate, hours_sql=(HOURS_USED, HOURS_MORE), restricted_match=restricted_match, project_agency=project_agency)
+    from . import firm; firm.register(app, shared); extras.register(app, shared); people.register(app, shared); office.register(app, shared)
 
     return app

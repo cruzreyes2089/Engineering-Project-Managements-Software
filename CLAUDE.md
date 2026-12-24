@@ -10,8 +10,10 @@ Internal practice-management app for CRC Engineering: Flask + SQLite LAN server,
 - A restricted agency (Settings.RestrictedAgencies) always needs a written reason, even when the conflict screen is off. Never put a real agency name in the code: this repository is public.
 - Typed hours on the Time page must never be lost: any re-render has to go through keep()/TSAVE.
 - HR holds dates only (checklists, training, emergency contact). Never store Social Security numbers, medical information or ID copies.
-- Proposals hold data only (client, address, Fixed or T&M fee). The proposal document is written outside and uploaded to Documents.
+- Proposals hold data only (client, address, Fixed or T&M fee). The app fills the owner's Word template with that data (crc/letters.py); scope and terms are written in Word, never in the app. The final PDF is uploaded to Documents.
+- Word templates live in the database (LetterTemplates). Never commit the owner's template, name, license or address: this repository is public.
 - Change orders: scope and approval side only.
+- Office closed days are information and workload only; no paid holiday hours without a written policy. Site visit photos stay in the project folder. Lessons learned are only from the firm's own projects. Standard task lists: only after the first hire.
 - Clock in/out is a per-employee option; weekly time report is the default; non-exempt staff are forced to clock.
 - Staff see all projects by default; a Restricted switch limits a project.
 - Numbers: proposals `PYY-NNNN`; projects `YY-NNNN` assigned at acceptance (no gaps); proposal folder is Administration only.
@@ -21,8 +23,8 @@ Internal practice-management app for CRC Engineering: Flask + SQLite LAN server,
 - Built-in roles can be changed and reset, except Administrator; an edited role is marked RoleEdited:<name> in Settings and start-up repairs must skip it. Custom roles are made from the plain-language list in crc/extras.py CAPS. No custom role may manage logins, roles or settings.
 - Consultants (outside firms): list, insurance dates and agreed fee per project only. Their bills belong in Manager.io.
 - Every project can have a discipline (Structural, Architectural, both, Other). No drawing issue log, no Access import, no clear-test-data tool.
-- Proposal and project share Project Name, address, discipline and type (LINKED in app.py): both sides always change together. Fees never sync. A new shared or copied field needs a line in tests/test_links.py.
-- Checklist items (Settings.CheckItems) have one discipline and the project types they apply to (none = all). Kinds: Submittal (project), Feasibility (proposal, then its project).
+- Proposal and project share Project Name, address, discipline, type and estimated hours (LINKED in app.py): both sides always change together. Fees never sync. A new shared or copied field needs a line in tests/test_links.py.
+- Checklist items (Settings.CheckItems) have one discipline and the project types they apply to (none = all). Kinds: Submittal and Closeout (project), Feasibility (proposal, then its project).
 - Accessibility: text in rem (never under 13px), contrast AA, every control labelled, real headings, keyboard works. Run axe on changed screens, light and dark.
 - Lists that grow start filtered to what needs work; only finished lists (FOLDSHUT in office.js) and Settings pages with several sections can fold. Never fold work to do.
 - Develop with Claude Code as commits on the repo.

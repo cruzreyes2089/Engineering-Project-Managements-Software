@@ -238,10 +238,13 @@ def register(app, x):
             for r in conn().execute(f"SELECT h.WeekStart,SUM(h.Hours) n FROM PlannedHours h JOIN Projects p ON p.ProjectID=h.ProjectID WHERE h.EmployeeID=? AND h.WeekStart BETWEEN ? AND ? AND {LIVE} GROUP BY h.WeekStart", (e["EmployeeID"], ws[0], ws[-1])):
                 if r["WeekStart"] in cells: cells[r["WeekStart"]]["planned"] = r["n"]
             last = (date.fromisoformat(ws[-1]) + timedelta(days=6)).isoformat()
+            closed = {r[0] for r in conn().execute("SELECT Day FROM ClosedDays WHERE Day BETWEEN ? AND ?", (ws[0], last))}
+            for h in map(date.fromisoformat, closed):
+                if h.weekday() < 5: cells[(h - timedelta(days=h.weekday())).isoformat()]["off"] += e["Cap"] / 5
             for o in conn().execute("SELECT StartDate,EndDate,HoursPerDay FROM TimeOff WHERE EmployeeID=? AND Status='Approved' AND StartDate<=? AND EndDate>=?", (e["EmployeeID"], last, ws[0])):
                 d, z = max(date.fromisoformat(o["StartDate"]), date.fromisoformat(ws[0])), min(date.fromisoformat(o["EndDate"]), date.fromisoformat(last))
                 while d <= z:
-                    if d.weekday() < 5: cells[(d - timedelta(days=d.weekday())).isoformat()]["off"] += o["HoursPerDay"] or 8
+                    if d.weekday() < 5 and d.isoformat() not in closed: cells[(d - timedelta(days=d.weekday())).isoformat()]["off"] += o["HoursPerDay"] or 8
                     d += timedelta(days=1)
             for c in cells.values(): c["free"] = max(0, round(e["Cap"] - c["off"], 2)); c["over"] = c["planned"] > c["free"]
             out.append({"EmployeeID": e["EmployeeID"], "Employee": f"{e['LastName']}, {e['FirstName']}", "First": e["FirstName"], "Week": e["Cap"], "cells": cells})

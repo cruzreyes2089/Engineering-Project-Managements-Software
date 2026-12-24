@@ -429,6 +429,12 @@ def register(app, x):
             for p in conn().execute(f"SELECT p.* FROM Projects p WHERE {live}", prm):
                 hit, why = x.project_agency(p)
                 if hit and not why: add(p, "Project", f"Restricted agency: {hit}. Write why this is allowed", None, True)
+        used, more = x.hours_sql
+        if {"Projects.Edit", "Reports.EmployeeTime"} & g.user["perms"]:
+            for p in conn().execute(f"SELECT p.ProjectID,p.ProjectNo,p.ProjectName,p.EstimatedHours+{more} est,{used} done FROM Projects p WHERE p.EstimatedHours>0 AND {live}", prm):
+                if p["done"] >= .8 * p["est"]: add(p, "Hours", f"{p['done']:g} of {p['est']:g} estimated hours used ({100 * p['done'] / p['est']:.0f}%)", None, p["done"] > p["est"])
+        for v in conn().execute(f"SELECT p.ProjectID,p.ProjectNo,p.ProjectName,v.VisitNo,v.EmployeeID,v.FollowUp,v.FollowUpDate FROM SiteVisits v JOIN Projects p ON p.ProjectID=v.ProjectID WHERE v.FollowUpDone=0 AND v.FollowUpDate<=? AND {live}", [soon, *prm]):
+            if v["EmployeeID"] in (None, g.user["emp"]) or "Projects.Edit" in g.user["perms"]: add(v, "Visit", f"Site visit {v['VisitNo']}: {v['FollowUp'][:80]}", v["FollowUpDate"], v["FollowUpDate"] < today)
         seen = set()
         for a in conn().execute(f"{AGQ} WHERE a.Cancelled=0 AND a.ReceivedDate IS NULL AND {live}", prm):
             if not a["SignedDate"]: add(a, "Consultant", f"{a['CompanyName']}: agreement not signed", None, False)

@@ -218,6 +218,27 @@ Only roles that see fees see the agreed fee. The project's Accounting window sho
 - **What you get:** General items, plus the items of the project's discipline, and only those that match its project type. Set both with **Edit** first. If you change them later, the checklist offers the items that are missing.
 - **Change the lists:** **Settings > Checklists > Feasibility and submittal checklists**. Each item has one discipline and a tick for each project type. From a project, **+ Add item** can also add it to the standard list. Projects that already started keep what they have.
 
+- **Closeout:** use it before you mark a project Completed. The app asks if items are still open.
+
+## Proposal letter from Word
+
+1. In your Word file type fields where the app must write, for example `[[CLIENT_NAME]]` or `[[TOTAL_FEE]]`. The old Access fields such as `[[CRC_CLIENT_NAME]]` work too.
+2. **Settings > Company > Word templates:** upload the file. You can keep several, for example one per service. **Fields you can use** lists them all.
+3. Open a proposal, **Proposal letter**, check the two dates, **Create Word letter**. The file goes to your Downloads folder.
+4. In Word, search for `<<`. Those are the parts the app cannot know, such as the scope. Finish the letter and save it as PDF.
+5. Upload the PDF in the proposal's **Documents**, type Proposal.
+
+Templates are stored in the database, so backups include them. Never put your own template in this public repository.
+
+## Lead source, estimated hours, site visits, lessons, renewals, closed days
+
+- **Lead source:** on each proposal. **Proposals > Where your work comes from** shows which sources bring jobs you win.
+- **Estimated hours:** enter them on the proposal. The project shows approved hours next to the estimate, and Home warns at 80%. Hours of approved scope changes are added to the estimate. For a new proposal the app shows what similar finished projects took.
+- **Site visits:** in a project. Write what you saw and what to follow up. **Word report** makes a report you can finish, sign and send. Keep the photos in the project's Site Pictures folder.
+- **Lessons learned:** under Projects, or inside a permit. Open a permit and you see the lessons from that agency. **Add to checklist** puts one on the submittal checklist. Use only your own projects, never an employer's internal information.
+- **Company renewals:** Settings > Company. Insurance, business license and filings, with a reminder on Home. Only administrators see it.
+- **Office closed days:** Settings > Payroll and leave. Shown on the Time page and taken out of the workload. It does not pay holiday hours, and a vacation request across a closed day still counts that day.
+
 ## One fact, one place
 
 - Project Name, address, discipline and type are the same fact on the proposal and on the project. Change either one and the other follows.

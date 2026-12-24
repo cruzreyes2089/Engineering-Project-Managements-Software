@@ -7,9 +7,9 @@ function previewBanner(){const o=document.querySelector('#pvb');if(o)o.remove();
  d.querySelector('#pvx').onclick=async()=>{try{await api('POST','/roles/preview',{role:null});d.remove();sessionStorage.setItem('tab','Staff');sessionStorage.setItem('st','roles');boot()}catch(e){}}}
 
 // ---------- forms: one field description builds the form and reads it back. [key, label, type, options] ----------
-const fldHtml=(p,f,v)=>{const [k,l,t,o]=f,x=v[k]??'';return `<label${t=='wide'?' style="flex:1 1 100%"':''}>${l}${t=='select'?`<select id=${p}${k}>${o.map(q=>{const [val,txt]=Array.isArray(q)?q:[q,q];return `<option value="${esc(val)}"${String(val)==String(x)?' selected':''}>${esc(txt)}</option>`}).join('')}</select>`:`<input id=${p}${k} type=${t=='date'?'date':'text'} value="${esc(x)}">`}</label>`};
+const fldHtml=(p,f,v)=>{const [k,l,t,o]=f,x=v[k]??'';return `<label${t=='wide'||t=='area'?' style="flex:1 1 100%"':''}>${l}${t=='select'?`<select id=${p}${k}>${o.map(q=>{const [val,txt]=Array.isArray(q)?q:[q,q];return `<option value="${esc(val)}"${String(val)==String(x)?' selected':''}>${esc(txt)}</option>`}).join('')}</select>`:t=='area'?`<textarea id=${p}${k} rows=5>${esc(x)}</textarea>`:`<input id=${p}${k} type=${t=='date'?'date':'text'} value="${esc(x)}">`}</label>`};
 function xForm(host,title,fields,vals,save,done){const h=$(host);h.innerHTML=`<div class=xform>${title?`<h3>${title}</h3>`:''}<div class=row>${fields.map(f=>fldHtml('x_',f,vals)).join('')}</div><button class=p id=x_ok>Save</button> <button class=s id=x_no>Cancel</button></div>`;
- h.scrollIntoView({block:'nearest'});const first=h.querySelector('input,select');if(first)first.focus();
+ h.scrollIntoView({block:'nearest'});const first=h.querySelector('input,select,textarea');if(first)first.focus();
  $('#x_no').onclick=()=>{h.innerHTML=''};$('#x_ok').onclick=async()=>{const o={};fields.forEach(f=>o[f[0]]=val('x_'+f[0]));const b=$('#x_ok');b.disabled=true;try{await save(o);note('Saved',1);done()}catch(e){b.disabled=false}}}
 
 // ---------- roles ----------
@@ -47,7 +47,7 @@ async function permitsPanel(id,no){const rows=await api('GET',`/projects/${id}/p
  ${rows.map(p=>`<div class=xform><h4>${esc([p.Agency,p.PermitType,p.PermitNo].filter(Boolean).join(' - '))} ${badge(p.StatusText)}</h4><p><small>${[p.ApprovedDate&&'Approved '+p.ApprovedDate,p.ExpiresDate&&'Expires '+p.ExpiresDate,p.Notes&&esc(p.Notes)].filter(Boolean).join('. ')}</small></p>
   ${p.rounds.length?`<table><tr><th>Round</th><th>Submitted</th><th>Answer expected</th><th>Comments received</th><th>Our response due</th><th>Agency days</th><th>Our days</th><th>Notes</th>${ed?'<th><span class=vh>Actions</span></th>':''}</tr>${p.rounds.map((r,i)=>`<tr><td>${r.RoundNo}</td><td>${r.SubmittedDate}</td><td>${r.ExpectedDate||''}</td><td>${r.CommentsDate||''}</td><td>${r.ResponseDue||''}</td><td>${r.AgencyDays??''}</td><td>${r.OurDays??''}</td><td>${esc(r.Notes)}</td>${ed?`<td><button class=s data-re=${r.RoundID}>Edit</button>${i==p.rounds.length-1?` <button class=s data-rx=${r.RoundID}>Remove</button>`:''}</td>`:''}</tr>`).join('')}</table>`:'<p>Not submitted yet.</p>'}
   ${ed?`<p>${!p.ApprovedDate&&!p.Withdrawn&&(!p.rounds.length||p.rounds[p.rounds.length-1].CommentsDate)?`<button class=p data-ra=${p.PermitID}>${p.rounds.length?'Resubmitted (round '+(p.rounds.length+1)+')':'Submitted (round 1)'}</button> `:''}<button class=s data-pe=${p.PermitID}>Edit permit</button>${p.rounds.length?'':` <button class=s data-px=${p.PermitID}>Delete</button>`}</p>`:''}</div>`).join('')||'<p>No permits yet.</p>'}
- ${ed?'<button class=s id=pnew>+ Add permit</button>':''}<div id=xf></div></div>`;
+ ${ed?'<button class=s id=pnew>+ Add permit</button>':''}<div id=xf></div><div id=plz></div></div>`;permitLessons(id,rows,re);
  const all=rows.flatMap(p=>p.rounds),q=s=>$('#fo').querySelectorAll(s);
  if($('#pnew'))$('#pnew').onclick=()=>xForm('#xf','New permit',F.filter(f=>!['ApprovedDate','ExpiresDate','Withdrawn'].includes(f[0])),{},o=>api('POST',`/projects/${id}/permits`,o),re);
  q('[data-pe]').forEach(b=>b.onclick=()=>xForm('#xf','Edit permit',F,rows.find(p=>p.PermitID==b.dataset.pe),o=>api('PUT','/permits/'+b.dataset.pe,o),re));
@@ -71,8 +71,8 @@ function frameTop(){const set=()=>{const b=[...document.querySelectorAll('.banne
 const toTop=()=>scrollTo(0,0);
 const facts=a=>`<dl class=facts>${a.filter(x=>x[1]).map(x=>`<div><dt>${x[0]}</dt><dd>${esc(x[1])}</dd></div>`).join('')}</dl>`;
 const projFee=r=>r.FeeType=='NTE'?`NTE $${Number(r.ContractAmount||0).toLocaleString()} - ${r.CapUsed??0}% used${r.CapUsed>=100?' - CAP REACHED':r.CapUsed>=80?' - near cap':''}`:r.FeeType=='T&M'?r.HourlyRate?`T&M $${r.HourlyRate}/hr`:"T&M, each person's rate":'$'+Number(r.ContractAmount||0).toLocaleString();
-const PROJGROUPS=[['Next step',['authorize']],['Files',['docs','folders','notes']],['Project work',['feas','checks','permits','log','qa','scope','tasks']],['People',['team','cons','parties']],['Manage',['pedit','pstatus','restrict','acct']]];
-const PROPGROUPS=[['Next step',['conflict','issue','accept','reject','follow']],['Before you price it',['feas']],['Files',['docs']],['Manage',['pedit','revise','reopen','close']]];
+const PROJGROUPS=[['Next step',['authorize']],['Files',['docs','folders','notes']],['Project work',['feas','checks','permits','log','visits','qa','scope','tasks','closeout']],['People',['team','cons','parties']],['Manage',['pedit','pstatus','restrict','acct']]];
+const PROPGROUPS=[['Next step',['conflict','issue','accept','reject','follow']],['Before you price it',['feas']],['Files',['letter','docs']],['Manage',['pedit','revise','reopen','close']]];
 function groupBtns(groups,main){const box=$('#po .pbtns');if(!box)return;const all=[...box.querySelectorAll('[data-a]')];box.className='bgroups';box.innerHTML='';
  const used=new Set(),add=(t,bs)=>{if(!bs.length)return;const d=document.createElement('div');d.className='bgroup';d.innerHTML=`<h3>${t}</h3><div class=pbtns></div>`;bs.forEach(b=>{used.add(b);d.lastChild.appendChild(b)});box.appendChild(d)};
  groups.forEach(([t,keys],i)=>{const bs=keys.flatMap(k=>all.filter(b=>b.dataset.a==k));if(t=='Next step'&&bs.length){const m=bs.find(b=>b.dataset.a==main)||bs.find(b=>['authorize','accept'].includes(b.dataset.a))||bs[0];m.className='p'}add(t,bs)});add('More',all.filter(b=>!used.has(b)))}
@@ -96,12 +96,13 @@ async function projConsultants(id,no){const d=await api('GET',`/projects/${id}/c
 
 // ---------- Home: one short list of what to do, then four numbers ----------
 let HOMEALL=false;
-async function home(){ME=await api('GET','/me');const [d,pr,dl]=await Promise.all([api('GET','/dashboard'),api('GET','/people/reminders',null,null,true).catch(()=>[]),can('Projects.View')?api('GET','/deadlines',null,null,true).catch(()=>[]):[]]);const cc=await clockCard();ME.__open=cc.includes('Clock out');
+async function home(){ME=await api('GET','/me');const [d,pr,dl]=await Promise.all([api('GET','/dashboard'),api('GET','/people/reminders',null,null,true).catch(()=>[]),can('Projects.View')?api('GET','/deadlines',null,null,true).catch(()=>[]):[]]);const rnw=can('Users.Admin')?(await api('GET','/renewals',null,null,true).catch(()=>({rows:[]}))).rows.filter(r=>r.Due):[];const cc=await clockCard();ME.__open=cc.includes('Clock out');
  const sd=v=>new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}),n=(c,one,many)=>c+' '+(c==1?one:many||one+'s'),L=[];
  const add=(lvl,t,sub,btn,tab,k,v)=>L.push({lvl,t,sub,btn,tab,k,v});const f=d.financeToExport;
  if(d.backupWarning)add(2,'Backups need attention',d.backupWarning,'Open','Settings','sg','Accounting and backups');
  if(d.finalPayDue&&d.finalPayDue.length)add(2,'Final pay is due',d.finalPayDue.join('; '),'Open','Reports','rt','rlp');
  if(d.myTimesheetMissing)add(2,'Submit your hours','Week of '+sd(d.myTimesheetMissing.week),'Open','Time');
+ rnw.forEach(r=>add(r.DaysLeft<0?2:1,`${r.Name} ${r.DaysLeft<0?'expired':'expires'} ${sd(r.ExpiresDate)}`,r.Provider||'Company renewal','Open','Settings','sg','Company'));
  dl.forEach(x=>L.push({lvl:x.Overdue?2:1,t:x.What,sub:x.ProjectNo+' '+(x.ProjectName||'')+(x.Date?(/expired$/.test(x.What)?', on ':/expires soon$/.test(x.What)?', on ':x.Overdue?', was due ':', due ')+sd(x.Date):''),btn:'Open',dgo:`${x.ProjectID}|${x.ProjectNo}|${x.Kind}`}));
  pr.forEach(x=>L.push({lvl:x.Overdue?2:1,t:x.What,sub:x.Sub.replace(/\d{4}-\d\d-\d\d/g,sd),btn:'Open',ppl:x}));
  (d.myTasks||[]).forEach(x=>L.push({lvl:x.DueDate&&x.DueDate<ME.businessDate?2:1,t:x.TaskName,sub:(x.ProjectNo||'')+(x.DueDate?', due '+sd(x.DueDate):''),btn:'Done',task:x.TaskID}));
@@ -127,5 +128,5 @@ async function home(){ME=await api('GET','/me');const [d,pr,dl]=await Promise.al
   if(x.task){try{await api('POST','/tasks/'+x.task+'/complete');note('Task completed',1);home()}catch(e){}return}
   if(x.prop){keepOpen('proposals',x.prop);return shell('Proposals')}
   if(x.ppl){const plan=x.ppl.Kind=='Plan',h=plan?'#fo':'#ep';sessionStorage.setItem(plan?'pt':'st',plan?'plan':'people');shell(plan?'Projects':'Staff');for(let i=0;i<80&&!$(h);i++)await new Promise(z=>setTimeout(z,50));return plan?planPanel(x.ppl.EmployeeID):hrPanel(x.ppl.EmployeeID)}
-  if(x.dgo){const [id,no,k]=x.dgo.split('|');sessionStorage.setItem('pt','list');keepOpen('projects',id);shell('Projects');for(let i=0;i<60&&!$('#po .detail');i++)await new Promise(z=>setTimeout(z,50));if(k=='Project')return;return k=='Permit'?permitsPanel(id,no):k=='Consultant'?projConsultants(id,no):logPanel(id,no)}
+  if(x.dgo){const [id,no,k]=x.dgo.split('|');sessionStorage.setItem('pt','list');keepOpen('projects',id);shell('Projects');for(let i=0;i<60&&!$('#po .detail');i++)await new Promise(z=>setTimeout(z,50));if(k=='Project'||k=='Hours')return;if(k=='Visit')return visitsPanel(id,no);return k=='Permit'?permitsPanel(id,no):k=='Consultant'?projConsultants(id,no):logPanel(id,no)}
   if(x.k)sessionStorage.setItem(x.k,x.v);shell(x.tab)})}

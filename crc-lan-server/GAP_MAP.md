@@ -120,3 +120,8 @@ Reading Access forms and VBA code. The `.accdb` front-end is a binary file that 
 - Checklists by discipline and project type, with an item editor. Feasibility checklist on proposals.
 - Filters: consultants (Active first), expenses (Pending review first). Sections that fold.
 - Accessibility: larger text, headings, keyboard, screen reader labels. Checked with axe (WCAG 2.2 AA) on every screen. An automatic check does not replace a test by a person who uses a screen reader.
+
+## Sixth build, December 24, 2026
+- Proposal letter from the owner's Word template, lead source, estimated hours against approved hours, closeout checklist, site visits with a Word report, lessons from plan check, company renewals, office closed days.
+- Standard task lists: on hold until the first hire (they repeat the checklists while one person does everything).
+- Decided not to build: a log of every plan check comment (the letter is in Documents), photos in the database (backups would grow), paid holiday hours (needs a written policy first).
