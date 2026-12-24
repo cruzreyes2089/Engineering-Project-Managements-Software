@@ -1,4 +1,4 @@
-# Contributing to CRC Practice Manager
+# Contributing to Plumbline
 
 - Open an issue describing the problem and acceptance criteria before significant changes.
 - Fork, create a focused branch, and submit a pull request to main.

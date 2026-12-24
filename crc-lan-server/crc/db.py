@@ -13,8 +13,8 @@ NO_AUTO_PK = {"InvoiceSequences", "ProjectDocumentStorageMeta", "CRCBackendInfo"
 EXTRA_COLUMNS = {
     "Proposals": ["ConflictAnswers TEXT", "ConflictCleared INTEGER", "ConflictNote TEXT", "ConflictBy TEXT", "ConflictAt TEXT",
                   "SignedAgreementAttached INTEGER DEFAULT 0", "CreatedBy INTEGER", "CreatedAt TEXT",
-                  "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL"],
-    "Projects": ["CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
+                  "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Discipline TEXT"],
+    "Projects": ["Discipline TEXT", "CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
                  "WorkAuthorizedAt TEXT", "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'"],
     "Contacts": ["Firm TEXT", "Role TEXT"],
     "TimeEntries": ["RowVersion INTEGER DEFAULT 1", "CreatedByUserID INTEGER", "ExportBatchID INTEGER"],
@@ -28,6 +28,11 @@ SERVER_DDL = """
 CREATE TABLE IF NOT EXISTS TimeCards(EmployeeID INTEGER NOT NULL, WorkDate TEXT NOT NULL, StartTime TEXT NOT NULL, EndTime TEXT NOT NULL, LunchMin INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(EmployeeID, WorkDate));
 CREATE TABLE IF NOT EXISTS LeavePayouts(PayoutID INTEGER PRIMARY KEY AUTOINCREMENT, EmployeeID INTEGER NOT NULL, Year INTEGER NOT NULL, LeaveType TEXT NOT NULL, Hours REAL NOT NULL, PaidDate TEXT NOT NULL, RecordedBy INTEGER);
 CREATE TABLE IF NOT EXISTS ExportBatches(BatchID INTEGER PRIMARY KEY AUTOINCREMENT, Kind TEXT NOT NULL, CreatedAt TEXT NOT NULL, CreatedBy TEXT, PeriodStart TEXT, PeriodEnd TEXT, Details TEXT);
+CREATE TABLE IF NOT EXISTS SessionViews(TokenHash TEXT PRIMARY KEY, ViewRole TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS Permits(PermitID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Agency TEXT NOT NULL, PermitType TEXT, PermitNo TEXT, ApprovedDate TEXT, ExpiresDate TEXT, Withdrawn INTEGER NOT NULL DEFAULT 0, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT);
+CREATE TABLE IF NOT EXISTS PlanCheckRounds(RoundID INTEGER PRIMARY KEY AUTOINCREMENT, PermitID INTEGER NOT NULL, RoundNo INTEGER NOT NULL, SubmittedDate TEXT NOT NULL, ExpectedDate TEXT, CommentsDate TEXT, ResponseDue TEXT, Notes TEXT, UNIQUE(PermitID,RoundNo));
+CREATE TABLE IF NOT EXISTS ProjectLog(LogID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Kind TEXT NOT NULL, Seq INTEGER NOT NULL, LogNo TEXT NOT NULL, RefNo TEXT, Title TEXT NOT NULL, FromParty TEXT, ReceivedDate TEXT NOT NULL,
+  DueDate TEXT, AssignedEmployeeID INTEGER, AnsweredDate TEXT, Result TEXT, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT, UNIQUE(ProjectID,Kind,Seq));
 CREATE TABLE IF NOT EXISTS PayrollReported(BatchID INTEGER NOT NULL, EmployeeID INTEGER NOT NULL, WorkDate TEXT NOT NULL, Kind TEXT NOT NULL, Hours REAL NOT NULL, Late INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(BatchID,EmployeeID,WorkDate,Kind));
 CREATE TABLE IF NOT EXISTS Company(Id INTEGER PRIMARY KEY CHECK(Id=1), CompanyUid TEXT NOT NULL, Name TEXT NOT NULL,
   TimeZone TEXT NOT NULL DEFAULT 'America/Los_Angeles', SchemaVersion INTEGER NOT NULL, CreatedAt TEXT NOT NULL);
@@ -133,6 +138,17 @@ def upgrade(c):
     c.execute("INSERT INTO Permissions(PermissionCode,Area,ActionName,Description,PermissionGroup) SELECT 'Expenses.Approve','Expenses','Approve','Approve (review) expenses and mileage and reopen them before export','Employee / Self-Service' WHERE NOT EXISTS(SELECT 1 FROM Permissions WHERE PermissionCode='Expenses.Approve')")
     for rn in ("Administrator", "Management / Principal", "Financial / Accounting"):
         for code in ("Expenses.Approve", "Expenses.View"):
+            c.execute("""INSERT INTO RolePermissions(RoleID,PermissionID,Allowed) SELECT r.RoleID,p.PermissionID,1 FROM Roles r,Permissions p WHERE r.RoleName=? AND p.PermissionCode=?
+                         AND NOT EXISTS(SELECT 1 FROM RolePermissions x WHERE x.RoleID=r.RoleID AND x.PermissionID=p.PermissionID)""", (rn, code))
+    c.execute("INSERT INTO Permissions(PermissionCode,Area,ActionName,Description,PermissionGroup) SELECT 'Permits.Edit','Permits','Edit','Update permits, plan check rounds, RFIs and submittals','Projects' WHERE NOT EXISTS(SELECT 1 FROM Permissions WHERE PermissionCode='Permits.Edit')")
+    fix = {"Permits.Edit": ("Administrator", "Management / Principal", "Project Manager", "Engineer", "Administrative"),
+           "TimeEntries.View": ("Administrative", "HR", "Financial / Accounting"), "TimeEntries.Edit": ("Administrative", "HR", "Financial / Accounting"),        # everyone who works must be able to report hours
+           "Expenses.View": ("HR",), "Expenses.Edit": ("HR", "Financial / Accounting"),
+           "Reports.EmployeeTime": ("Financial / Accounting",), "Expenses.Admin": ("Financial / Accounting",),                                                   # the bookkeeper runs the finance export
+           "Projects.Admin": ("Management / Principal",)}                                                                                                     # a principal can authorize work
+    for code, names in fix.items():
+        for rn in names:
+            c.execute("UPDATE RolePermissions SET Allowed=1 WHERE RoleID=(SELECT RoleID FROM Roles WHERE RoleName=?) AND PermissionID=(SELECT PermissionID FROM Permissions WHERE PermissionCode=?) AND Allowed=0", (rn, code))
             c.execute("""INSERT INTO RolePermissions(RoleID,PermissionID,Allowed) SELECT r.RoleID,p.PermissionID,1 FROM Roles r,Permissions p WHERE r.RoleName=? AND p.PermissionCode=?
                          AND NOT EXISTS(SELECT 1 FROM RolePermissions x WHERE x.RoleID=r.RoleID AND x.PermissionID=p.PermissionID)""", (rn, code))
     # exports made before PayrollReported existed: rebuild what each payroll file held (approved at or before the export). Runs once per batch.

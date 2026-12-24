@@ -8,6 +8,13 @@ from . import db as dbm
 from . import backups
 from .overtime import split_week
 from . import folders as fl
+from . import extras, APP_NAME
+
+def _version():
+    h = hashlib.sha256()                                                                 # changes whenever a screen file changes
+    for f in sorted((Path(__file__).parent / "static").glob("*")): h.update(f.read_bytes())
+    return h.hexdigest()[:10]
+VERSION = _version()
 
 class ApiError(Exception):
     def __init__(self, status, msg, **extra): self.status, self.msg, self.extra = status, msg, extra
@@ -64,7 +71,7 @@ def create_app(data_dir, today=None):
         h = request.headers.get("Authorization", "")
         if not h.startswith("Bearer "): raise ApiError(401, "Sign in required.")
         th = hashlib.sha256(h[7:].encode()).hexdigest()
-        r = conn().execute("""SELECT s.ExpiresAt,s.LastSeenAt, u.UserID,u.UserName,u.Role,u.IsActive,u.EmployeeID,u.ForcePasswordChange
+        r = conn().execute("""SELECT s.ExpiresAt,s.LastSeenAt, u.UserID,u.UserName,u.Role,u.IsActive,u.EmployeeID,u.ForcePasswordChange,(SELECT v.ViewRole FROM SessionViews v WHERE v.TokenHash=s.TokenHash) ViewRole
           FROM Sessions s JOIN Users u ON u.UserID=s.UserID WHERE s.TokenHash=?""", (th,)).fetchone()
         now = utcnow(); idle_limit = (datetime.now(timezone.utc) - timedelta(minutes=IDLE_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
         if not r or r["ExpiresAt"] < now or not r["IsActive"] or (r["LastSeenAt"] and r["LastSeenAt"] < idle_limit):
@@ -73,7 +80,9 @@ def create_app(data_dir, today=None):
         if not r["LastSeenAt"] or r["LastSeenAt"] < (datetime.now(timezone.utc) - timedelta(seconds=60)).strftime("%Y-%m-%d %H:%M:%S"):
             conn().execute("UPDATE Sessions SET LastSeenAt=? WHERE TokenHash=?", (now, th))
         if require_changed and r["ForcePasswordChange"]: raise ApiError(403, "Password change required.")
-        return {"id": r["UserID"], "name": r["UserName"], "role": r["Role"], "emp": r["EmployeeID"], "perms": perms_for(r["Role"])}
+        view = r["ViewRole"] if r["Role"] == "Administrator" else None                   # an administrator trying out a role: that role's rights, and nothing can be saved
+        if view and request.method != "GET" and request.path not in ("/api/roles/preview", "/api/logout"): raise ApiError(409, f"You are only viewing the app as '{view}'. Nothing is saved. Stop the preview first.")
+        return {"id": r["UserID"], "name": r["UserName"], "role": view or r["Role"], "realRole": r["Role"], "view": view, "session": th, "emp": r["EmployeeID"], "perms": perms_for(view or r["Role"])}
 
     def need(*codes, any_=False):
         def deco(f):
@@ -139,7 +148,8 @@ def create_app(data_dir, today=None):
             try: on = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='ForceHSTS'").fetchone()
             except Exception: on = None
             r.headers["Strict-Transport-Security"] = "max-age=31536000" if (on and on[0] == "1") else "max-age=0"   # max-age=0 also makes browsers forget an earlier HSTS
-        if request.path.startswith("/api/"): r.headers["Cache-Control"] = "no-store"
+        if request.path.startswith("/api/") or request.path == "/": r.headers["Cache-Control"] = "no-store"
+        r.headers["X-App-Version"] = VERSION                                             # an open page that belongs to an older version offers to reload
         return r
 
     @app.errorhandler(ApiError)
@@ -167,10 +177,13 @@ def create_app(data_dir, today=None):
     def rowd(r): return dict(r) if r else None
 
     # ---------- info / login ----------
+    def app_name():
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='AppName'").fetchone(); return r[0] if r else APP_NAME
+
     @app.get("/api/info")
     def info():
         r = conn().execute("SELECT CompanyUid,Name,SchemaVersion FROM Company").fetchone()
-        return jsonify(initialized=bool(r), company=rowd(r), protocol=1)
+        return jsonify(initialized=bool(r), company=rowd(r), appName=app_name(), version=VERSION, protocol=1)
 
     @app.post("/api/login")
     def login():
@@ -217,7 +230,7 @@ def create_app(data_dir, today=None):
 
     @app.get("/api/me")
     def me():
-        u = current(); return jsonify(user=u["name"], role=u["role"], employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
+        u = current(); return jsonify(user=u["name"], role=u["role"], roleLabel=extras.LABELS.get(u["role"], u["role"]), preview=u["view"], appName=app_name(), disciplines=extras.DISCIPLINES, employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
                                       businessDate=business_today().isoformat(), company=company()["Name"],
                        clockUsers=conn().execute("SELECT COUNT(*) FROM Employees WHERE Status='Active' AND TimeMethod='Clock'").fetchone()[0])
 
@@ -409,6 +422,11 @@ def create_app(data_dir, today=None):
             LEFT JOIN Clients c ON c.ClientID=p.ClientID ORDER BY p.ProposalID DESC""").fetchall()
         return jsonify([dict(r) for r in rows])
 
+    def discipline(d):
+        v = d.get("Discipline") or None
+        if v and v not in extras.DISCIPLINES: raise ApiError(400, "Choose the discipline from the list.")
+        return v
+
     @app.post("/api/proposals")
     @need("Proposals.Edit")
     def proposal_create():
@@ -427,9 +445,9 @@ def create_app(data_dir, today=None):
             if cl_["Status"] == "Inactive": raise ApiError(409, "This client is inactive. Reactivate it on the Clients tab first.")
             today = business_today(); no = allocate_number(today.year, "proposal")
             cur = conn().execute("""INSERT INTO Proposals(ProposalNo,ClientID,ProposalDate,Fee,Status,Notes,ProjectSummary,ProjectLocationText,
-               PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate,Discipline) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                (no, d["ClientID"], today.isoformat(), fee, "Draft", d.get("Notes"), d["ProjectSummary"], d["ProjectLocationText"],
-                d.get("PropertyOwnerName"), d.get("DesignCompanyName"), g.user["id"], utcnow(), ft, rate if ft in ("T&M", "NTE") else None))
+                d.get("PropertyOwnerName"), d.get("DesignCompanyName"), g.user["id"], utcnow(), ft, rate if ft in ("T&M", "NTE") else None, discipline(d)))
             conn().execute("INSERT INTO ProposalStatusAudit(ProposalID,ChangedAt,IsAutomatic,NewStatus,ChangedBy,Reason) VALUES(?,?,?,?,?,?)",
                            (cur.lastrowid, utcnow(), 0, "Draft", g.user["name"], "Created"))
             conn().execute("INSERT INTO EngagementFolders VALUES(?,?,?,?,?,?)", (no, None, None, "Pending", None, utcnow()))
@@ -590,9 +608,9 @@ def create_app(data_dir, today=None):
             if p["Status"] not in ("Issued", "Draft"): raise ApiError(409, f"Cannot accept a {p['Status']} proposal.")
             # proposals numbered before separate numbering (no "P") keep their number; new ones get the next project number
             pno = p["ProposalNo"] if not p["ProposalNo"].startswith("P") else allocate_number(business_today().year)
-            cur = conn().execute("""INSERT INTO Projects(ProjectNo,ClientID,ProjectName,ProjectAddress,Status,ContractAmount,ScopeNotes,CreatedAt,ProposalID,FeeType,HourlyRate,BillingMethod)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (pno, p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
-               "Pending Authorization", p["Fee"], p["Scope"], utcnow(), pid, p["FeeType"], p["HourlyRate"], p["FeeType"]))
+            cur = conn().execute("""INSERT INTO Projects(ProjectNo,ClientID,ProjectName,ProjectAddress,Status,ContractAmount,ScopeNotes,CreatedAt,ProposalID,FeeType,HourlyRate,BillingMethod,Discipline)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""", (pno, p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
+               "Pending Authorization", p["Fee"], p["Scope"], utcnow(), pid, p["FeeType"], p["HourlyRate"], p["FeeType"], p["Discipline"]))
             pj = cur.lastrowid
             conn().execute("UPDATE Proposals SET ProjectID=? WHERE ProposalID=?", (pj, pid))
             transition(pid, ["Issued", "Draft"], "Accepted", {"AcceptedDate": utcnow()[:10], "AcceptedBy": g.user["name"], "AcceptanceNote": d.get("note")})
@@ -637,7 +655,7 @@ def create_app(data_dir, today=None):
     def projects():
         u = g.user
         base = """SELECT p.ProjectID,p.ProjectNo,p.ProjectName,p.ProjectAddress,p.Status,p.ClientID,p.FolderStatus,p.WorkAuthorized,
-                  p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,(SELECT pr.ProposalNo FROM Proposals pr WHERE pr.ProposalID=p.ProposalID) ProposalNo,
+                  p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,p.Discipline,(SELECT pr.ProposalNo FROM Proposals pr WHERE pr.ProposalID=p.ProposalID) ProposalNo,
                   (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
                   (SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact,
                   CASE WHEN p.FeeType='NTE' AND p.ContractAmount>0 THEN ROUND(100.0*(SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,(SELECT e.BillableRate FROM Employees e WHERE e.EmployeeID=t.EmployeeID),(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t
@@ -682,8 +700,10 @@ def create_app(data_dir, today=None):
 
     # ---------- employees / users ----------
     @app.get("/api/employees")
-    @need("Employees.View", "Users.View", any_=True)
+    @need("Employees.View", "Users.View", "Projects.Edit", any_=True)
     def employees():
+        if not {"Employees.View", "Users.View"} & g.user["perms"]:                       # someone who builds project teams needs names, not personal details
+            return jsonify([dict(r) for r in conn().execute("SELECT EmployeeID,EmployeeNo,FirstName,LastName,JobTitle,Status FROM Employees ORDER BY LastName")])
         cols = "EmployeeID,EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,Status,LicenseType,LicenseNo,LicenseExpiration,TimeMethod,Exempt,SelfApprove"
         if "Employees.Admin" in g.user["perms"]: cols += ",HireDate,BillableRate,CostRate,VacationHoursYear,SickHoursYear"
         return jsonify([dict(r) for r in conn().execute(f"SELECT {cols} FROM Employees ORDER BY LastName")])
@@ -1330,14 +1350,14 @@ def create_app(data_dir, today=None):
     @need("Users.Admin")
     def mgr_test():
         u, k = mgr_cfg()
-        if not u or not k: raise ApiError(400, "Save the Manager address and token first.")
+        if not u or not k: raise ApiError(400, "Save the Manager.io address and token first.")
         try: rows = mgr.fetch_all(u, k, "/sales-invoices", "salesInvoices", mgr.FIELDS, page=5, limit=5)
         except mgr.ManagerError as e: raise ApiError(502, str(e))
         return jsonify(ok=True, sampleInvoices=len(rows), projectFieldSeen=any("project" in r for r in rows))
 
     def mgr_data():
         u, k = mgr_cfg()
-        if not u or not k: raise ApiError(409, "Manager is not connected. An administrator can set it up under Staff.")
+        if not u or not k: raise ApiError(409, "Manager.io is not connected. An administrator can set it up in Settings > Accounting and backups.")
         try: return mgr.invoices(u, k)
         except mgr.ManagerError as e: raise ApiError(502, str(e))
 
@@ -1386,6 +1406,9 @@ def create_app(data_dir, today=None):
         d = body()
         with Tx():
             p = visible_project(pj); sets, vals = [], []
+            if "Projects.Admin" not in g.user["perms"] and "ProjectPlanning.Financial" not in g.user["perms"]:
+                for k in ("FeeType", "ContractAmount", "HourlyRate"): d.pop(k, None)     # someone who cannot see the fee must not overwrite it
+            if "Discipline" in d: sets.append("Discipline=?"); vals.append(discipline(d))
             for k in ("ProjectName", "ProjectAddress", "ScopeNotes"):
                 if k in d: sets.append(f"{k}=?"); vals.append((d[k] or "").strip() or None)
             if "FeeType" in d:
@@ -1434,6 +1457,7 @@ def create_app(data_dir, today=None):
                     v = (d[k] or "").strip() or None
                     if k in ("ProjectSummary", "ProjectLocationText") and not v: raise ApiError(400, f"{k} is required.")
                     sets.append(f"{k}=?"); vals.append(v)
+            if "Discipline" in d: sets.append("Discipline=?"); vals.append(discipline(d))
             ft = d.get("FeeType", p["FeeType"])
             if ft not in FEE_TYPES: raise ApiError(400, "FeeType must be Fixed, T&M or NTE.")
             try:
@@ -2160,7 +2184,7 @@ def create_app(data_dir, today=None):
         mu, mk = mgr_cfg(); lk, lk_bad = {"customers": {}, "accounts": {}, "projects": {}}, []
         if mu and mk:                                                                    # read Manager before the transaction: a slow Manager must not block other users
             try: lk, lk_bad = mgr.lookup(mu, mk, ttl=0)
-            except Exception: lk_bad = ["Manager could not be read"]
+            except Exception: lk_bad = ["Manager.io could not be read"]
         with Tx():
             st = finance_status(day)
             if st["periodOpen"] and not force: raise ApiError(409, "This pay period has not ended yet. Export it after the last day, or tick the override.")
@@ -2246,15 +2270,15 @@ def create_app(data_dir, today=None):
             if not d.get("allowMissing"):                                                # raising here rolls everything back: no hours are marked exported
                 probs = overcap + [f"no billing rate: {x}" for x in unrated]
                 if mu and mk and inv_rows:
-                    probs += [f"not read from Manager: {x}" for x in lk_bad if not x.startswith("accounts")] + [f"not found in Manager: {x}" for x in sorted(unmatched)]
+                    probs += [f"not read from Manager.io: {x}" for x in lk_bad if not x.startswith("accounts")] + [f"not found in Manager.io: {x}" for x in sorted(unmatched)]
                 if probs: raise ApiError(409, "Nothing was exported. Check first: " + "; ".join(probs) + ".", missing=probs)
             hdr = ["IssueDate", "DueDate", "DueDateDate", "Reference", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
             inv_csv = csv_bytes(hdr, [r + [""] * (len(hdr) - len(r)) for r in inv_rows])
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
-            readme = (f"CRC finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
+            readme = (f"{app_name()} finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
                       f"payroll-hours.csv: {len(pd['rows'])} employees (hours report only, not payroll)\r\n" + (f"payroll-late-hours.csv: PAY THESE TOO. {len(late)} row(s) approved or corrected after their pay period was exported; they are not in payroll-hours.csv and will not be repeated in a later export\r\n" if late else "") + f"manager-draft-invoices.csv: {len(inv_rows)} draft invoices (T&M/NTE labor, plus billable expenses of any project at cost, one line each) in Manager's Batch Create column names, one line per person at their own rate (or one line if the project has a flat rate; {norate} line(s) have no rate and say NO RATE SET). Fixed-fee projects are billed by finance by milestone. If there are 0 draft invoices, either no billable T&M/NTE time was approved and not yet exported, or it was exported in an earlier batch. Reference is automatic (project no + batch). Manager's Batch Create needs Manager's internal keys for Customer, Account and Project; this app looks them up by name through the Manager link. "+("NOT FOUND IN MANAGER (those cells keep the plain name and will import blank): "+", ".join(sorted(unmatched))+". Make the names identical in Manager and CRC, or fix them in Manager. " if unmatched else "All names were found in Manager. ")+f"Test with one row first.\r\nproject-hours.csv: {len(te)} approved time entries by project with rates and amounts, to support invoices (each is now marked exported)\r\nexpenses-and-mileage.csv: {len(ex)} reviewed expenses, ${total:.2f}; each is now marked exported and will not appear again\r\n"
-                      + "".join(f"WARNING: {x}. Reduce the invoice in Manager or agree the extra with the client.\r\n" for x in overcap)
+                      + "".join(f"WARNING: {x}. Reduce the invoice in Manager.io or agree the extra with the client.\r\n" for x in overcap)
                       + ("Override used: some payroll rows were not final (see Flags column).\r\n" if force and st["payrollBlockers"] else "")).encode()
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -2278,9 +2302,9 @@ def create_app(data_dir, today=None):
         u, k = mgr_cfg()
         if u and k:
             try: inv = mgr.invoices(u, k, ttl=0)
-            except mgr.ManagerError as e: raise ApiError(502, f"Could not check Manager for invoices from this export, so nothing was undone. {e}")
+            except mgr.ManagerError as e: raise ApiError(502, f"Could not check Manager.io for invoices from this export, so nothing was undone. {e}")
             refs = sorted({str(i.get("reference")).strip() for i in inv if str(i.get("reference") or "").strip().upper().endswith(f"-B{bid}")})
-            if refs: raise ApiError(409, "Manager still has invoices from this export: " + ", ".join(refs) + ". Delete them in Manager first, or the hours would be billed twice.")
+            if refs: raise ApiError(409, "Manager.io still has invoices from this export: " + ", ".join(refs) + ". Delete them in Manager.io first, or the hours would be billed twice.")
         with Tx():
             b = conn().execute("SELECT UndoneAt FROM ExportBatches WHERE BatchID=? AND Kind='finance'", (bid,)).fetchone()
             if not b: raise ApiError(404, "Not found.")
@@ -2304,14 +2328,14 @@ def create_app(data_dir, today=None):
     @app.get("/api/finance/manager-setup")
     @need("Expenses.Admin", "Reports.EmployeeTime")
     def manager_setup():
-        """Clients and projects that are not in Manager yet, as Manager Batch Create files. Import these BEFORE exporting invoices."""
+        """Clients and projects that are not in Manager.io yet, as Manager.io Batch Create files. Import these BEFORE exporting invoices."""
         import io, zipfile
         u, k = mgr_cfg()
-        if not u or not k: raise ApiError(409, "Manager is not connected (Staff > Manager link).")
+        if not u or not k: raise ApiError(409, "Manager.io is not connected (Settings > Accounting and backups).")
         try: lk, bad = mgr.lookup(u, k, ttl=0)
         except mgr.ManagerError as e: raise ApiError(502, str(e))
         bad = [b for b in bad if not b.startswith("accounts")]                           # accounts are not needed for the setup files
-        if bad: raise ApiError(502, "Could not read Manager: " + "; ".join(bad))
+        if bad: raise ApiError(502, "Could not read Manager.io: " + "; ".join(bad))
         # what a draft invoice can name: open T&M/NTE projects, and any project with a billable expense waiting for export
         want = """((p.FeeType IN ('T&M','NTE') AND p.Status NOT IN ('Cancelled'))
                    OR EXISTS(SELECT 1 FROM Expenses x WHERE x.ProjectID=p.ProjectID AND x.Billable=1 AND x.FinancialReviewed=1 AND x.ExportBatchID IS NULL))"""
@@ -2326,9 +2350,9 @@ def create_app(data_dir, today=None):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("manager-new-customers.csv", cc); z.writestr("manager-new-projects.csv", pc)
-            z.writestr("README.txt", (f"{len(newc)} customer(s) and {len(newp)} project(s) are not in Manager yet.\r\n1. Manager > Customers > Batch Operations > Batch Create: paste manager-new-customers.csv.\r\n2. Manager > Projects > Batch Create: paste manager-new-projects.csv.\r\n3. Then run the finance export. Invoices find customers and projects by name.\r\nIf Manager's Batch Create says a column is unknown, delete that column.\r\n").encode())
+            z.writestr("README.txt", (f"{len(newc)} customer(s) and {len(newp)} project(s) are not in Manager.io yet.\r\n1. Manager.io > Customers > Batch Operations > Batch Create: paste manager-new-customers.csv.\r\n2. Manager.io > Projects > Batch Create: paste manager-new-projects.csv.\r\n3. Then run the finance export. Invoices find customers and projects by name.\r\nIf Manager's Batch Create says a column is unknown, delete that column.\r\n").encode())
         r = app.response_class(buf.getvalue(), mimetype="application/zip"); r.headers["X-New-Customers"] = str(len(newc)); r.headers["X-New-Projects"] = str(len(newp))
-        r.headers["Content-Disposition"] = "attachment; filename=crc-manager-setup.zip"; return r
+        r.headers["Content-Disposition"] = "attachment; filename=new-clients-and-projects-for-manager-io.zip"; return r
 
     @app.get("/api/settings/finance-export")
     @need("Users.Admin")
@@ -2451,7 +2475,7 @@ def create_app(data_dir, today=None):
     @need("Reports.ProjectSummary")
     def rpt_proj():
         u = g.user; fin = "Reports.ProjectFinancial" in u["perms"]; cond, prm = project_visibility_cond(u)
-        rows = conn().execute(f"""SELECT p.ProjectNo,p.ProjectName,p.Status,p.FeeType,p.ContractAmount,p.HourlyRate,
+        rows = conn().execute(f"""SELECT p.ProjectNo,p.ProjectName,p.Discipline,p.Status,p.FeeType,p.ContractAmount,p.HourlyRate,
           (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
           COALESCE((SELECT SUM(Hours) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) ApprovedHours,
           COALESCE((SELECT SUM(t.Hours*COALESCE(e.CostRate,0)) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) LaborCost,
@@ -2487,7 +2511,7 @@ def create_app(data_dir, today=None):
     def bk_cfg():
         d = body(); data = app.config["DATA_DIR"]
         folder = (d.get("dir") or "").strip(); folder2 = (d.get("dir2") or "").strip()
-        if not folder or not Path(folder).is_absolute(): raise ApiError(400, "Give the full backup folder path, for example D:\\CRC-Backups.")
+        if not folder or not Path(folder).is_absolute(): raise ApiError(400, "Give the full backup folder path, for example D:\\Backups.")
         try: keep = int(d.get("keep") or 14); hour = int(d.get("hour") if d.get("hour") not in (None, "") else 2)
         except (TypeError, ValueError): raise ApiError(400, "Keep and hour must be numbers.")
         if not 1 <= keep <= 90 or not 0 <= hour <= 23: raise ApiError(400, "Keep 1-90 backups; hour 0-23.")
@@ -2995,6 +3019,11 @@ def create_app(data_dir, today=None):
         if request.path.startswith("/api/") and request.path != "/api/info" and request.method == "POST": ensure_current_year_roots()
 
     @app.get("/")
-    def index(): return send_from_directory(app.static_folder, "index.html")
+    def index():
+        import html
+        t = (Path(app.static_folder) / "index.html").read_text(encoding="utf-8"); return t.replace("{v}", VERSION).replace("{name}", html.escape(app_name()))
+
+    from types import SimpleNamespace
+    extras.register(app, SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond))
 
     return app

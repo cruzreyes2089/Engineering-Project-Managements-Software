@@ -29,11 +29,11 @@ def status(c, data):
 def stale(c, data, days=2):
     """Text for the Home warning, or '' when backups are healthy."""
     s = status(c, data)
-    if not s["dir"] or not s["hasPassphrase"]: return "Automatic backups are not set up. Staff > Backups."
-    if not s["lastOK"]: return "No backup has completed yet. Staff > Backups."
+    if not s["dir"] or not s["hasPassphrase"]: return "Automatic backups are not set up. Settings > Accounting and backups."
+    if not s["lastOK"]: return "No backup has completed yet. Settings > Accounting and backups."
     try: age = (datetime.now() - datetime.strptime(s["lastOK"], "%Y-%m-%d %H:%M")).days
     except ValueError: return ""
-    return f"Last good backup was {age} days ago. Staff > Backups." if age >= days else ""
+    return f"Last good backup was {age} days ago. Settings > Accounting and backups." if age >= days else ""
 
 def run_backup(data):
     """One full encrypted backup now. Returns the file name. Raises on failure (and records it)."""
@@ -58,7 +58,7 @@ def run_backup(data):
                 targets = [t.rstrip("\\/").lower() for t in (s["dir"], s["dir2"]) if t]
                 if any(bad.lower().rstrip("\\/").startswith(t) for t in targets):
                     msg = (f"Windows denied writing to the backup folder {bad}. The account running the server ({me}) must be able to create files there. "
-                           f"Use a local folder or drive (for example E:\\CRC-Backups); a network share path to this same PC often fails.")
+                           f"Use a local folder or drive (for example E:\\Backups); a network share path to this same PC often fails.")
                 else:
                     msg = (f"Windows denied access to {bad}. The account running the server ({me}) needs Modify permission on the Projects and Administration folders. "
                            f"In an Administrator PowerShell run: $u = \"$env:COMPUTERNAME\\{me}\"  then  icacls \"{bad}\" /grant \"${{u}}:(OI)(CI)M\" /T")

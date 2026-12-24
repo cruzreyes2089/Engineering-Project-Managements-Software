@@ -37,7 +37,7 @@ def restore_backup(src, passphrase, home, root=None, force=False, use_existing=F
         hosts = detect_hosts(); warnings = []
         if not (certs / "ca.crt").exists(): warnings.append("The backup has no certificates; run: crc-server.exe reissue-cert (every PC must then install the new ca.crt).")
         elif socket.gethostname() not in old.get("hosts", []):
-            warnings.append(f"This computer's name ({socket.gethostname()}) is new. Run: crc-server.exe reissue-cert  (same CA, so PCs keep trust). Then update Staff > Shared folder addresses.")
+            warnings.append(f"This computer's name ({socket.gethostname()}) is new. Run: crc-server.exe reissue-cert  (same CA, so PCs keep trust). Then update Settings > Company > Shared folder addresses.")
         cfg = {"data": str(data), "certs": str(certs), "port": old.get("port", 8750), "root": str(root), "hosts": hosts}
         (home / "config.json").write_text(json.dumps(cfg, indent=1))
         return {"counts": info, "warnings": warnings, "root": str(root)}

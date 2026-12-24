@@ -1,4 +1,4 @@
-# CRC Practice Manager
+# Plumbline (working name; formerly CRC Practice Manager)
 
 One PC (the **server PC**) holds the company data. Everyone else uses a web browser. Nothing is installed on employee PCs except one certificate.
 
@@ -29,7 +29,7 @@ Accounting stays in Manager.io. This app has no invoices, payments or financial 
 
 Do it once, as Administrator, so the app starts by itself after a restart:
 
-7. Close the black window. Open the `windows` folder next to `crc-server.exe` and double-click **Install or update CRC.bat** (answer Yes). It copies the program to `C:\CRC-App`, makes CRC start at sign-in and opens the firewall. Run it again after every new build.
+7. Close the black window. Open the `windows` folder next to `crc-server.exe` and double-click **Install or update.bat** (answer Yes). It copies the program to `C:\CRC-App`, makes CRC start at sign-in and opens the firewall. Run it again after every new build.
 
 Expected result: after restarting the PC, `https://localhost:8750` opens without you starting anything.
 
@@ -60,14 +60,14 @@ Expected result: the page opens with a padlock and no "Not secure" warning.
 Your data is stored in `C:\ProgramData\CRC` and is not touched by an update.
 
 1. Unzip the new `CRC-Practice-Manager-Windows.zip` into a **new folder** (not over `C:\CRC-App`).
-2. Open its `windows` folder and double-click **Install or update CRC.bat** (answer Yes).
-3. Wait for the green **Done** message. In the browser press **Ctrl + F5** and sign in.
+2. Open its `windows` folder and double-click **Install or update.bat** (answer Yes).
+3. Wait for the green **Done** message. Open pages show "A new version was installed": press **Reload now** and sign in. (Coming from a version before December 23, 2026, press **Ctrl + F5** once.)
 
 Expected result: the page loads and your projects are still there.
 
 **What protects you:** the update first saves a copy of the database (`C:\ProgramData\CRC\before-update`, the last 5 are kept) and the old program (`C:\CRC-App.previous`). If the new version does not start, both are put back automatically. These copies are on the same disk, so they do not replace the backups in Part 4.
 
-**New version starts but something is wrong?** Open `C:\CRC-App\windows` and double-click **Go back to previous CRC version.bat**. Only the program goes back. Everything you entered stays.
+**New version starts but something is wrong?** Open `C:\CRC-App\windows` and double-click **Go back to previous version.bat**. Only the program goes back. Everything you entered stays.
 
 ---
 
@@ -94,7 +94,7 @@ You need the newest `.crcbak` backup file and its passphrase.
 2. When asked, type **2** (Restore from a backup file). Paste the path of the `.crcbak` file, type the passphrase and choose an empty folder for the files.
    **If your project folders survived the crash** (for example on another drive), give that same folder when asked for the files folder. When it says the folder already holds files, answer **Y**. Your files stay exactly as they are, and only the database is restored from the backup.
 3. If it says the computer name is new, answer Yes to the new certificate.
-4. Close the black window. Double-click **Install or update CRC.bat** in the `windows` folder (start at sign-in and firewall).
+4. Close the black window. Double-click **Install or update.bat** in the `windows` folder (start at sign-in and firewall).
 5. (Advanced, instead of 1-3: open Command Prompt in the folder that contains `crc-server.exe` and run `crc-server.exe restore "<backup>" --root "<folder>"`.)
 6. Start `crc-server.exe`, sign in, and check that your projects and documents are there.
 7. In **Settings**, enter the backup passphrase again. It is never stored in the backup.
@@ -115,17 +115,17 @@ Expected result: from another PC, `http://SERVERNAME:5000` opens Manager.
 If you start Manager by hand, use this exact form so other PCs can reach it:
 `ManagerServer.exe --urls "http://*:5000"`
 
-### Let CRC read Manager
+### Let the app read Manager.io
 1. In Manager: **Settings, Access Tokens, New**. Keep the secret to yourself. Never paste it into a chat.
-2. In CRC: **Settings, Accounting and backups, Manager.io link**. Enter the address `http://localhost:5000/api2` and the token. **Save**, then **Test connection**.
-3. In Manager put the CRC project number (for example `26-0001`) in each invoice's **Project** field.
+2. In the app: **Settings, Accounting and backups, Manager.io link**. Enter the address `http://localhost:5000/api2` and the token. **Save**, then **Test connection**.
+3. In Manager put the project number (for example `26-0001`) in each invoice's **Project** field.
 
-### Draft invoices from CRC hours
-1. In CRC: **Reports, Finance export**, then **Export**.
+### Draft invoices from your hours
+1. In the app: **Reports, Finance export**, then **Export**.
 2. Open the ZIP and open `manager-draft-invoices.csv` in Excel.
 3. Select all cells, copy them, and paste them into Manager: **Sales Invoices, Batch Create**, step 3. Click **Next**, check the preview, then **Batch Create**.
-4. If the import into Manager goes wrong, delete those invoices in Manager, then in CRC use **Reports, Finance export, Undo export** on that batch and export again.
-5. The customer name in CRC must match the Manager customer name **letter for letter**. The account name must match the revenue account entered in **Settings, Accounting and backups, Finance export**.
+4. If the import into Manager goes wrong, delete those invoices in Manager, then in the app use **Reports, Finance export, Undo export** on that batch and export again.
+5. The client name in the app must match the Manager customer name **letter for letter**. The account name must match the revenue account entered in **Settings, Accounting and backups, Finance export**.
 
 Billing rates: each person bills at their own rate. A project can have one flat rate for everyone, but leave it blank to use each person's own rate. An employee with no rate of their own uses the company default rate.
 
@@ -154,3 +154,33 @@ Billing rates: each person bills at their own rate. A project can have one flat 
 - **Importing your Access data:** export each table from Access as a delimited text file with field names in the first row, then on the server PC run `crc-server.exe import-legacy --clients Clients.csv --contacts Contacts.csv --projects Projects.csv` (add `--apply` to write). Project numbers must look like `YY-NNNN`.
 - **Developer route (not needed for the Windows zip):** `pip install -r requirements.txt`, then `python -m pytest -q tests`. The Windows zip is built by the GitHub Actions workflow `Build Windows program`.
 - **Other documents:** `QA_CHECKLIST.md` (how to test before going live) and `GAP_MAP.md` (what is built, what is open).
+
+## Roles: who sees and does what
+
+**Settings > Roles.** Give each person a role on the **Staff** page (Open, Edit, Role).
+
+| Built-in role | For |
+|---|---|
+| Administrator | You. Everything, and the only role that manages logins, roles and settings |
+| Manager / principal | Authorizes work, approves time and expenses, sees fees and profit |
+| Project Manager | Runs projects and approves time. Does not see fees or proposals |
+| Staff (engineer, architect, drafter) | Own time and expenses, projects, permits, RFIs. No fees |
+| Office administrator | Clients, proposals, contracts, permits |
+| Bookkeeper / accounting | Fees, payroll and the finance export |
+| HR | Staff records and everyone's hours. No projects, no pay rates |
+
+- **Try this role** shows you the app as that role sees it. Nothing can be saved until you press **Stop**. It affects only your browser tab.
+- Built-in roles cannot be changed. **Copy** one, name it, tick what it can do.
+- A custom role can never manage logins, roles or settings.
+
+## Permits, RFIs and submittals
+
+Open a project, then **Permits** or **RFIs and submittals**.
+
+- **Permits:** add the agency, then one line per submittal. The status (In review, Comments to answer, Approved) works itself out from the dates.
+- **RFIs and submittals:** numbered by themselves (`RFI-001`, `SUB-001`), with who answers and when it is due. Save the files in the project folder.
+- **Home** lists what is late, due within 7 days or assigned to you, agencies that are past their date, and permits that expire within 30 days.
+
+## App name
+
+**Settings > Company > App name** changes the name on the browser tab and sign-in page. Folders such as `C:\CRC-App` and `C:\ProgramData\CRC` keep their names so updates and backups keep working.

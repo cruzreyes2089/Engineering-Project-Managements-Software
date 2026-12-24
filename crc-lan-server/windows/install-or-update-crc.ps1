@@ -1,9 +1,9 @@
 <#
- Installs or updates CRC Practice Manager in C:\CRC-App, starts it automatically when you sign in, restarts it if it stops,
- and recreates the Windows Firewall rule. Easiest: double-click "Install or update CRC.bat" (it asks for Administrator rights).
+ Installs or updates the app in C:\CRC-App, starts it automatically when you sign in, restarts it if it stops,
+ and recreates the Windows Firewall rule. Easiest: double-click "Install or update.bat" (it asks for Administrator rights).
  To UPDATE later: unzip the new build into a NEW folder and double-click the same file there. Your data in C:\ProgramData\CRC is not replaced.
  Every update first saves a copy of the database and of the old program. If the new version does not start, both are put back by themselves.
- To go back later: double-click "Go back to previous CRC version.bat" (-Rollback). It changes the program only; your data stays as it is now.
+ To go back later: double-click "Go back to previous version.bat" (-Rollback). It changes the program only; your data stays as it is now.
  Optional: -BeforeSignIn starts it at boot as SYSTEM (backups to a network share may then fail: SYSTEM has no network sign-in). -NoPrompt: do not wait for Enter.
 #>
 param(
@@ -20,7 +20,7 @@ if (-not $isAdmin) {   # ask Windows for Administrator rights, then run this sam
   if ($Rollback) { $a += "-Rollback" }
   Start-Process powershell -Verb RunAs -ArgumentList $a; exit
 }
-$name = "CRC Practice Manager"
+$name = "CRC Practice Manager"   # internal name of the task and firewall rule; keep it, older versions look for it when going back
 $result = 1
 
 function Stop-Crc {
@@ -69,10 +69,10 @@ try {
   $src = (Resolve-Path (Split-Path $PSScriptRoot -Parent)).Path.TrimEnd('\')
   if (-not (Test-Path (Join-Path $src "crc-server.exe"))) { throw "crc-server.exe was not found next to the 'windows' folder ($src). Run this file from the unzipped program folder." }
   if (($src -ine $dest) -and (Test-Path $dest) -and (Get-ChildItem $dest -Force | Select-Object -First 1) -and -not $hadProgram) {
-    throw "$dest already exists and is not a CRC program folder. Rename or empty it first."
+    throw "$dest already exists and is not this app's program folder. Rename or empty it first."
   }
 
-  Write-Host "Stopping CRC if it is running..."
+  Write-Host "Stopping the app if it is running..."
   Stop-Crc
 
   # 1. Safety copy of the database (nothing has been changed yet)
@@ -109,7 +109,7 @@ try {
     Write-Host ""
     Write-Host "The program is copied to $dest, but no company is set up on this PC yet." -ForegroundColor Yellow
     Write-Host "Double-click $exe once. Choose 1 (new company) or 2 (restore from a backup) and answer the questions."
-    Write-Host "Then run 'Install or update CRC.bat' again to make it start automatically."
+    Write-Host "Then run 'Install or update.bat' again to make it start automatically."
     $result = 0
     return
   }
@@ -130,9 +130,9 @@ try {
 
   if (-not $failed) {
     Write-Host ""
-    Write-Host "Done. CRC is running at https://localhost:$port and starts $(if($BeforeSignIn){'at boot'}else{'each time you sign in'})." -ForegroundColor Green
-    if ($canGoBack) { Write-Host "The old version is kept. To return to it: 'Go back to previous CRC version.bat' in $dest\windows." }
-    Write-Host "To update later: unzip the new build into a new folder and double-click 'Install or update CRC.bat' there."
+    Write-Host "Done. The app is running at https://localhost:$port and starts $(if($BeforeSignIn){'at boot'}else{'each time you sign in'})." -ForegroundColor Green
+    if ($canGoBack) { Write-Host "The old version is kept. To return to it: 'Go back to previous version.bat' in $dest\windows." }
+    Write-Host "To update later: unzip the new build into a new folder and double-click 'Install or update.bat' there."
     $result = 0
   } elseif ($canGoBack) {
     Write-Host "$failed Putting the old version and its database back..." -ForegroundColor Yellow

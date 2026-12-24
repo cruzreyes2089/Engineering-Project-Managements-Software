@@ -1,8 +1,8 @@
-# CRC Practice Manager - what is built, what is open
+# Plumbline - what is built, what is open
 
-Last updated with the build that adds per-person billing rates and the rewritten README and QA list.
+Last updated December 23, 2026, with the build that adds roles, permits, RFIs and disciplines.
 
-## Staff: login and personal info are one list (one row per person, Access level in Edit); Install or update CRC.bat and first-run restore added (not yet verified on Windows)
+## Staff: login and personal info are one list (one row per person, Access level in Edit); Install or update.bat and first-run restore added (not yet verified on Windows)
 
 ## 1. Built and tested by the automated test suite (80 tests) and a browser check
 
@@ -75,10 +75,23 @@ Invoices, payments, A/R, billing review, printable invoices and financial report
 - Manager over HTTPS (optional test, not needed).
 
 ## 5. Open decisions
-1. **Editing roles and permissions.** There is no screen for it yet. Recommendation: not before go-live. A wrong permission can expose fees or lock people out, and the seven roles cover a small firm. If needed later: copy a role, change grouped permissions, administrators only, logged.
-2. **Manager customer name.** Today the CRC client name is used as the Manager customer name, so the two lists must use identical names (your test: Manager has `test client`, CRC has `client 2` and `simple Design`). Recommendation: rename the customer in Manager to match CRC rather than keep two names. Add an optional "Manager customer name" per client only if you need different names.
+1. **App name.** "Plumbline" is a working name. It is a setting, so it can change without a new build.
 
 
 ## 6. Not planned
 Importing old Access data: the owner starts with an empty company.
 Reading Access forms and VBA code. The `.accdb` front-end is a binary file that cannot be read here, so screens were rebuilt from the tables and the standard operating procedures instead of copied. Tell Claude if a specific Access screen is missed.
+
+## Added December 23, 2026
+- **Roles screen** (Settings > Roles): 7 locked built-in roles, custom roles from 19 plain-language lines, and a read-only "Try this role". This closes the "editing roles and permissions" gap above.
+- **Role repairs:** Office administrator, Bookkeeper and HR could not enter their own hours; Bookkeeper could not run the finance export; Manager / principal could not authorize work. All fixed, also in existing companies.
+- **Discipline** on proposals and projects, **permit and plan check tracker**, **RFI and submittal log**, deadlines on Home.
+- **New-version notice** in open browser pages. App name is a setting.
+
+## Decided not to build
+- Drawing issue log: plan check rounds and the Sent Out folder already show what went out and when. Revisit if contractors dispute which revision they received.
+- Clear-test-data tool, Access import, separate Manager.io customer name.
+- Phases, staffing plans, Gantt charts, invoicing (owner decisions). Client portal (would expose the server to the internet).
+
+## Open before the first employee starts
+- Check the Windows permissions of the shared **Administration** folder. The app hides contracts from staff, but Windows decides who can open the folder directly.

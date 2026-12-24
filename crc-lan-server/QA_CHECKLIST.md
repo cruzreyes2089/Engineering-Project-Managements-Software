@@ -1,4 +1,4 @@
-# CRC Practice Manager - go-live test list
+# Plumbline - go-live test list
 
 **Goal:** decide with evidence that this version is safe to use for real work.
 
@@ -222,7 +222,7 @@ Write each temporary password on paper, sign in once, and set a new password of 
 - [ ] PASS  [ ] FAIL   Date: ______
 
 ### F6. Manager accepts the draft invoice
-- **Do:** In CRC click **1. Manager setup files** and import the customers, then the projects, into Manager. Then click **2. Export for finance**. If CRC lists something not found in Manager, choose **Go back and fix**. Paste `manager-draft-invoices.csv` into Sales Invoices, Batch Create. Click **Next**, then **Batch Create**.
+- **Do:** In CRC click **1. New clients and projects for Manager.io** and import the customers, then the projects, into Manager. Then click **2. Hours, expenses and invoices**. If CRC lists something not found in Manager, choose **Go back and fix**. Paste `manager-draft-invoices.csv` into Sales Invoices, Batch Create. Click **Next**, then **Batch Create**.
 - **Expect:** The preview shows the Customer, Account and Project filled in, and the due date (not just "Net"). The invoice total is $1,000.00 and it is not marked "Paid in full".
 - [ ] PASS  [ ] FAIL   Date: ______   Notes:
 
@@ -347,11 +347,11 @@ Ask two employees to do these on their own while you watch.
 - [ ] Reports: tabs are Finance export, Hours, Project summary, Workload, Leave payout. Unlinked Manager invoices (if any) show under Project summary. Summary columns: Est. revenue, Labor cost, Expenses, Est. margin.
 - [ ] Staff, Reports and Settings open without waiting several seconds.
 - [ ] Staff: no Delete button; Deactivate remains.
-- [ ] Reports > Finance export > "1. Manager setup files" downloads a ZIP with only the customers and projects missing in Manager. Import them in Manager (Customers, then Projects, Batch Create), then "2. Export for finance".
+- [ ] Reports > Finance export > "1. New clients and projects for Manager.io" downloads a ZIP with only the customers and projects missing in Manager. Import them in Manager (Customers, then Projects, Batch Create), then "2. Hours, expenses and invoices".
 - [ ] Manager draft invoices have DueDate (Settings > Finance export, default 30 days) and Reference; Customer, Account and Project are filled in Manager's Batch Create preview.
 
 ## Retest after the Manager lookup fix
-- [ ] "1. Manager setup files" downloads a ZIP (no "accounts 404" error).
+- [ ] "1. New clients and projects for Manager.io" downloads a ZIP (no "accounts 404" error).
 - [ ] Draft invoices: the README in the ZIP lists any name not found. If the account is listed, paste its key in Settings > Finance export (Account key) and export again.
 - [ ] Time page guide is shorter (two columns).
 
@@ -371,11 +371,20 @@ Ask two employees to do these on their own while you watch.
 - [ ] The next export has `payroll-late-hours.csv` with those hours (overtime recalculated for that week). The export after that does not repeat them.
 - [ ] Deactivate an employee who has approved hours in the period: they are still in the payroll file, flagged "deactivated employee".
 - [ ] Staff login: the Projects tab has no Fee column.
-- [ ] Reports > Finance export > **1. Manager setup files** downloads a ZIP.
+- [ ] Reports > Finance export > **1. New clients and projects for Manager.io** downloads a ZIP.
 - [ ] Clients with only one client in the list: the contacts pop-up does not open by itself.
 
 ## Retest after the safe-update and final-pay build
-- [ ] **Install or update CRC.bat** ends with a green Done. `C:\CRC-App.previous` and a dated folder in `C:\ProgramData\CRC\before-update` exist.
+- [ ] **Install or update.bat** ends with a green Done. `C:\CRC-App.previous` and a dated folder in `C:\ProgramData\CRC\before-update` exist.
 - [ ] Redo **B3** (restart, CRC opens by itself) and **B9** (antivirus left the programs alone), because the installer changed.
 - [ ] Staff > Open > Deactivate asks for the last day worked. Home then shows "Final pay due".
 - [ ] Reports > Leave and final pay: the person shows unpaid hours and unused vacation. **Mark paid** clears it, and the next payroll file leaves those hours out. **Undo** brings it back.
+
+## Retest after the roles, permits and RFI build
+- [ ] The browser tab and sign-in page show the new name. Settings > Company > App name changes it.
+- [ ] Settings > Roles: press **Try this role** on each role and look around. Saving anything is refused. **Stop** brings you back.
+- [ ] Copy **Staff**, name it, tick one more line, save. Give it to tester-staff on the Staff page. Sign in as tester-staff: the extra item is there.
+- [ ] Open a project > Edit: set the **Discipline**. The Projects list filter **Discipline** finds it.
+- [ ] Project > **Permits**: add a permit, press **Submitted (round 1)**, then Edit the round and fill Comments received and a past Our response due. Home shows it as late.
+- [ ] Project > **RFIs and submittals**: add an RFI due tomorrow. Home shows it. Answer it: it leaves Home.
+- [ ] Reports > Finance export: the two buttons read "1. New clients and projects for Manager.io" and "2. Hours, expenses and invoices (ZIP)".

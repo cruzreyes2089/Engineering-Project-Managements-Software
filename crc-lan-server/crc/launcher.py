@@ -1,7 +1,9 @@
 """Entry point for the Windows program (crc-server.exe). Double-click: first run = setup wizard, afterwards = start server."""
 import getpass, json, os, platform, socket, subprocess, sys
 from pathlib import Path
-from . import cli, security as sec
+from . import APP_NAME, cli, security as sec
+
+TASK = "CRC Practice Manager"   # internal name of the Windows task and firewall rule. Do not rename: "Go back to previous version" looks for it
 
 def default_home():
     if os.environ.get("CRC_HOME"): return Path(os.environ["CRC_HOME"])
@@ -43,8 +45,8 @@ def windows_integrate(cfg):
     """Firewall rule (LAN only) + start-at-boot task. Needs Administrator. Returns list of (what, ok)."""
     out = []
     if platform.system() != "Windows": return out
-    cmds = [("Firewall rule (local network only)", ["netsh", "advfirewall", "firewall", "add", "rule", "name=CRC Practice Manager", "dir=in", "action=allow", "protocol=TCP", f"localport={cfg['port']}", "remoteip=LocalSubnet"]),
-            ("Start automatically at boot", ["schtasks", "/Create", "/TN", "CRC Practice Manager", "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST", "/F", "/TR", subprocess.list2cmdline(self_command() + ["serve"])])]
+    cmds = [("Firewall rule (local network only)", ["netsh", "advfirewall", "firewall", "add", "rule", "name=" + TASK, "dir=in", "action=allow", "protocol=TCP", f"localport={cfg['port']}", "remoteip=LocalSubnet"]),
+            ("Start automatically at boot", ["schtasks", "/Create", "/TN", TASK, "/SC", "ONSTART", "/RU", "SYSTEM", "/RL", "HIGHEST", "/F", "/TR", subprocess.list2cmdline(self_command() + ["serve"])])]
     for label, c in cmds:
         out.append((label, subprocess.run(c, capture_output=True).returncode == 0))
     return out
@@ -84,7 +86,7 @@ def restore_wizard():
     return cfg
 
 def wizard():
-    print("== CRC Practice Manager: first-time setup (do this on the SERVER computer only) ==")
+    print(f"== {APP_NAME}: first-time setup (do this on the SERVER computer only) ==")
     print("  1) New company")
     print("  2) Restore from a backup file (new PC or after a crash)")
     if input("Type 1 or 2 [1]: ").strip() == "2": return restore_wizard()
@@ -107,21 +109,21 @@ def wizard():
     if platform.system() == "Windows":
         if is_admin():
             for label, ok in windows_integrate(cfg): print(("OK    " if ok else "FAILED ") + label)
-        else: print("To start automatically and open the firewall: double-click 'Install or update CRC.bat' in the windows folder.")
+        else: print("To start automatically and open the firewall: double-click 'Install or update.bat' in the windows folder.")
     print(f"\nNEXT: 1) copy {cfg['certs']}\\ca.crt to each employee PC and install it (double-click > Install Certificate > Local Machine > Trusted Root Certification Authorities)."
           f"\n      2) turn on BitLocker for this drive.  3) employees browse to https://{hosts[0]}:{cfg['port']}")
     return cfg
 
 def banner(cfg):
     port = cfg["port"]
-    print("\n" + "=" * 70 + "\n CRC Practice Manager is starting. Leave this window open.\n" + "=" * 70)
+    print("\n" + "=" * 70 + f"\n {APP_NAME} is starting. Leave this window open.\n" + "=" * 70)
     print(f" On THIS computer, open:   https://localhost:{port}")
     for h in detect_hosts():
         if h not in ("localhost", "127.0.0.1"): print(f" Other computers use:      https://{h}:{port}")
     print(f" Certificate for other PCs: {cfg['certs']}\\ca.crt")
     if platform.system() == "Windows" and not is_admin():
         print("\n Note: not running as Administrator. That is fine for using the app on this computer.\n"
-              " Other PCs may be blocked by the firewall until you double-click 'Install or update CRC.bat' (in the windows folder) once.")
+              " Other PCs may be blocked by the firewall until you double-click 'Install or update.bat' (in the windows folder) once.")
     print("=" * 70 + "\n")
 
 def serve(cfg):
@@ -154,7 +156,7 @@ def main(argv=None):
         r = restore_backup(n.file, pw, os.environ.get("CRC_HOME") or default_home(), n.root, n.force, n.use_existing)
         print("Restored.", json.dumps(r["counts"]))
         for w in r["warnings"]: print("NOTE:", w)
-        print("Next: run 'crc-server.exe integrate' as Administrator, share the folders, then start the server and re-enter the backup passphrase in Staff > Backups.")
+        print("Next: run 'crc-server.exe integrate' as Administrator, share the folders, then start the server and re-enter the backup passphrase in Settings > Accounting and backups.")
         return
     if argv[0] == "reissue-cert":
         if not cfg: sys.exit("Run setup or restore first.")
