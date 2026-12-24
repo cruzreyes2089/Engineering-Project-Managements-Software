@@ -79,3 +79,14 @@ def test_project_type_follows_the_proposal(env):
     assert adm.post("/api/proposals", {**b, "ProjectType": "Castle"}).status_code == 400
     p = adm.post("/api/proposals", b).get_json(); issue_accept(adm, p["ProposalID"]); adm.post(f"/api/proposals/{p['ProposalID']}/accept"); assert adm.get("/api/projects").get_json()[0]["ProjectType"] == "Commercial"
     assert adm.put("/api/projects/1", {"ProjectType": "Residential (1-2 units)"}).status_code == 200 and adm.get("/api/reports/project-summary").get_json()["rows"][0]["ProjectType"].startswith("Residential")
+
+
+def test_a_review_can_never_get_stuck_and_cancelled_work_leaves_home(env):
+    """Found on the live system: the reviewer answered a finding himself and then nobody could verify it."""
+    adm, _ = world(env); eng, r = make_user(env, adm, "ana", E); eid = r["EmployeeID"]; emp = adm.get("/api/me").get_json()["employeeId"]
+    rid = adm.post("/api/projects/1/qa", {"ReviewTitle": "Footings", "PreparedByEmployeeID": eid, "ReviewerEmployeeID": emp}).get_json()["QAReviewID"]
+    adm.post(f"/api/qa/{rid}/items", {"Finding": "Depth", "AssignedEmployeeID": eid}); iid = adm.get(f"/api/qa/{rid}").get_json()["items"][0]["QAReviewItemID"]
+    assert adm.post(f"/api/qa/items/{iid}/resolve", {"Resolution": "x"}).status_code == 403
+    assert eng.post(f"/api/qa/items/{iid}/resolve", {"Resolution": "Deeper"}).status_code == 200 and adm.post(f"/api/qa/items/{iid}/verify", {"accept": True}).status_code == 200 and adm.post(f"/api/qa/{rid}/approve").status_code == 200
+    adm.post("/api/projects/1/tasks", {"TaskName": "Draw", "AssignedEmployeeID": eid}); n = lambda: len(eng.get("/api/dashboard").get_json()["myTasks"]); assert n() == 1
+    adm.post("/api/projects/1/status", {"status": "Cancelled", "reason": "x"}); assert n() == 0

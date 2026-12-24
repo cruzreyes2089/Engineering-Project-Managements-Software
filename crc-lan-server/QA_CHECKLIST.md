@@ -404,3 +404,12 @@ Ask two employees to do these on their own while you watch.
 - [ ] Projects > Workload ahead: plan 50 h for one person next week. The week turns red and Home says there is too much planned.
 - [ ] Sign in as tester-staff: Projects > My planned hours shows only their own row.
 - [ ] Project > Edit: set a due date within 14 days and a type. Home shows the due date and the **Type** filter finds the project.
+
+## Live test on the office PC, December 23, 2026 (by Claude, project 26-0011 "LIVE TEST building", now Cancelled)
+Passed: proposal to authorized project with contract upload, folders, due date, permit round, RFI and submittal, scope change, consultant with expired insurance, planned hours, pay rate change and removal, hiring checklist, training, expense, document download, search, manual backup, Manager.io connection, permission change and reset, all six roles with Try this role.
+Fixed afterwards, retest once:
+- [ ] Times (documents, activity log, exports) show local time.
+- [ ] QA/QC: the reviewer cannot answer a finding, only verify it.
+- [ ] Try the Staff role, open a project, QA/QC: no "Not permitted" message.
+- [ ] A proposal's button now says **Withdraw** instead of a second Close.
+- [ ] A person set to "Does not record time" is not in Workload ahead.

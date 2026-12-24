@@ -101,8 +101,8 @@ async function home(){ME=await api('GET','/me');const [d,pr,dl]=await Promise.al
  if(d.backupWarning)add(2,'Backups need attention',d.backupWarning,'Open','Settings','sg','Accounting and backups');
  if(d.finalPayDue&&d.finalPayDue.length)add(2,'Final pay is due',d.finalPayDue.join('; '),'Open','Reports','rt','rlp');
  if(d.myTimesheetMissing)add(2,'Submit your hours','Week of '+sd(d.myTimesheetMissing.week),'Open','Time');
- dl.forEach(x=>L.push({lvl:x.Overdue?2:1,t:x.What,sub:x.ProjectNo+' '+(x.ProjectName||'')+(x.Date?(x.Overdue?', was due ':', due ')+sd(x.Date):''),btn:'Open',dgo:`${x.ProjectID}|${x.ProjectNo}|${x.Kind}`}));
- pr.forEach(x=>L.push({lvl:x.Overdue?2:1,t:x.What,sub:x.Sub,btn:'Open',ppl:x}));
+ dl.forEach(x=>L.push({lvl:x.Overdue?2:1,t:x.What,sub:x.ProjectNo+' '+(x.ProjectName||'')+(x.Date?(/expired$/.test(x.What)?', on ':/expires soon$/.test(x.What)?', on ':x.Overdue?', was due ':', due ')+sd(x.Date):''),btn:'Open',dgo:`${x.ProjectID}|${x.ProjectNo}|${x.Kind}`}));
+ pr.forEach(x=>L.push({lvl:x.Overdue?2:1,t:x.What,sub:x.Sub.replace(/\d{4}-\d\d-\d\d/g,sd),btn:'Open',ppl:x}));
  (d.myTasks||[]).forEach(x=>L.push({lvl:x.DueDate&&x.DueDate<ME.businessDate?2:1,t:x.TaskName,sub:(x.ProjectNo||'')+(x.DueDate?', due '+sd(x.DueDate):''),btn:'Done',task:x.TaskID}));
  if(d.pendingWeeks)add(1,n(d.pendingWeeks,'timesheet')+' to approve','','Review','Approvals','at','time');
  if(d.pendingTimeOff)add(1,n(d.pendingTimeOff,'time off request')+' to decide','','Review','Approvals','at','time');

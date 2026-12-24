@@ -2576,7 +2576,7 @@ def create_app(data_dir, today=None):
                 cond = mine if visibility_mode() != "All" else f"(p.Restricted=0 OR {mine})"
                 out["activeProjects"] = c.execute(f"SELECT COUNT(*) FROM Projects p WHERE p.Status='Active' AND {cond}", (u["emp"], on, on)).fetchone()[0]
         out["myTasks"] = [dict(r) for r in c.execute("""SELECT t.TaskID,t.TaskName,t.DueDate,t.Priority,p.ProjectNo FROM Tasks t LEFT JOIN Projects p ON p.ProjectID=t.ProjectID
-              WHERE t.AssignedEmployeeID=? AND t.Status='Open' ORDER BY COALESCE(t.DueDate,'9999'),t.TaskID LIMIT 30""", (u["emp"],))]
+              WHERE t.AssignedEmployeeID=? AND t.Status='Open' AND COALESCE(p.Status,'') NOT IN ('Cancelled','Completed','Closed') ORDER BY COALESCE(t.DueDate,'9999'),t.TaskID LIMIT 30""", (u["emp"],))]
         out["leave"] = leave_balance(u["emp"])
         today_ = business_today(); lm = today_ - timedelta(days=today_.weekday() + 7); ls = lm + timedelta(days=6); lf = lm + timedelta(days=4)
         missing = [dict(r) for r in c.execute("""SELECT e.EmployeeID,e.LastName||', '||e.FirstName Name FROM Employees e WHERE e.Status='Active' AND COALESCE(e.TimeMethod,'Report')<>'None' AND (e.HireDate IS NULL OR e.HireDate<=?)
@@ -2903,6 +2903,7 @@ def create_app(data_dir, today=None):
             i, r = qa_item(iid)
             if r["Status"] != "Open": raise ApiError(409, f"Review is {r['Status'].lower()}.")
             if g.user["emp"] != i["AssignedEmployeeID"] and "QAQC.Manage" not in g.user["perms"]: raise ApiError(403, "Only the assigned person can respond.")
+            if g.user["emp"] == r["ReviewerEmployeeID"]: raise ApiError(403, "You are the reviewer of this package. The person who did the work must respond, then you verify it.")   # otherwise nobody could verify it
             cur = conn().execute("UPDATE QAReviewItems SET Status='Resolved',Resolution=?,ResolvedByEmployeeID=?,ResolvedDate=?,UpdatedByUserID=?,UpdatedAt=? WHERE QAReviewItemID=? AND Status='Open'",
                                  (d["Resolution"], g.user["emp"], business_today().isoformat(), g.user["id"], utcnow(), iid))
             if not cur.rowcount: raise ApiError(409, "This finding was already updated; reload.")
@@ -2918,7 +2919,7 @@ def create_app(data_dir, today=None):
             i, r = qa_item(iid)
             if r["Status"] != "Open": raise ApiError(409, f"Review is {r['Status'].lower()}.")
             if g.user["emp"] != r["ReviewerEmployeeID"]: raise ApiError(403, "Only the reviewer can verify findings.")
-            if i["ResolvedByEmployeeID"] == g.user["emp"]: raise ApiError(403, "You cannot verify your own resolution.")
+            if accept and i["ResolvedByEmployeeID"] == g.user["emp"]: raise ApiError(403, "You cannot verify your own resolution.")
             new = "Verified" if accept else "Open"
             cur = conn().execute("UPDATE QAReviewItems SET Status=?,VerifiedByEmployeeID=?,VerifiedDate=?,UpdatedByUserID=?,UpdatedAt=? WHERE QAReviewItemID=? AND Status='Resolved'",
                                  (new, g.user["emp"] if accept else None, business_today().isoformat() if accept else None, g.user["id"], utcnow(), iid))

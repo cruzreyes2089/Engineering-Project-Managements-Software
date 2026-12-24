@@ -232,7 +232,7 @@ def register(app, x):
 
     def plan_rows(ws, only=None):
         out = []
-        for e in conn().execute("SELECT EmployeeID,FirstName,LastName,COALESCE(WeeklyHours,40) Cap FROM Employees WHERE Status='Active'" + (" AND EmployeeID=?" if only is not None else "") + " ORDER BY LastName,FirstName", (only,) if only is not None else ()):
+        for e in conn().execute("SELECT EmployeeID,FirstName,LastName,COALESCE(WeeklyHours,40) Cap FROM Employees WHERE Status='Active'" + (" AND EmployeeID=?" if only is not None else " AND COALESCE(TimeMethod,'Report')<>'None'") + " ORDER BY LastName,FirstName", (only,) if only is not None else ()):
             cells = {w: {"planned": 0, "free": e["Cap"], "off": 0} for w in ws}
             for r in conn().execute(f"SELECT h.WeekStart,SUM(h.Hours) n FROM PlannedHours h JOIN Projects p ON p.ProjectID=h.ProjectID WHERE h.EmployeeID=? AND h.WeekStart BETWEEN ? AND ? AND {LIVE} GROUP BY h.WeekStart", (e["EmployeeID"], ws[0], ws[-1])):
                 if r["WeekStart"] in cells: cells[r["WeekStart"]]["planned"] = r["n"]
@@ -287,7 +287,7 @@ def register(app, x):
                 out.append({"Kind": "HR", "EmployeeID": r["EmployeeID"], "What": f"{'Hiring' if r['List'] == 'Hire' else 'Leaving'} checklist: {r['Name']}", "Sub": f"{r['n']} left" + (f", {r['late']} late" if r["late"] else ""), "Overdue": bool(r["late"])})
             tr = [dict(r) for r in conn().execute("SELECT t.*,e.FirstName||' '||e.LastName Name FROM Training t JOIN Employees e ON e.EmployeeID=t.EmployeeID WHERE e.Status='Active' ORDER BY t.NextDue")]
             for r in tr:
-                if r["NextDue"] and r["NextDue"] <= soon and not renewed([o for o in tr if o["EmployeeID"] == r["EmployeeID"]], r): out.append({"Kind": "HR", "EmployeeID": r["EmployeeID"], "What": f"{r['Name']}: {r['Course']} training", "Sub": ("was due " if r["NextDue"] < t else "due ") + r["NextDue"], "Overdue": r["NextDue"] < t})
+                if r["NextDue"] and r["NextDue"] <= soon and not renewed([o for o in tr if o["EmployeeID"] == r["EmployeeID"]], r): out.append({"Kind": "HR", "EmployeeID": r["EmployeeID"], "What": f"{r['Name']}: {r['Course']}" + ("" if "training" in r["Course"].lower() else " training"), "Sub": ("was due " if r["NextDue"] < t else "due ") + r["NextDue"], "Overdue": r["NextDue"] < t})
         if "Projects.Edit" in u["perms"]:
             ws = weeks(4)
             for p in plan_rows(ws):
