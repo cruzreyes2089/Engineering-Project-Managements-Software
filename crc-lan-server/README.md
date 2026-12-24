@@ -230,6 +230,14 @@ Only roles that see fees see the agreed fee. The project's Accounting window sho
 
 Templates are stored in the database, so backups include them. Never put your own template in this public repository.
 
+## Your own fields on proposals and site visits
+
+- **Settings > Company > Proposal and site visit fields.** Add a field, choose the kind of answer and, if you want, the discipline it is for. It shows on the form and works in Word with the code shown under its name.
+- Renaming a field keeps its Word code, so your templates keep working.
+- Removing a field keeps the answers you saved. Add it again with the same name and they come back.
+- Optional built-in fields can be hidden. Client, name, address, discipline, type and fee stay, because the rest of the app needs them.
+- Hiring and leaving checklists are edited the same way in **Settings > Checklists**.
+
 ## Lead source, estimated hours, site visits, lessons, renewals, closed days
 
 - **Lead source:** on each proposal. **Proposals > Where your work comes from** shows which sources bring jobs you win.

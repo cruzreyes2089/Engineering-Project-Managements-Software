@@ -97,3 +97,4 @@ label input,label select,label textarea{font-size:1rem}.fold~*{margin-left:8px}n
 .card{position:relative}.vh{left:0}
 .shut{color:var(--bad)}details>.card{margin-top:8px}code{font-size:.875rem;overflow-wrap:anywhere}.nrow h3{margin:0}#leadt{margin-bottom:12px}
 dialog.ask{max-width:min(90vw,36rem)}
+#hrl{margin-top:2.5rem;padding-top:1.25rem;border-top:2px solid var(--bd)}#pcf{margin-top:8px}

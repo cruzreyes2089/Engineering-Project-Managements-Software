@@ -453,3 +453,5 @@ Added afterwards, test once:
 - [ ] Settings > Company > Word templates: **Replace** a template. Add a second proposal template: the app asks which one to use.
 - [ ] Add two Site visit report templates: the project's Site visits page lets you choose.
 - [ ] New proposal, tick **The client is the property owner**: the letter shows the client as the owner.
+- [ ] Settings > Company > Proposal and site visit fields: add "Parcel number". A new proposal shows it, and `[[PARCEL_NUMBER]]` in the Word template is filled.
+- [ ] Settings > Checklists > Hiring and leaving checklists: add, edit, move and remove an item.

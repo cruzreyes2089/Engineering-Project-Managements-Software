@@ -425,7 +425,7 @@ def create_app(data_dir, today=None):
         expire_proposals()
         rows = conn().execute("""SELECT p.*,(SELECT ProjectNo FROM Projects j WHERE j.ProjectID=p.ProjectID) ProjectNo,COALESCE(NULLIF(c.CompanyName,''),c.LastName) ClientName,(SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact FROM Proposals p
             LEFT JOIN Clients c ON c.ClientID=p.ClientID ORDER BY p.ProposalID DESC""").fetchall()
-        return jsonify([{**dict(r), "Agency": prop_restricted(r) if r["Status"] in ("Draft", "Issued", "Expired") else None} for r in rows])
+        cv = shared.field_values("Proposal"); return jsonify([{**dict(r), "Custom": cv.get(r["ProposalID"], {}), "Agency": prop_restricted(r) if r["Status"] in ("Draft", "Issued", "Expired") else None} for r in rows])
 
     def discipline(d):
         v = d.get("Discipline") or None
@@ -461,7 +461,7 @@ def create_app(data_dir, today=None):
             conn().execute("INSERT INTO ProposalStatusAudit(ProposalID,ChangedAt,IsAutomatic,NewStatus,ChangedBy,Reason) VALUES(?,?,?,?,?,?)",
                            (cur.lastrowid, utcnow(), 0, "Draft", g.user["name"], "Created"))
             conn().execute("INSERT INTO EngagementFolders VALUES(?,?,?,?,?,?)", (no, None, None, "Pending", None, utcnow()))
-            audit("Create", "Proposals", cur.lastrowid, no)
+            shared.save_fields("Proposal", cur.lastrowid, d.get("Custom")); audit("Create", "Proposals", cur.lastrowid, no)
             b, s = tx.done({"ProposalID": cur.lastrowid, "ProposalNo": no}, 201)
         if not tx.replay:
             st, det = provision(no, d["ProjectLocationText"], False)
@@ -1524,7 +1524,7 @@ def create_app(data_dir, today=None):
             p = conn().execute("SELECT * FROM Proposals WHERE ProposalID=?", (pid,)).fetchone()
             if not p: raise ApiError(404, "Not found.")
             if p["Status"] == "Accepted" and p["ProjectID"]:                                  # the shared facts can still be corrected, and the project follows
-                d = {k: v for k, v in d.items() if k in ("ProjectSummary", "ProjectLocationText", "Discipline", "ProjectType", "EstimatedHours", "LeadSource", "ReferredBy")}
+                d = {k: v for k, v in d.items() if k in ("ProjectSummary", "ProjectLocationText", "Discipline", "ProjectType", "EstimatedHours", "LeadSource", "ReferredBy", "Custom")}
                 if not d: raise ApiError(409, "After acceptance only the name, address, discipline and type can change here. Use a scope change for the fee.")
                 visible_project(p["ProjectID"]); hit = restricted_match(d.get("ProjectLocationText"), d.get("ProjectSummary"))
                 if hit and hit != prop_restricted(p) and not (conn().execute("SELECT AgencyReason FROM Projects WHERE ProjectID=?", (p["ProjectID"],)).fetchone()[0]): raise ApiError(409, f"{hit} is on your restricted agency list. Make this change on the project, where you can write the reason.")
@@ -1558,7 +1558,7 @@ def create_app(data_dir, today=None):
                 sets += ["ConflictCleared=0", "ConflictNote=?"]; vals += ["Details changed after clearance - re-screen required."]
             conn().execute(f"UPDATE Proposals SET {','.join(sets)},RowVersion=COALESCE(RowVersion,1)+1 WHERE ProposalID=?", vals + [pid])
             if p["Status"] == "Accepted": link_fields(p["ProjectID"], "proposal")
-            audit("Edit", "Proposals", pid)
+            shared.save_fields("Proposal", pid, d.get("Custom")); audit("Edit", "Proposals", pid)
         return jsonify(ok=True)
 
     def clean_emp(d, fields):

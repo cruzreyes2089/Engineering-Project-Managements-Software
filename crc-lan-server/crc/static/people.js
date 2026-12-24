@@ -34,7 +34,15 @@ async function hrPanel(eid){const d=await api('GET',`/employees/${eid}/hr`),re=(
  $('#tnew').onclick=()=>tform('Add training',{},o=>api('POST',`/employees/${eid}/training`,o));
  q('[data-te]').forEach(b=>b.onclick=()=>tform('Edit training',d.training.find(x=>x.TrainingID==b.dataset.te),o=>api('PUT','/training/'+b.dataset.te,o)));
  q('[data-tx]').forEach(b=>b.onclick=async()=>{if(await askOk('Remove this training record?','Remove'))try{await api('DELETE','/training/'+b.dataset.tx);re()}catch(e){}})}
-async function hrListsCard(){const h=$('#hrh');if(!h)return;const d=await api('GET','/settings/hr-checklists');h.value=d.hire;$('#hrl').value=d.leave;$('#hrs').onclick=async()=>{try{await api('POST','/settings/hr-checklists',{hire:val('hrh'),leave:val('hrl')});note('Saved',1)}catch(e){}}}
+async function hrListsCard(){if(!$('#hrh'))return;const d=await api('GET','/settings/hr-checklists');
+ const one=(sel,k,title,day)=>{const rows=d[k].split('\n').filter(l=>l.trim()).map(l=>{const i=l.lastIndexOf('|');return {t:(i<0?l:l.slice(0,i)).trim(),n:i<0?0:+l.slice(i+1)||0}}),when=n=>n?`Within ${n} day${n==1?'':'s'} after the ${day} day`:`On the ${day} day`;
+  const save=async r=>{const v=r.map(x=>`${x.t.replace(/[|\n]/g,' ')} | ${x.n}`).join('\n');await api('POST','/settings/hr-checklists',{[k]:v});d[k]=v},re=()=>one(sel,k,title,day),h=$(sel);
+  h.innerHTML=`<h3>${title}</h3><p><button class=p data-hn>+ Add item</button></p><div id=${k}f></div>${rows.map((x,i)=>`<div class="trow irow"><div>${esc(x.t)}<small>${when(x.n)}</small></div><span class=nw>${i?`<button class=link data-hu=${i} aria-label="Move up: ${esc(x.t)}">Move up</button> &nbsp; `:''}<button class=link data-he=${i} aria-label="Edit: ${esc(x.t)}">Edit</button> &nbsp; <button class=link data-hx=${i} aria-label="Remove: ${esc(x.t)}">Remove</button></span></div>`).join('')}`;
+  const form=(t,v,put)=>{document.querySelectorAll('#hiref,#leavef').forEach(e=>e.innerHTML='');xForm(`#${k}f`,t,[['t','Item *','wide'],['n',`Days after the ${day} day (0 = that day)`]],v,async o=>{const n=+o.n;if(!o.t.trim()||!Number.isInteger(n)||n<0||n>365){note('Write the item and a number of days from 0 to 365');throw 0}await save(put({t:o.t.trim(),n}))},re)},q=s=>h.querySelectorAll(s);
+  h.querySelector('[data-hn]').onclick=()=>form('Add an item',{n:0},x=>[...rows,x]);q('[data-he]').forEach(b=>b.onclick=()=>form('Edit item',rows[b.dataset.he],x=>rows.map((r,i)=>i==b.dataset.he?x:r)));
+  q('[data-hu]').forEach(b=>b.onclick=async()=>{const i=+b.dataset.hu,r=[...rows];[r[i-1],r[i]]=[r[i],r[i-1]];try{await save(r);re()}catch(e){}});
+  q('[data-hx]').forEach(b=>b.onclick=async()=>{const i=+b.dataset.hx;if(await askOk(`Remove "${rows[i].t}" from the list?`,'Remove'))try{await save(rows.filter((_,x)=>x!=i));re()}catch(e){}})};
+ one('#hrh','hire','When someone is hired','first');one('#hrl','leave','When someone leaves','last')}
 
 // ---------- planned hours ----------
 const projTabs=cur=>`<div class=subtabs><button data-pt=list class="${cur=='list'?'on':''}">Projects</button><button data-pt=board class="${cur=='board'?'on':''}">Board</button><button data-pt=plan class="${cur=='plan'?'on':''}">${can('Projects.Edit')||can('Reports.EmployeeTime')?'Workload ahead':'My planned hours'}</button><button data-pt=lessons class="${cur=='lessons'?'on':''}">Lessons learned</button></div>`;

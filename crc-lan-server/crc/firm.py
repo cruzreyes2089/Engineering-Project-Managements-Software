@@ -8,6 +8,8 @@ from . import letters
 SOURCES = ["Past client", "Referred by a client", "Architect or designer", "Contractor", "Sign company", "Website or search", "Social media", "Other"]
 RENEWALS = ["Professional liability insurance", "General liability insurance", "Workers' compensation insurance", "Commercial auto insurance", "City business license", "State corporation filing", "Website and email domain"]
 KINDS = {"Proposal": "Proposal letter", "SiteVisit": "Site visit report"}
+FIELD_KINDS = ["Text", "Long text", "Number", "Date", "Yes or No", "List"]
+OPTIONAL = {"Proposal": {"LeadSource": "Lead source", "EstimatedHours": "Estimated hours", "PropertyOwnerName": "Property owner", "DesignCompanyName": "Design company", "ReferredBy": "Referred by"}, "SiteVisit": {"Purpose": "Purpose", "Present": "People present"}}      # built-in fields a firm may hide; the rest of the app needs the others
 LESSON_DISC = ["General", "Structural", "Architectural"]
 SEED = Path(__file__).parent / "seed" / "site-visit-report.docx"
 long_date = lambda v: (lambda d: f"{d:%B} {d.day}, {d.year}")(date.fromisoformat(str(v)[:10])) if v else ""
@@ -53,6 +55,107 @@ def register(app, x):
         return v
     x.hours, x.source = hours, source
 
+    # ---------- the firm's own fields on the proposal and site visit forms ----------
+    def own_fields(form, active=True): return [dict(r) for r in conn().execute(f"SELECT * FROM CustomFields WHERE Form=?{' AND Active=1' if active else ''} ORDER BY SortNo,FieldID", (form,))]
+
+    def field_values(form):
+        out = {}
+        for r in conn().execute("SELECT v.FieldID,v.RecordID,v.Value FROM CustomValues v JOIN CustomFields f ON f.FieldID=v.FieldID WHERE f.Form=?", (form,)): out.setdefault(r[1], {})[str(r[0])] = r[2]
+        return out
+
+    def save_fields(form, rid, values):
+        """Called inside the transaction that saves the proposal or the visit."""
+        if values is None: return
+        if not isinstance(values, dict): raise ApiError(400, "Invalid fields.")
+        have = {str(f["FieldID"]): f for f in own_fields(form)}
+        for k, v in values.items():
+            f = have.get(str(k)); v = str(v if v is not None else "").strip()
+            if not f: continue                                             # removed while the form was open: nothing to save
+            if v:
+                if f["Kind"] == "Number":
+                    try: v = f"{float(v.replace(',', '')):.6f}".rstrip("0").rstrip("."); assert v not in ("nan", "inf", "-inf")
+                    except (ValueError, AssertionError): raise ApiError(400, f"{f['Label']} must be a number.")
+                elif f["Kind"] == "Date": v = day(v, f["Label"])
+                elif f["Kind"] == "Yes or No" and v not in ("Yes", "No"): raise ApiError(400, f"{f['Label']}: choose Yes or No.")
+                conn().execute("INSERT INTO CustomValues(FieldID,RecordID,Value) VALUES(?,?,?) ON CONFLICT(FieldID,RecordID) DO UPDATE SET Value=excluded.Value", (f["FieldID"], rid, v[:4000]))
+            else: conn().execute("DELETE FROM CustomValues WHERE FieldID=? AND RecordID=?", (f["FieldID"], rid))
+    x.save_fields, x.field_values = save_fields, field_values
+
+    def word_values(form, rid):
+        """{CODE: text} for a letter. A removed field only counts when this record has an answer."""
+        have = field_values(form).get(rid, {}); out = {}
+        for f in own_fields(form, False):
+            v = have.get(str(f["FieldID"]))
+            if f["Active"] or v: out[f["Code"]] = long_date(v) if v and f["Kind"] == "Date" else v
+        return out
+
+    def hidden():
+        import json
+        r = conn().execute("SELECT SettingValue FROM Settings WHERE SettingName='HiddenFields'").fetchone()
+        try: d = json.loads(r[0]) if r and r[0] else {}
+        except ValueError: d = {}
+        return {k: [v for v in d.get(k, []) if v in OPTIONAL[k]] for k in OPTIONAL}
+
+    @app.get("/api/fields")
+    @need("Proposals.View", "Projects.View", any_=True)
+    def fields_get(): return jsonify(fields={k: own_fields(k) for k in OPTIONAL}, optional=OPTIONAL, hidden=hidden(), kinds=FIELD_KINDS)
+
+    def field_def(d):
+        lab = text(d, "Label", 60); kind = d.get("Kind"); ch = [c.strip()[:80] for c in str(d.get("Choices") or "").replace("\n", ",").split(",") if c.strip()]
+        if not lab: raise ApiError(400, "Write the name of the field.")
+        if kind not in FIELD_KINDS: raise ApiError(400, "Choose what kind of answer it takes.")
+        if kind == "List" and len(ch) < 2: raise ApiError(400, "A list needs at least two choices, separated by commas.")
+        if (d.get("Discipline") or "") not in ("", "Structural", "Architectural"): raise ApiError(400, "Choose the discipline from the list.")
+        return lab, kind, ", ".join(dict.fromkeys(ch)) if kind == "List" else None, d.get("Discipline") or None
+
+    @app.post("/api/fields")
+    @need("Users.Admin")
+    def field_add():
+        import unicodedata
+        d = body(); form = d.get("Form"); lab, kind, ch, disc = field_def(d)
+        if form not in OPTIONAL: raise ApiError(400, "Choose the form.")
+        code = letters.key(re.sub(r"[^A-Za-z0-9]+", "_", unicodedata.normalize("NFKD", lab).encode("ascii", "ignore").decode()).strip("_"))[:40].strip("_")
+        if len(code) < 2: raise ApiError(400, "Use a name with at least two letters.")
+        if code in (PROPOSAL_FIELDS if form == "Proposal" else VISIT_FIELDS): raise ApiError(409, f"The app already has {code.replace('_', ' ').lower()}. Use that one.")
+        with Tx():
+            old = conn().execute("SELECT * FROM CustomFields WHERE Form=? AND Code=?", (form, code)).fetchone(); n = conn().execute("SELECT COALESCE(MAX(SortNo),0)+1 FROM CustomFields WHERE Form=?", (form,)).fetchone()[0]
+            if old and old["Active"]: raise ApiError(409, "You already have a field with that name.")
+            if len(own_fields(form)) >= 30: raise ApiError(400, "Keep each form under 30 of your own fields.")
+            if old and old["Kind"] != kind: raise ApiError(409, f"You removed a field with this name before, and it took {old['Kind'].lower()}. Add it back as {old['Kind']}, or use another name.")
+            if old: conn().execute("UPDATE CustomFields SET Label=?,Choices=?,Discipline=?,SortNo=?,Active=1 WHERE FieldID=?", (lab, ch, disc, n, old["FieldID"])); fid = old["FieldID"]
+            else: fid = conn().execute("INSERT INTO CustomFields(Form,Label,Code,Kind,Choices,Discipline,SortNo) VALUES(?,?,?,?,?,?,?)", (form, lab, code, kind, ch, disc, n)).lastrowid
+            audit("Create", "CustomFields", fid, f"{form}: {lab}")
+        return jsonify(FieldID=fid, Code=code, restored=bool(old)), 201
+
+    @app.route("/api/fields/<int:fid>", methods=["PUT", "DELETE"])
+    @need("Users.Admin")
+    def field_edit(fid):
+        f = row("SELECT * FROM CustomFields WHERE FieldID=? AND Active=1", fid); d = body() if request.method == "PUT" else {}
+        with Tx():
+            if request.method == "DELETE":                                # the answers stay; adding the field again brings them back
+                used = conn().execute("SELECT COUNT(*) FROM CustomValues WHERE FieldID=?", (fid,)).fetchone()[0]
+                conn().execute("UPDATE CustomFields SET Active=0 WHERE FieldID=?" if used else "DELETE FROM CustomFields WHERE FieldID=?", (fid,)); audit("Delete", "CustomFields", fid, f["Label"])
+            elif d.get("up"):
+                ids = [v["FieldID"] for v in own_fields(f["Form"])]; i = ids.index(fid)
+                if i: ids[i - 1], ids[i] = ids[i], ids[i - 1]
+                for n, v in enumerate(ids, 1): conn().execute("UPDATE CustomFields SET SortNo=? WHERE FieldID=?", (n, v))
+            else:
+                lab, kind, ch, disc = field_def({**dict(f), **d})
+                if kind != f["Kind"] and conn().execute("SELECT 1 FROM CustomValues WHERE FieldID=?", (fid,)).fetchone(): raise ApiError(409, "This field already has answers, so its kind cannot change. Add a new field instead.")
+                conn().execute("UPDATE CustomFields SET Label=?,Kind=?,Choices=?,Discipline=? WHERE FieldID=?", (lab, kind, ch, disc, fid)); audit("Edit", "CustomFields", fid, f"{f['Label']} -> {lab}")
+        return jsonify(ok=True)
+
+    @app.post("/api/fields/hide")
+    @need("Users.Admin")
+    def field_hide():
+        import json
+        d = body(); form, k = d.get("Form"), d.get("Key")
+        if form not in OPTIONAL or k not in OPTIONAL[form]: raise ApiError(400, "This field cannot be hidden.")
+        with Tx():
+            h = hidden(); h[form] = [v for v in h[form] if v != k] + ([k] if d.get("hide") else [])
+            conn().execute("INSERT INTO Settings VALUES('HiddenFields',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=excluded.SettingValue", (json.dumps(h),)); audit("Setting", "Settings", "HiddenFields", f"{form} {k}: {'hidden' if d.get('hide') else 'shown'}")
+        return jsonify(ok=True)
+
     # ---------- Word templates ----------
     @app.get("/api/templates")
     @need("Proposals.View", "Projects.View", any_=True)
@@ -75,7 +178,7 @@ def register(app, x):
             if old: conn().execute("UPDATE LetterTemplates SET FileName=?,Data=?,UpdatedAt=?,UpdatedBy=? WHERE TemplateID=?", (*v, old[0])); tid = old[0]
             else: tid = conn().execute("INSERT INTO LetterTemplates(Kind,Name,FileName,Data,UpdatedAt,UpdatedBy) VALUES(?,?,?,?,?,?)", (kind, name, *v)).lastrowid
             audit("Save", "LetterTemplates", tid, f"{kind}: {name}")
-        return jsonify(TemplateID=tid, fields=found, unknown=[k for k in found if k not in (PROPOSAL_FIELDS if kind == "Proposal" else VISIT_FIELDS)]), 201
+        return jsonify(TemplateID=tid, fields=found, unknown=[k for k in found if k not in (PROPOSAL_FIELDS if kind == "Proposal" else VISIT_FIELDS) + [f["Code"] for f in own_fields(kind)]]), 201
 
     @app.delete("/api/templates/<int:tid>")
     @need("Users.Admin")
@@ -95,7 +198,7 @@ def register(app, x):
 
     @app.get("/api/templates/fields")
     @need("Users.Admin")
-    def tpl_fields(): return jsonify(Proposal=PROPOSAL_FIELDS, SiteVisit=VISIT_FIELDS)
+    def tpl_fields(): return jsonify(Proposal=PROPOSAL_FIELDS + [f["Code"] for f in own_fields("Proposal")], SiteVisit=VISIT_FIELDS + [f["Code"] for f in own_fields("SiteVisit")])
 
     def word(data, name):
         from flask import send_file
@@ -136,7 +239,7 @@ def register(app, x):
         v = {"PROPOSAL_NO": p["ProposalNo"], "ISSUE_DATE": long_date(a), "VALID_UNTIL": long_date(z), "CLIENT_NAME": c["CompanyName"] or full(c), "CLIENT_ADDRESS": ", ".join(q for q in (street, town) if q), "CLIENT_PHONE": c["Phone"] or (k and k["Phone"]), "CLIENT_EMAIL": c["Email"] or (k and k["Email"]),
              "CONTACT_NAME": full(k) or full(c), "PROPERTY_OWNER": (c["CompanyName"] or full(c)) if (p["PropertyOwnerName"] or "").strip().lower() == "same as client" else p["PropertyOwnerName"], "DESIGN_COMPANY": p["DesignCompanyName"], "PROJECT_SUMMARY": p["ProjectSummary"], "PROJECT_NAME": p["ProjectSummary"], "PROJECT_LOCATION": p["ProjectLocationText"], "PROJECT_ADDRESS": p["ProjectLocationText"],
              "DISCIPLINE": p["Discipline"], "PROJECT_TYPE": p["ProjectType"], "TOTAL_FEE": fee_text(p) if p["Fee"] or p["FeeType"] == "T&M" else "", "FEE_TYPE": {"Fixed": "Fixed fee", "T&M": "Time and materials", "NTE": "Not to exceed"}[p["FeeType"] or "Fixed"],
-             "HOURLY_RATE": usd(p["HourlyRate"]) if p["HourlyRate"] else "", "PROJECT_DESCRIPTION": "", "SCOPE": "", "COMPANY_NAME": company()}
+             "HOURLY_RATE": usd(p["HourlyRate"]) if p["HourlyRate"] else "", "PROJECT_DESCRIPTION": "", "SCOPE": "", "COMPANY_NAME": company(), **word_values("Proposal", pid)}
         hit = x.restricted_match(p["ProjectLocationText"], p["ProjectSummary"], c["CompanyName"], c["LastName"]); flags = [f"{hit} is on your restricted agency list. Read what the letter says about it before you send it."] if hit else []
         with Tx(): conn().execute("UPDATE Proposals SET LetterDate=?,LetterValid=? WHERE ProposalID=?", (a, z, pid)); audit("Letter", "Proposals", pid, p["ProposalNo"])
         return letter(tpl, v, f"{p['ProposalNo']} Proposal.docx", flags)
@@ -180,7 +283,7 @@ def register(app, x):
     @need("Projects.View")
     def visits(pj):
         x.visible_project(pj)
-        return jsonify(rows=[dict(r) for r in conn().execute(f"{VQ} WHERE v.ProjectID=? ORDER BY v.VisitNo DESC", (pj,))], people=[{"id": e[0], "name": e[1]} for e in conn().execute("SELECT EmployeeID,FirstName||' '||LastName FROM Employees WHERE Status='Active' ORDER BY 2")], me=g.user["emp"])
+        cv = field_values("SiteVisit"); return jsonify(discipline=x.visible_project(pj)["Discipline"] or "", rows=[{**dict(r), "Custom": cv.get(r["VisitID"], {})} for r in conn().execute(f"{VQ} WHERE v.ProjectID=? ORDER BY v.VisitNo DESC", (pj,))], people=[{"id": e[0], "name": e[1]} for e in conn().execute("SELECT EmployeeID,FirstName||' '||LastName FROM Employees WHERE Status='Active' ORDER BY 2")], me=g.user["emp"])
 
     @app.post("/api/projects/<int:pj>/visits")
     @need("Permits.Edit")
@@ -188,7 +291,7 @@ def register(app, x):
         x.visible_project(pj); f = visit_fields(body())
         with Tx():
             n = conn().execute("SELECT COALESCE(MAX(VisitNo),0)+1 FROM SiteVisits WHERE ProjectID=?", (pj,)).fetchone()[0]
-            vid = conn().execute(f"INSERT INTO SiteVisits(ProjectID,VisitNo,CreatedAt,CreatedBy,{','.join(f)}) VALUES(?,?,?,?,{','.join('?' * len(f))})", (pj, n, x.utcnow(), g.user["name"], *f.values())).lastrowid; audit("Create", "SiteVisits", vid, f["VisitDate"])
+            vid = conn().execute(f"INSERT INTO SiteVisits(ProjectID,VisitNo,CreatedAt,CreatedBy,{','.join(f)}) VALUES(?,?,?,?,{','.join('?' * len(f))})", (pj, n, x.utcnow(), g.user["name"], *f.values())).lastrowid; save_fields("SiteVisit", vid, body().get("Custom")); audit("Create", "SiteVisits", vid, f["VisitDate"])
         return jsonify(VisitID=vid, VisitNo=n), 201
 
     @app.route("/api/visits/<int:vid>", methods=["PUT", "DELETE"])
@@ -196,8 +299,8 @@ def register(app, x):
     def visit_edit(vid):
         r = row("SELECT * FROM SiteVisits WHERE VisitID=?", vid); x.visible_project(r["ProjectID"])
         with Tx():
-            if request.method == "DELETE": conn().execute("DELETE FROM SiteVisits WHERE VisitID=?", (vid,)); audit("Delete", "SiteVisits", vid, f"{r['VisitDate']}: {(r['Observed'] or '')[:200]}")
-            else: f = visit_fields({**dict(r), **body()}); conn().execute(f"UPDATE SiteVisits SET {','.join(k + '=?' for k in f)} WHERE VisitID=?", (*f.values(), vid)); audit("Edit", "SiteVisits", vid, f["VisitDate"])
+            if request.method == "DELETE": conn().execute("DELETE FROM CustomValues WHERE RecordID=? AND FieldID IN (SELECT FieldID FROM CustomFields WHERE Form='SiteVisit')", (vid,)); conn().execute("DELETE FROM SiteVisits WHERE VisitID=?", (vid,)); audit("Delete", "SiteVisits", vid, f"{r['VisitDate']}: {(r['Observed'] or '')[:200]}")
+            else: f = visit_fields({**dict(r), **body()}); conn().execute(f"UPDATE SiteVisits SET {','.join(k + '=?' for k in f)} WHERE VisitID=?", (*f.values(), vid)); save_fields("SiteVisit", vid, body().get("Custom")); audit("Edit", "SiteVisits", vid, f["VisitDate"])
         return jsonify(ok=True)
 
     @app.get("/api/visits/<int:vid>/report")
@@ -206,7 +309,7 @@ def register(app, x):
         r = row(f"{VQ} WHERE v.VisitID=?", vid); p = x.visible_project(r["ProjectID"]); m = conn().execute("SELECT Agency,PermitNo FROM Permits WHERE ProjectID=? AND Withdrawn=0 ORDER BY PermitID DESC LIMIT 1", (p["ProjectID"],)).fetchone()
         cl = conn().execute("SELECT COALESCE(NULLIF(CompanyName,''),TRIM(COALESCE(FirstName,'')||' '||COALESCE(LastName,''))) FROM Clients WHERE ClientID=?", (p["ClientID"],)).fetchone()
         v = {"COMPANY_NAME": company(), "PROJECT_NO": p["ProjectNo"], "PROJECT_NAME": p["ProjectName"], "PROJECT_ADDRESS": p["ProjectAddress"], "CLIENT_NAME": cl and cl[0], "PERMIT_NO": (m and m["PermitNo"]) or "Not recorded", "AGENCY": (m and m["Agency"]) or "Not recorded", "VISIT_NO": r["VisitNo"], "VISIT_DATE": long_date(r["VisitDate"]), "VISITED_BY": r["VisitedBy"],
-             "PEOPLE_PRESENT": r["Present"] or "Not recorded", "PURPOSE": r["Purpose"], "OBSERVATIONS": r["Observed"], "FOLLOW_UP": r["FollowUp"] or "None", "FOLLOW_UP_DATE": long_date(r["FollowUpDate"]) or "Not set", "REPORT_DATE": long_date(today())}
+             "PEOPLE_PRESENT": r["Present"] or "Not recorded", "PURPOSE": r["Purpose"], "OBSERVATIONS": r["Observed"], "FOLLOW_UP": r["FollowUp"] or "None", "FOLLOW_UP_DATE": long_date(r["FollowUpDate"]) or "Not set", "REPORT_DATE": long_date(today()), **word_values("SiteVisit", vid)}
         tid = request.args.get("template", type=int)                                # 0 = the simple built-in report, none = the first one of the firm
         tpl = None if tid == 0 else pick("SiteVisit", tid)
         if tpl is None and tid: raise ApiError(404, "That report template was deleted. Choose another one.")
