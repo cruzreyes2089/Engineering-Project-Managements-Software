@@ -1,4 +1,4 @@
-# Mex Pipe (formerly CRC Practice Manager)
+# The Mex Pipe (formerly CRC Practice Manager)
 
 One PC (the **server PC**) holds the company data. Everyone else uses a web browser. Nothing is installed on employee PCs except one certificate.
 
@@ -193,3 +193,16 @@ Open a project, then **Permits** or **RFIs and submittals**.
 3. Home reminds you about unsigned agreements, late work, and insurance or licenses that expire within 30 days on open projects.
 
 Only roles that see fees see the agreed fee. The project's Accounting window shows it next to the total cost, but does not add it, because the consultant's bills belong in Manager.io.
+
+## Hiring, HR and pay rates
+
+- **Staff > Open > HR and training:** hiring and leaving checklists, training with the next due date, emergency contact. Dates only: never type Social Security numbers or medical information.
+- The hiring checklist starts when you add a person. The leaving checklist starts when you deactivate one. Home shows what is left and what is late.
+- **Settings > HR checklists** changes the lists. They are a starting point for California, not legal advice.
+- **Staff > Open > Pay and billing rates:** for a raise press **+ New rate** and give the start date. Hours worked before that day keep the old rate, so finished projects do not change. **Correct** is only for typing mistakes.
+
+## Due dates and workload
+
+- **Projects > Open > Edit:** due date and type (Residential 1-2 units, Multifamily 3+ units, Commercial, Sign, Other). Home warns 14 days ahead.
+- **Projects > Workload ahead:** planned hours for each person for six weeks, out of the hours they have. Approved time off is taken out. Red means too much. Press **Plan** to set hours.
+- Staff see only their own planned hours. **Staff > Open > Edit > Hours a week** is for part-time people.

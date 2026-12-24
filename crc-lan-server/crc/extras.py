@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from flask import g, jsonify
 from . import db as dbm
 
+PROJECT_TYPES = ["Residential (1-2 units)", "Multifamily (3+ units)", "Commercial", "Sign", "Other"]
 DISCIPLINES = ["Structural", "Architectural", "Structural + Architectural", "Other"]
 RESULTS = {"RFI": ["Answered"], "Submittal": ["No exceptions taken", "Make corrections noted", "Revise and resubmit", "Rejected"]}
 
@@ -15,7 +16,7 @@ CAPS = [
     ("docs_add", "Projects", "Add documents", "Upload files to a project", ["Documents.Add"], "projects_view"),
     ("permits", "Projects", "Update permits, RFIs and submittals", "Add and edit plan check rounds, RFIs and submittals", ["Permits.Edit"], "projects_view"),
     ("consultants", "Projects", "Manage consultants", "Consultant list, agreements, due dates and insurance dates", ["Consultants.Edit"], "projects_view"),
-    ("projects_manage", "Projects", "Manage projects", "Edit projects, teams, tasks, QA/QC and scope changes. Sees every project", ["Projects.Edit", "ProjectAssignments.Edit", "Tasks.Edit", "ProjectParties.Edit", "Documents.Edit", "QAQC.ViewAll", "QAQC.Manage", "ScopeChange.View", "ScopeChange.ViewAll", "ScopeChange.Manage"], "projects_view"),
+    ("projects_manage", "Projects", "Manage projects", "Edit projects, due dates, teams, planned hours, tasks, QA/QC and scope changes. Sees every project", ["Projects.Edit", "ProjectAssignments.Edit", "Tasks.Edit", "ProjectParties.Edit", "Documents.Edit", "QAQC.ViewAll", "QAQC.Manage", "ScopeChange.View", "ScopeChange.ViewAll", "ScopeChange.Manage"], "projects_view"),
     ("projects_control", "Projects", "Authorize work and sign off", "Authorize, cancel or restrict a project, approve change orders, sign off QA/QC. Sees fees", ["Projects.Admin", "QAQC.Approve", "ScopeChange.Authorize"], "projects_manage"),
     ("clients_view", "Clients and proposals", "See clients and contacts", "", ["Clients.View", "Contacts.View"], None),
     ("clients_edit", "Clients and proposals", "Add and edit clients", "", ["Clients.Edit", "Contacts.Edit"], "clients_view"),
@@ -27,7 +28,7 @@ CAPS = [
     ("finance_export", "Money and reports", "Run payroll and the finance export", "Everyone's hours, late hours, final pay and invoice files", ["Reports.EmployeeTime", "Expenses.Admin"], None),
     ("approve_time", "People", "Approve time and time off", "Also enters or corrects time for others", ["TimeApproval.View", "TimeApproval.Edit", "TimeEntries.EnterForOthers", "TimeEntries.UseUnassignedProject", "Attendance.Manage"], "own_time"),
     ("approve_expenses", "People", "Approve expenses", "Decides what is billed to the client", ["Expenses.Approve", "Expenses.View", "Expenses.EnterForOthers"], None),
-    ("staff_records", "People", "See and edit staff records", "Names, titles, licenses and license reminders. No pay rates", ["Employees.View", "Employees.Edit", "LicenseAlerts.View"], None),
+    ("staff_records", "People", "See and edit staff records", "Names, licenses, hiring checklists, training and emergency contacts. No pay rates", ["Employees.View", "Employees.Edit", "LicenseAlerts.View"], None),
     ("pay_rates", "People", "See and edit pay and billing rates", "Cost rates, billing rates, leave hours. Marks final pay", ["Employees.Admin"], "staff_records"),
 ]
 CAP = {c[0]: c for c in CAPS}
@@ -422,6 +423,7 @@ def register(app, x):
             elif st == "Approved" and p["ExpiresDate"] and p["ExpiresDate"] <= (t + timedelta(days=30)).isoformat(): add(p, "Permit", f"{nm}: permit {'expired' if p['ExpiresDate'] < today else 'expires soon'}", p["ExpiresDate"], p["ExpiresDate"] < today)
         for l in conn().execute(f"{LOGQ} WHERE l.AnsweredDate IS NULL AND {live}", prm):
             if l["AssignedEmployeeID"] == g.user["emp"] or (l["DueDate"] and l["DueDate"] <= soon): add(l, l["Kind"], f"{l['LogNo']} {l['Title']}" + (f" ({l['AssignedTo']})" if l["AssignedTo"] else ""), l["DueDate"], bool(l["DueDate"] and l["DueDate"] < today))
+        for p in conn().execute(f"SELECT p.ProjectID,p.ProjectNo,p.ProjectName,p.TargetDate FROM Projects p WHERE p.TargetDate<=? AND {live}", [(t + timedelta(days=14)).isoformat(), *prm]): add(p, "Project", "Project due", p["TargetDate"], p["TargetDate"] < today)
         seen = set()
         for a in conn().execute(f"{AGQ} WHERE a.Cancelled=0 AND a.ReceivedDate IS NULL AND {live}", prm):
             if not a["SignedDate"]: add(a, "Consultant", f"{a['CompanyName']}: agreement not signed", None, False)

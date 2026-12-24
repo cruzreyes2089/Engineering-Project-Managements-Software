@@ -13,7 +13,7 @@ NO_AUTO_PK = {"InvoiceSequences", "ProjectDocumentStorageMeta", "CRCBackendInfo"
 EXTRA_COLUMNS = {
     "Proposals": ["ConflictAnswers TEXT", "ConflictCleared INTEGER", "ConflictNote TEXT", "ConflictBy TEXT", "ConflictAt TEXT",
                   "SignedAgreementAttached INTEGER DEFAULT 0", "CreatedBy INTEGER", "CreatedAt TEXT",
-                  "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Discipline TEXT"],
+                  "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Discipline TEXT", "ProjectType TEXT"],
     "Projects": ["Discipline TEXT", "CancelReason TEXT", "FeeType TEXT DEFAULT 'Fixed'", "HourlyRate REAL", "Restricted INTEGER DEFAULT 0", "ProposalID INTEGER", "WorkAuthorized INTEGER DEFAULT 0", "WorkAuthorizedBy TEXT",
                  "WorkAuthorizedAt TEXT", "RowVersion INTEGER DEFAULT 1", "FolderStatus TEXT DEFAULT 'Pending'"],
     "Contacts": ["Firm TEXT", "Role TEXT"],
@@ -21,7 +21,7 @@ EXTRA_COLUMNS = {
     "Expenses": ["CreatedByUserID INTEGER", "Miles REAL", "ExportBatchID INTEGER"],
     "ExportBatches": ["UndoneAt TEXT", "UndoneBy TEXT", "UndoReason TEXT", "PayrollSnap INTEGER"],
     "Users": ["LastLoginAt TEXT"],
-    "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1", "VacationHoursYear REAL", "SickHoursYear REAL", "SelfApprove INTEGER DEFAULT 0", "ClockSince TEXT", "EndDate TEXT"],
+    "Employees": ["TimeMethod TEXT DEFAULT 'Report'", "Exempt INTEGER DEFAULT 1", "VacationHoursYear REAL", "SickHoursYear REAL", "SelfApprove INTEGER DEFAULT 0", "ClockSince TEXT", "EndDate TEXT", "EmergencyRelation TEXT", "WeeklyHours REAL"],
     "ProjectDocuments": ["EngagementNo TEXT", "StorageArea TEXT", "Sha256 TEXT", "Subfolder TEXT", "AddedByUserID INTEGER", "ChangeOrderID INTEGER"],
 }
 SERVER_DDL = """
@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS Consultants(ConsultantID INTEGER PRIMARY KEY AUTOINCR
   ProfessionalExpires TEXT, GeneralExpires TEXT, WorkersExpires TEXT, W9 INTEGER NOT NULL DEFAULT 0, Inactive INTEGER NOT NULL DEFAULT 0, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT);
 CREATE TABLE IF NOT EXISTS ProjectConsultants(ProjectConsultantID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, ConsultantID INTEGER NOT NULL, Scope TEXT NOT NULL, Fee REAL, SignedDate TEXT, DueDate TEXT, ReceivedDate TEXT,
   Cancelled INTEGER NOT NULL DEFAULT 0, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT);
+CREATE TABLE IF NOT EXISTS EmployeeRates(RateID INTEGER PRIMARY KEY AUTOINCREMENT, EmployeeID INTEGER NOT NULL, StartDate TEXT NOT NULL, BillableRate REAL, CostRate REAL, Reason TEXT, CreatedAt TEXT, CreatedBy TEXT, UNIQUE(EmployeeID,StartDate));
+CREATE TABLE IF NOT EXISTS HRItems(ItemID INTEGER PRIMARY KEY AUTOINCREMENT, EmployeeID INTEGER NOT NULL, List TEXT NOT NULL, Title TEXT NOT NULL, DueDate TEXT, DoneDate TEXT, DoneBy TEXT, NotNeeded INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS Training(TrainingID INTEGER PRIMARY KEY AUTOINCREMENT, EmployeeID INTEGER NOT NULL, Course TEXT NOT NULL, CompletedDate TEXT, NextDue TEXT, Notes TEXT);
+CREATE TABLE IF NOT EXISTS PlannedHours(PlanID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, EmployeeID INTEGER NOT NULL, WeekStart TEXT NOT NULL, Hours REAL NOT NULL, UNIQUE(ProjectID,EmployeeID,WeekStart));
 CREATE TABLE IF NOT EXISTS Permits(PermitID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Agency TEXT NOT NULL, PermitType TEXT, PermitNo TEXT, ApprovedDate TEXT, ExpiresDate TEXT, Withdrawn INTEGER NOT NULL DEFAULT 0, Notes TEXT, CreatedAt TEXT, CreatedBy TEXT);
 CREATE TABLE IF NOT EXISTS PlanCheckRounds(RoundID INTEGER PRIMARY KEY AUTOINCREMENT, PermitID INTEGER NOT NULL, RoundNo INTEGER NOT NULL, SubmittedDate TEXT NOT NULL, ExpectedDate TEXT, CommentsDate TEXT, ResponseDue TEXT, Notes TEXT, UNIQUE(PermitID,RoundNo));
 CREATE TABLE IF NOT EXISTS ProjectLog(LogID INTEGER PRIMARY KEY AUTOINCREMENT, ProjectID INTEGER NOT NULL, Kind TEXT NOT NULL, Seq INTEGER NOT NULL, LogNo TEXT NOT NULL, RefNo TEXT, Title TEXT NOT NULL, FromParty TEXT, ReceivedDate TEXT NOT NULL,

@@ -65,8 +65,12 @@ fieldset{border:1px solid var(--bd);border-radius:8px;margin:8px 0}fieldset .chk
 .hello h1{font-size:26px;margin:8px 0 2px}.hello p{margin:0 0 16px}
 .todo h2{margin:4px 0 8px}.trow{display:grid;grid-template-columns:10px 1fr auto;gap:14px;align-items:center;padding:11px 2px;border-top:1px solid var(--bd)}.trow small{display:block;color:var(--mut);margin-top:1px}.trow b{font-weight:600}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--bd)}.d2{background:var(--bad)}.d1{background:#d79a2b}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.tile{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px 16px;text-align:left;color:var(--fg);cursor:pointer}.tile:hover{border-color:var(--ac)}.tile b{display:block;font-size:24px}.tile span{color:var(--mut)}
+.tiles{margin-bottom:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.tile{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px 16px;text-align:left;color:var(--fg);cursor:pointer}.tile:hover{border-color:var(--ac)}.tile b{display:block;font-size:24px}.tile span{color:var(--mut)}
 .card{padding:16px}
 @media(max-width:640px){.bgroup{grid-template-columns:1fr}}
 @media print{.subtabs,.banner{display:none}}
 .nw{white-space:nowrap}.rmx td:first-child{min-width:220px}
+.plan td,.plan th{vertical-align:middle}.plan input{width:58px}.pc{position:relative;padding-bottom:7px;white-space:nowrap;color:var(--mut)}.pc b{color:var(--fg)}.pc i{position:absolute;left:0;bottom:0;height:3px;border-radius:2px;background:var(--ac)}.pc.over,.pc.over b{color:var(--bad)}.pc.over i{background:var(--bad)}
+.hri{grid-template-columns:20px 1fr auto;padding:8px 2px}.hri input{width:17px;height:17px;margin:0}small.bad{color:var(--bad)!important}summary{cursor:pointer;color:var(--mut);padding:8px 0}textarea{width:100%;box-sizing:border-box}
+.brand{line-height:1.2}.brand b{display:block;font-size:15px}.brand small{color:var(--mut)}
+h2 button.p,h2 button.s{font-size:14px;vertical-align:middle;margin-left:8px}

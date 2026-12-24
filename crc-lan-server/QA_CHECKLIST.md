@@ -1,4 +1,4 @@
-# Mex Pipe - go-live test list
+# The Mex Pipe - go-live test list
 
 **Goal:** decide with evidence that this version is safe to use for real work.
 
@@ -396,3 +396,11 @@ Ask two employees to do these on their own while you watch.
 - [ ] Staff > Roles and permissions > Change permissions on Staff: remove one item, save, sign in as tester-staff and see that it is gone. **Undo changes** brings it back.
 - [ ] Consultants: add a firm with insurance that expired last week. Add it to an active project without a signed date. Home shows both problems.
 - [ ] Sign in as a Project Manager: the consultant's agreed fee is not shown.
+
+## Retest after the HR, rates and workload build
+- [ ] Note a project's labor cost in **Accounting**. Add a new cost rate for tester-staff that starts next Monday. The project's labor cost is unchanged.
+- [ ] Staff > New employee: leave the checklist box ticked. Home shows "Hiring checklist". Tick items, mark one **Not needed**.
+- [ ] Add a training due next week: Home shows it. Add the same training with today's completed date: it leaves Home.
+- [ ] Projects > Workload ahead: plan 50 h for one person next week. The week turns red and Home says there is too much planned.
+- [ ] Sign in as tester-staff: Projects > My planned hours shows only their own row.
+- [ ] Project > Edit: set a due date within 14 days and a type. Home shows the due date and the **Type** filter finds the project.

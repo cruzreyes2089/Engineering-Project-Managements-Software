@@ -1,4 +1,4 @@
-# Mex Pipe - what is built, what is open
+# The Mex Pipe - what is built, what is open
 
 Last updated December 23, 2026, with the build that adds roles, permits, RFIs and disciplines.
 
@@ -75,9 +75,7 @@ Invoices, payments, A/R, billing review, printable invoices and financial report
 - Manager over HTTPS (optional test, not needed).
 
 ## 5. Open decisions
-1. **Pay rate history.** Project labor cost uses each person's current cost rate, so a raise also changes the cost of past work. Build dated rates before the first raise.
-2. **HR:** hire and leave checklist, training dates, emergency contact.
-3. **Planning ahead:** project due date and planned hours per person. Useful from about the third person.
+None.
 
 
 ## 6. Not planned
@@ -93,7 +91,7 @@ Reading Access forms and VBA code. The `.accdb` front-end is a binary file that 
 ## Decided not to build
 - Drawing issue log: plan check rounds and the Sent Out folder already show what went out and when. Revisit if contractors dispute which revision they received.
 - Clear-test-data tool, Access import, separate Manager.io customer name.
-- Phases, staffing plans, Gantt charts, invoicing (owner decisions). Client portal (would expose the server to the internet).
+- Phases, Gantt charts, invoicing (owner decisions). Client portal (would expose the server to the internet).
 
 ## Open before the first employee starts
 - Check the Windows permissions of the shared **Administration** folder. The app hides contracts from staff, but Windows decides who can open the folder directly.
@@ -102,3 +100,10 @@ Reading Access forms and VBA code. The `.accdb` front-end is a binary file that 
 - Consultants: list, insurance and license dates, agreements per project, reminders on Home.
 - Home is one to-do list and four numbers. Larger buttons in one style. Project and proposal windows group their buttons. Sub-tabs stay in place while scrolling.
 - Known limit: "Go back to previous version" to the build of December 23 (d57204a) switches a few permissions back on in changed built-in roles. Check the roles after going back.
+
+## Third build of December 23, 2026
+- Dated pay and billing rates. Labor cost uses the cost rate on the day worked; approval stores the billing rate of the day worked.
+- HR window: hiring and leaving checklists (editable in Settings), training with due dates, emergency contact.
+- Project due date, project type, planned hours per person per week and the workload view.
+- App name is final: The Mex Pipe. It shows in the top corner with the company name below it.
+- Known limit: the previous version does not know dated rates. If you go back to it, project cost uses today's rate again until you update.

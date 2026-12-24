@@ -8,7 +8,8 @@ from . import db as dbm
 from . import backups
 from .overtime import split_week
 from . import folders as fl
-from . import extras, APP_NAME
+from . import extras, people, APP_NAME
+from .people import rate_sql
 
 def _version():
     h = hashlib.sha256()                                                                 # changes whenever a screen file changes
@@ -230,7 +231,7 @@ def create_app(data_dir, today=None):
 
     @app.get("/api/me")
     def me():
-        u = current(); return jsonify(user=u["name"], firstName=(conn().execute("SELECT FirstName FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or [""])[0], role=u["role"], roleLabel=extras.LABELS.get(u["role"], u["role"]), preview=u["view"], appName=app_name(), disciplines=extras.DISCIPLINES, employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
+        u = current(); return jsonify(user=u["name"], firstName=(conn().execute("SELECT FirstName FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or [""])[0], role=u["role"], roleLabel=extras.LABELS.get(u["role"], u["role"]), preview=u["view"], appName=app_name(), disciplines=extras.DISCIPLINES, projectTypes=extras.PROJECT_TYPES, employeeId=u["emp"], timeMethod=(conn().execute("SELECT TimeMethod FROM Employees WHERE EmployeeID=?", (u["emp"],)).fetchone() or ["Report"])[0], permissions=sorted(u["perms"]),
                                       businessDate=business_today().isoformat(), company=company()["Name"],
                        clockUsers=conn().execute("SELECT COUNT(*) FROM Employees WHERE Status='Active' AND TimeMethod='Clock'").fetchone()[0])
 
@@ -427,6 +428,11 @@ def create_app(data_dir, today=None):
         if v and v not in extras.DISCIPLINES: raise ApiError(400, "Choose the discipline from the list.")
         return v
 
+    def project_type(d):
+        v = d.get("ProjectType") or None
+        if v and v not in extras.PROJECT_TYPES: raise ApiError(400, "Choose the project type from the list.")
+        return v
+
     @app.post("/api/proposals")
     @need("Proposals.Edit")
     def proposal_create():
@@ -445,9 +451,9 @@ def create_app(data_dir, today=None):
             if cl_["Status"] == "Inactive": raise ApiError(409, "This client is inactive. Reactivate it on the Clients tab first.")
             today = business_today(); no = allocate_number(today.year, "proposal")
             cur = conn().execute("""INSERT INTO Proposals(ProposalNo,ClientID,ProposalDate,Fee,Status,Notes,ProjectSummary,ProjectLocationText,
-               PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate,Discipline) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               PropertyOwnerName,DesignCompanyName,CreatedBy,CreatedAt,FeeType,HourlyRate,Discipline,ProjectType) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                (no, d["ClientID"], today.isoformat(), fee, "Draft", d.get("Notes"), d["ProjectSummary"], d["ProjectLocationText"],
-                d.get("PropertyOwnerName"), d.get("DesignCompanyName"), g.user["id"], utcnow(), ft, rate if ft in ("T&M", "NTE") else None, discipline(d)))
+                d.get("PropertyOwnerName"), d.get("DesignCompanyName"), g.user["id"], utcnow(), ft, rate if ft in ("T&M", "NTE") else None, discipline(d), project_type(d)))
             conn().execute("INSERT INTO ProposalStatusAudit(ProposalID,ChangedAt,IsAutomatic,NewStatus,ChangedBy,Reason) VALUES(?,?,?,?,?,?)",
                            (cur.lastrowid, utcnow(), 0, "Draft", g.user["name"], "Created"))
             conn().execute("INSERT INTO EngagementFolders VALUES(?,?,?,?,?,?)", (no, None, None, "Pending", None, utcnow()))
@@ -608,9 +614,9 @@ def create_app(data_dir, today=None):
             if p["Status"] not in ("Issued", "Draft"): raise ApiError(409, f"Cannot accept a {p['Status']} proposal.")
             # proposals numbered before separate numbering (no "P") keep their number; new ones get the next project number
             pno = p["ProposalNo"] if not p["ProposalNo"].startswith("P") else allocate_number(business_today().year)
-            cur = conn().execute("""INSERT INTO Projects(ProjectNo,ClientID,ProjectName,ProjectAddress,Status,ContractAmount,ScopeNotes,CreatedAt,ProposalID,FeeType,HourlyRate,BillingMethod,Discipline)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""", (pno, p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
-               "Pending Authorization", p["Fee"], p["Scope"], utcnow(), pid, p["FeeType"], p["HourlyRate"], p["FeeType"], p["Discipline"]))
+            cur = conn().execute("""INSERT INTO Projects(ProjectNo,ClientID,ProjectName,ProjectAddress,Status,ContractAmount,ScopeNotes,CreatedAt,ProposalID,FeeType,HourlyRate,BillingMethod,Discipline,ProjectType)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (pno, p["ClientID"], p["ProjectSummary"], p["ProjectLocationText"],
+               "Pending Authorization", p["Fee"], p["Scope"], utcnow(), pid, p["FeeType"], p["HourlyRate"], p["FeeType"], p["Discipline"], p["ProjectType"]))
             pj = cur.lastrowid
             conn().execute("UPDATE Proposals SET ProjectID=? WHERE ProposalID=?", (pj, pid))
             transition(pid, ["Issued", "Draft"], "Accepted", {"AcceptedDate": utcnow()[:10], "AcceptedBy": g.user["name"], "AcceptanceNote": d.get("note")})
@@ -654,11 +660,11 @@ def create_app(data_dir, today=None):
     @need("Projects.View")
     def projects():
         u = g.user
-        base = """SELECT p.ProjectID,p.ProjectNo,p.ProjectName,p.ProjectAddress,p.Status,p.ClientID,p.FolderStatus,p.WorkAuthorized,
-                  p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,p.Discipline,(SELECT pr.ProposalNo FROM Proposals pr WHERE pr.ProposalID=p.ProposalID) ProposalNo,
+        base = f"""SELECT p.ProjectID,p.TargetDate DueDate,p.ProjectNo,p.ProjectName,p.ProjectAddress,p.Status,p.ClientID,p.FolderStatus,p.WorkAuthorized,
+                  p.ContractAmount,p.FeeType,p.HourlyRate,p.Restricted,p.Discipline,p.ProjectType,(SELECT pr.ProposalNo FROM Proposals pr WHERE pr.ProposalID=p.ProposalID) ProposalNo,
                   (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
                   (SELECT TRIM(COALESCE(k.FirstName,'')||' '||COALESCE(k.LastName,''))||COALESCE(' '||k.Phone,'') FROM Contacts k WHERE k.ClientID=p.ClientID ORDER BY k.IsPrimary DESC,k.ContactID LIMIT 1) ClientContact,
-                  CASE WHEN p.FeeType='NTE' AND p.ContractAmount>0 THEN ROUND(100.0*(SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,(SELECT e.BillableRate FROM Employees e WHERE e.EmployeeID=t.EmployeeID),(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t
+                  CASE WHEN p.FeeType='NTE' AND p.ContractAmount>0 THEN ROUND(100.0*(SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,{rate_sql('BillableRate')},(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t
                        WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus IN ('Draft','Pending','Approved'))/p.ContractAmount,0) END CapUsed FROM Projects p"""
         if sees_all_projects(u): rows = conn().execute(base + " ORDER BY p.ProjectNo DESC").fetchall()
         elif visibility_mode() == "All":
@@ -704,8 +710,8 @@ def create_app(data_dir, today=None):
     def employees():
         if not {"Employees.View", "Users.View"} & g.user["perms"]:                       # someone who builds project teams needs names, not personal details
             return jsonify([dict(r) for r in conn().execute("SELECT EmployeeID,EmployeeNo,FirstName,LastName,JobTitle,Status FROM Employees ORDER BY LastName")])
-        cols = "EmployeeID,EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,Status,LicenseType,LicenseNo,LicenseExpiration,TimeMethod,Exempt,SelfApprove"
-        if "Employees.Admin" in g.user["perms"]: cols += ",HireDate,BillableRate,CostRate,VacationHoursYear,SickHoursYear"
+        cols = "EmployeeID,EmployeeNo,FirstName,LastName,JobTitle,Email,Phone,Status,LicenseType,LicenseNo,LicenseExpiration,TimeMethod,Exempt,SelfApprove,WeeklyHours"; day_ = f"'{business_today().isoformat()}'"
+        if "Employees.Admin" in g.user["perms"]: cols += f",HireDate,VacationHoursYear,SickHoursYear,{rate_sql('BillableRate', 'Employees.EmployeeID', day_)} BillableRate,{rate_sql('CostRate', 'Employees.EmployeeID', day_)} CostRate"
         return jsonify([dict(r) for r in conn().execute(f"SELECT {cols} FROM Employees ORDER BY LastName")])
 
     @app.post("/api/employees")
@@ -993,7 +999,7 @@ def create_app(data_dir, today=None):
             billable = 1 if d.get("billable", t["Billable"] if t["Billable"] is not None else 1) else 0
             rate = None
             if billable:
-                rate = emp_rate(t["EmployeeID"])
+                rate = emp_rate(t["EmployeeID"], t["WorkDate"])
             cur = conn().execute("""UPDATE TimeEntries SET ApprovalStatus=?,Approved=?,ApprovedByEmployeeID=?,ApprovalDate=?,ApprovalNotes=?,
                 Billable=?,BillingRate=?,RowVersion=RowVersion+1 WHERE TimeEntryID=? AND ApprovalStatus='Pending'""",
                 (dec, 1 if dec == "Approved" else 0, g.user["emp"], utcnow(), d.get("notes"), billable, rate, tid))
@@ -1168,12 +1174,11 @@ def create_app(data_dir, today=None):
             if dec == "Approved":
                 if conn().execute("SELECT 1 FROM TimeOff WHERE EmployeeID=? AND Status='Pending' AND StartDate<=? AND EndDate>=?", (emp, sun.isoformat(), mon.isoformat())).fetchone():
                     raise ApiError(409, "Decide the pending time-off request for this week first.")
-                rate = emp_rate(emp)
                 nb = set(d.get("nonBillableProjectIds") or [])
-                for e in conn().execute("SELECT TimeEntryID,ProjectID,Activity FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Pending'", (emp, mon.isoformat(), sun.isoformat())).fetchall():
+                for e in conn().execute("SELECT TimeEntryID,ProjectID,Activity,WorkDate FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus='Pending'", (emp, mon.isoformat(), sun.isoformat())).fetchall():
                     bill = 1 if e["ProjectID"] and e["ProjectID"] not in nb and (conn().execute("SELECT FeeType FROM Projects WHERE ProjectID=?", (e["ProjectID"],)).fetchone() or [""])[0] in ("T&M", "NTE") else 0   # Fixed-fee time is never billed by the hour
                     conn().execute("UPDATE TimeEntries SET ApprovalStatus='Approved',Approved=1,ApprovedByEmployeeID=?,ApprovalDate=?,ApprovalNotes=?,Billable=?,BillingRate=?,RowVersion=RowVersion+1 WHERE TimeEntryID=?",
-                                   (g.user["emp"], utcnow(), d.get("notes"), bill, rate if bill else None, e["TimeEntryID"]))
+                                   (g.user["emp"], utcnow(), d.get("notes"), bill, emp_rate(emp, e["WorkDate"]) if bill else None, e["TimeEntryID"]))
                     conn().execute("INSERT INTO TimeApprovalAudit(TimeEntryID,ActionDate,ActionByUserID,ActionByEmployeeID,ActionType,PreviousStatus,NewStatus,Notes) VALUES(?,?,?,?,?,?,?,?)",
                                    (e["TimeEntryID"], utcnow(), g.user["id"], g.user["emp"], "Approved", "Pending", "Approved", d.get("notes")))
                 new = "Approved"
@@ -1372,17 +1377,17 @@ def create_app(data_dir, today=None):
     @need("Reports.ProjectFinancial")
     def project_profit(pj):
         p = visible_project(pj); c = conn()
-        hrs, labor = c.execute("""SELECT COALESCE(SUM(t.Hours),0),COALESCE(SUM(t.Hours*COALESCE(e.CostRate,0)),0) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
+        hrs, labor = c.execute(f"""SELECT COALESCE(SUM(t.Hours),0),COALESCE(SUM(t.Hours*COALESCE({rate_sql('CostRate')},0)),0) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
               WHERE t.ProjectID=? AND t.ApprovalStatus='Approved'""", (pj,)).fetchone()
         pend = c.execute("SELECT COALESCE(SUM(Hours),0) FROM TimeEntries WHERE ProjectID=? AND ApprovalStatus IN ('Draft','Pending')", (pj,)).fetchone()[0]
         exp = c.execute("SELECT COALESCE(SUM(Amount),0) FROM Expenses WHERE ProjectID=?", (pj,)).fetchone()[0]
-        nocost = c.execute("""SELECT COUNT(DISTINCT t.EmployeeID) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
-              WHERE t.ProjectID=? AND t.ApprovalStatus='Approved' AND COALESCE(e.CostRate,0)=0""", (pj,)).fetchone()[0]
+        nocost = c.execute(f"""SELECT COUNT(DISTINCT t.EmployeeID) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
+              WHERE t.ProjectID=? AND t.ApprovalStatus='Approved' AND COALESCE({rate_sql('CostRate')},0)=0""", (pj,)).fetchone()[0]
         out = {"projectNo": p["ProjectNo"], "approvedHours": hrs, "pendingHours": pend, "laborCost": round(labor, 2), "expenses": round(exp, 2), "totalCost": round(labor + exp, 2),
                "employeesWithoutCostRate": nocost, "consultants": c.execute("SELECT COALESCE(SUM(Fee),0) FROM ProjectConsultants WHERE ProjectID=? AND Cancelled=0", (pj,)).fetchone()[0], "invoiced": None, "paid": None, "margin": None, "capUsedPct": None,
-               "note": "Management estimate, not accounting. Labor cost = approved hours x employee cost rate. Revenue comes from Manager.io."}
+               "note": "Management estimate, not accounting. Labor cost = approved hours x the cost rate on the day worked. Revenue comes from Manager.io."}
         if p["FeeType"] == "NTE" and p["ContractAmount"]:
-            val = conn().execute("SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,(SELECT e.BillableRate FROM Employees e WHERE e.EmployeeID=t.EmployeeID),(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t JOIN Projects p ON p.ProjectID=t.ProjectID WHERE t.ProjectID=? AND t.ApprovalStatus IN ('Draft','Pending','Approved')", (pj,)).fetchone()[0]
+            val = conn().execute(f"SELECT COALESCE(SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,{rate_sql('BillableRate')},(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)),0) FROM TimeEntries t JOIN Projects p ON p.ProjectID=t.ProjectID WHERE t.ProjectID=? AND t.ApprovalStatus IN ('Draft','Pending','Approved')", (pj,)).fetchone()[0]
             out["capUsedPct"] = round(100.0 * val / p["ContractAmount"], 0)
         try:
             by, _ = mgr.link(mgr_data(), [p["ProjectNo"]]); t = mgr.totals(by.get(p["ProjectNo"], []))
@@ -1409,6 +1414,10 @@ def create_app(data_dir, today=None):
             if "Projects.Admin" not in g.user["perms"] and "ProjectPlanning.Financial" not in g.user["perms"]:
                 for k in ("FeeType", "ContractAmount", "HourlyRate"): d.pop(k, None)     # someone who cannot see the fee must not overwrite it
             if "Discipline" in d: sets.append("Discipline=?"); vals.append(discipline(d))
+            if "ProjectType" in d: sets.append("ProjectType=?"); vals.append(project_type(d))
+            if "DueDate" in d:
+                try: vals.append(date.fromisoformat(d["DueDate"]).isoformat() if d["DueDate"] else None); sets.append("TargetDate=?")
+                except (TypeError, ValueError): raise ApiError(400, "The due date must look like 2026-12-23.")
             for k in ("ProjectName", "ProjectAddress", "ScopeNotes"):
                 if k in d: sets.append(f"{k}=?"); vals.append((d[k] or "").strip() or None)
             if "FeeType" in d:
@@ -1458,6 +1467,7 @@ def create_app(data_dir, today=None):
                     if k in ("ProjectSummary", "ProjectLocationText") and not v: raise ApiError(400, f"{k} is required.")
                     sets.append(f"{k}=?"); vals.append(v)
             if "Discipline" in d: sets.append("Discipline=?"); vals.append(discipline(d))
+            if "ProjectType" in d: sets.append("ProjectType=?"); vals.append(project_type(d))
             ft = d.get("FeeType", p["FeeType"])
             if ft not in FEE_TYPES: raise ApiError(400, "FeeType must be Fixed, T&M or NTE.")
             try:
@@ -1486,7 +1496,7 @@ def create_app(data_dir, today=None):
             if k in ("LicenseExpiration", "HireDate") and v:
                 try: date.fromisoformat(v)
                 except ValueError: raise ApiError(400, f"{k} must be a date (YYYY-MM-DD).")
-            if k in ("BillableRate", "CostRate", "VacationHoursYear", "SickHoursYear") and v not in (None, ""):
+            if k in ("BillableRate", "CostRate", "VacationHoursYear", "SickHoursYear", "WeeklyHours") and v not in (None, ""):
                 try: v = float(v); assert v >= 0
                 except (ValueError, AssertionError): raise ApiError(400, f"{k} must be a positive number.")
             if k in ("FirstName", "LastName") and not (v or "").strip(): raise ApiError(400, f"{k} is required.")
@@ -1497,12 +1507,14 @@ def create_app(data_dir, today=None):
     @need("Employees.Edit")
     def employee_edit(eid):
         d = body(); admin = "Employees.Admin" in g.user["perms"]
-        fields = ["FirstName", "LastName", "JobTitle", "Email", "Phone", "LicenseType", "LicenseNo", "LicenseExpiration"] + (["HireDate", "BillableRate", "CostRate", "VacationHoursYear", "SickHoursYear"] if admin else [])
+        fields = ["FirstName", "LastName", "JobTitle", "Email", "Phone", "LicenseType", "LicenseNo", "LicenseExpiration", "WeeklyHours"] + (["HireDate", "BillableRate", "CostRate", "VacationHoursYear", "SickHoursYear"] if admin else [])
         with Tx():
             if not conn().execute("SELECT 1 FROM Employees WHERE EmployeeID=?", (eid,)).fetchone(): raise ApiError(404, "Not found.")
             sets, vals = clean_emp(d, fields)
             if not sets: raise ApiError(400, "Nothing to change.")
             conn().execute(f"UPDATE Employees SET {','.join(sets)} WHERE EmployeeID=?", vals + [eid])
+            rs = [(k, v) for k, v in zip(sets, vals) if k in ("BillableRate=?", "CostRate=?")]
+            if rs: conn().execute(f"UPDATE EmployeeRates SET {','.join(k for k, _ in rs)} WHERE EmployeeID=? AND StartDate=(SELECT MAX(StartDate) FROM EmployeeRates WHERE EmployeeID=? AND StartDate<=?)", [v for _, v in rs] + [eid, eid, business_today().isoformat()])      # a correction of today's rate
             audit("Edit", "Employees", eid, ",".join(k for k in d if k in fields))
         return jsonify(ok=True)
 
@@ -2475,12 +2487,12 @@ def create_app(data_dir, today=None):
     @need("Reports.ProjectSummary")
     def rpt_proj():
         u = g.user; fin = "Reports.ProjectFinancial" in u["perms"]; cond, prm = project_visibility_cond(u)
-        rows = conn().execute(f"""SELECT p.ProjectNo,p.ProjectName,p.Discipline,p.Status,p.FeeType,p.ContractAmount,p.HourlyRate,
+        rows = conn().execute(f"""SELECT p.ProjectNo,p.ProjectName,p.Discipline,p.ProjectType,p.Status,p.FeeType,p.ContractAmount,p.HourlyRate,
           (SELECT COALESCE(NULLIF(c.CompanyName,''),c.LastName) FROM Clients c WHERE c.ClientID=p.ClientID) ClientName,
           COALESCE((SELECT SUM(Hours) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) ApprovedHours,
-          COALESCE((SELECT SUM(t.Hours*COALESCE(e.CostRate,0)) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) LaborCost,
+          COALESCE((SELECT SUM(t.Hours*COALESCE({rate_sql('CostRate')},0)) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus='Approved'),0) LaborCost,
           COALESCE((SELECT SUM(Hours) FROM TimeEntries t WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus IN ('Draft','Pending')),0) PendingHours,
-          COALESCE((SELECT SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,e.BillableRate,(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
+          COALESCE((SELECT SUM(t.Hours*COALESCE(p.HourlyRate,t.BillingRate,{rate_sql('BillableRate')},(SELECT CAST(SettingValue AS REAL) FROM Settings WHERE SettingName='DefaultTMRate'),0)) FROM TimeEntries t JOIN Employees e ON e.EmployeeID=t.EmployeeID
               WHERE t.ProjectID=p.ProjectID AND t.ApprovalStatus IN ('Draft','Pending','Approved') AND COALESCE(t.Billable,1)=1),0) BillableAmt,
           COALESCE((SELECT SUM(Amount) FROM Expenses x WHERE x.ProjectID=p.ProjectID),0) Expenses
           FROM Projects p WHERE {cond} ORDER BY p.ProjectNo DESC""", prm).fetchall()
@@ -2953,9 +2965,9 @@ def create_app(data_dir, today=None):
         try: return float(r[0]) if r and r[0] else None
         except (TypeError, ValueError): return None
 
-    def emp_rate(eid):
-        """Employee's own billable rate, or the company default when none is set."""
-        r = conn().execute("SELECT BillableRate FROM Employees WHERE EmployeeID=?", (eid,)).fetchone()
+    def emp_rate(eid, on=None):
+        """Employee's own billable rate on that day, or the company default when none is set."""
+        r = conn().execute(f"SELECT {rate_sql('BillableRate', '?1', '?2')}", (eid, on or business_today().isoformat())).fetchone()
         return r[0] if r and r[0] is not None else default_rate()
 
     @app.get("/api/settings/tm-rate")
@@ -3026,6 +3038,7 @@ def create_app(data_dir, today=None):
         t = (Path(app.static_folder) / "index.html").read_text(encoding="utf-8"); return t.replace("{v}", VERSION).replace("{name}", html.escape(app_name()))
 
     from types import SimpleNamespace
-    extras.register(app, SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone))
+    shared = SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone)
+    extras.register(app, shared); people.register(app, shared)
 
     return app

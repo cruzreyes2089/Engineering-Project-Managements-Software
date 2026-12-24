@@ -1,6 +1,6 @@
 # Engineering Project Management Software
 
-Mex Pipe (formerly CRC Practice Manager) is a developing open-source Windows desktop application for engineering, architecture, and other professional services firms.
+The Mex Pipe (formerly CRC Practice Manager) is a developing open-source Windows desktop application for engineering, architecture, and other professional services firms.
 
 ## Project goals
 

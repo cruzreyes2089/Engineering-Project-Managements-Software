@@ -36,7 +36,7 @@ async function rolesCard(){const box=$('#rolebox');if(!box||!await loadAccessRol
  box.querySelectorAll('[data-rreset]').forEach(b=>b.onclick=async()=>{const r=by(b.dataset.rreset);if(!await askOk(`Put "${r.label}" back to how it came with the app?`,'Undo changes'))return;try{await api('POST',`/roles/${r.id}/reset`);note('Done',1);rolesCard()}catch(e){}});
  box.querySelectorAll('[data-rdel]').forEach(b=>b.onclick=async()=>{const r=by(b.dataset.rdel);if(!await askOk(`Delete the role "${r.label}"?`,'Delete'))return;try{await api('DELETE','/roles/'+r.id);note('Deleted',1);rolesCard()}catch(e){}});
  box.querySelectorAll('[data-rtry]').forEach(b=>b.onclick=async()=>{try{await api('POST','/roles/preview',{role:by(b.dataset.rtry).name});sessionStorage.setItem('tab','Home');boot()}catch(e){}})}
-async function appNameCard(){const i=$('#apn');if(!i)return;i.value=ME.appName;$('#apns').onclick=async()=>{try{const r=await api('POST','/settings/app-name',{name:val('apn')});ME.appName=r.name;document.title=r.name;note('Saved',1)}catch(e){}};$('#con').value=ME.company;$('#cons').onclick=async()=>{try{const r=await api('POST','/settings/company-name',{name:val('con')});ME.company=r.name;$('header b').textContent=r.name;note('Saved',1)}catch(e){}}}
+async function appNameCard(){const i=$('#apn');if(!i)return;i.value=ME.appName;$('#apns').onclick=async()=>{try{const r=await api('POST','/settings/app-name',{name:val('apn')});ME.appName=r.name;document.title=r.name;$('header b').textContent=r.name;note('Saved',1)}catch(e){}};$('#con').value=ME.company;$('#cons').onclick=async()=>{try{const r=await api('POST','/settings/company-name',{name:val('con')});ME.company=r.name;$('#cobrand').textContent=r.name;note('Saved',1)}catch(e){}}}
 
 // ---------- permits and plan check ----------
 const PTYPES=['','Building','Sign','Grading','Electrical','Mechanical','Plumbing','Planning','Encroachment','Fire','Other'];
@@ -95,13 +95,14 @@ async function projConsultants(id,no){const d=await api('GET',`/projects/${id}/c
 
 // ---------- Home: one short list of what to do, then four numbers ----------
 let HOMEALL=false;
-async function home(){ME=await api('GET','/me');const [d,dl]=await Promise.all([api('GET','/dashboard'),can('Projects.View')?api('GET','/deadlines',null,null,true).catch(()=>[]):[]]);const cc=await clockCard();ME.__open=cc.includes('Clock out');
+async function home(){ME=await api('GET','/me');const [d,pr,dl]=await Promise.all([api('GET','/dashboard'),api('GET','/people/reminders',null,null,true).catch(()=>[]),can('Projects.View')?api('GET','/deadlines',null,null,true).catch(()=>[]):[]]);const cc=await clockCard();ME.__open=cc.includes('Clock out');
  const sd=v=>new Date(v+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}),n=(c,one,many)=>c+' '+(c==1?one:many||one+'s'),L=[];
  const add=(lvl,t,sub,btn,tab,k,v)=>L.push({lvl,t,sub,btn,tab,k,v});const f=d.financeToExport;
  if(d.backupWarning)add(2,'Backups need attention',d.backupWarning,'Open','Settings','sg','Accounting and backups');
  if(d.finalPayDue&&d.finalPayDue.length)add(2,'Final pay is due',d.finalPayDue.join('; '),'Open','Reports','rt','rlp');
  if(d.myTimesheetMissing)add(2,'Submit your hours','Week of '+sd(d.myTimesheetMissing.week),'Open','Time');
  dl.forEach(x=>L.push({lvl:x.Overdue?2:1,t:x.What,sub:x.ProjectNo+' '+(x.ProjectName||'')+(x.Date?(x.Overdue?', was due ':', due ')+sd(x.Date):''),btn:'Open',dgo:`${x.ProjectID}|${x.ProjectNo}|${x.Kind}`}));
+ pr.forEach(x=>L.push({lvl:x.Overdue?2:1,t:x.What,sub:x.Sub,btn:'Open',ppl:x}));
  (d.myTasks||[]).forEach(x=>L.push({lvl:x.DueDate&&x.DueDate<ME.businessDate?2:1,t:x.TaskName,sub:(x.ProjectNo||'')+(x.DueDate?', due '+sd(x.DueDate):''),btn:'Done',task:x.TaskID}));
  if(d.pendingWeeks)add(1,n(d.pendingWeeks,'timesheet')+' to approve','','Review','Approvals','at','time');
  if(d.pendingTimeOff)add(1,n(d.pendingTimeOff,'time off request')+' to decide','','Review','Approvals','at','time');
@@ -116,11 +117,12 @@ async function home(){ME=await api('GET','/me');const [d,dl]=await Promise.all([
  if(d.proposalsDraft)add(0,n(d.proposalsDraft,'draft proposal')+' to finish','','Open','Proposals');
  L.sort((a,b)=>b.lvl-a.lvl);const show=HOMEALL?L:L.slice(0,6),hr=new Date().getHours();
  const T4=[];if(can('Projects.View'))T4.push([d.activeProjects??0,'Active projects','Projects']);if(can('Proposals.View'))T4.push([d.proposalsWaiting.length,'Proposals out','Proposals']);if(d.leave)T4.push([+d.leave.vacation.remaining.toFixed(1)+' h','Vacation left','Time'],[+d.leave.sick.remaining.toFixed(1)+' h','Sick time left','Time']);
- $('#v').innerHTML=`<div class=hello><h1>Good ${hr<12?'morning':hr<17?'afternoon':'evening'}, ${esc(ME.firstName||ME.user)}</h1><p class=muted>${new Date(ME.businessDate+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</p></div>${cc}
- <div class='card todo'><h2>${L.length?'To do':'You are all caught up'}</h2>${show.map((x,i)=>`<div class=trow><i class="dot d${x.lvl}"></i><div><b>${esc(x.t)}</b>${x.sub?`<small>${esc(x.sub)}</small>`:''}</div><button class=s data-hi=${i}>${x.btn}</button></div>`).join('')}${L.length>6?`<p><button class=link id=hall>${HOMEALL?'Show less':'Show '+(L.length-6)+' more'}</button></p>`:''}</div>
- <div class=tiles>${T4.map(t=>`<button class=tile data-go="${t[2]}"><b>${t[0]}</b><span>${t[1]}</span></button>`).join('')}</div>`;
- bindClock();if($('#hall'))$('#hall').onclick=()=>{HOMEALL=!HOMEALL;home()};document.querySelectorAll('#v [data-go]').forEach(b=>b.onclick=()=>shell(b.dataset.go));
+ $('#v').innerHTML=`<div class=hello><h1>Good ${hr<12?'morning':hr<17?'afternoon':'evening'}, ${esc(ME.firstName||ME.user)}</h1><p class=muted>${new Date(ME.businessDate+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})}</p></div>
+ <div class=tiles>${T4.map(t=>`<button class=tile data-go="${t[2]}"><b>${t[0]}</b><span>${t[1]}</span></button>`).join('')}</div>${cc}
+ <div class='card todo'><h2>${L.length?'To do':'You are all caught up'}</h2>${show.map((x,i)=>`<div class=trow><i class="dot d${x.lvl}"></i><div><b>${esc(x.t)}</b>${x.sub?`<small>${esc(x.sub)}</small>`:''}</div><button class=s data-hi=${i}>${x.btn}</button></div>`).join('')}${L.length>6?`<p><button class=link id=hall>${HOMEALL?'Show less':'Show '+(L.length-6)+' more'}</button></p>`:''}</div>`;
+ bindClock();if($('#hall'))$('#hall').onclick=()=>{HOMEALL=!HOMEALL;home()};document.querySelectorAll('#v [data-go]').forEach(b=>b.onclick=()=>{sessionStorage.setItem('pt','list');shell(b.dataset.go)});
  document.querySelectorAll('[data-hi]').forEach(b=>b.onclick=async()=>{const x=show[b.dataset.hi];
   if(x.task){try{await api('POST','/tasks/'+x.task+'/complete');note('Task completed',1);home()}catch(e){}return}
-  if(x.dgo){const [id,no,k]=x.dgo.split('|');shell('Projects');for(let i=0;i<60&&!$('#fo');i++)await new Promise(z=>setTimeout(z,50));return k=='Permit'?permitsPanel(id,no):k=='Consultant'?projConsultants(id,no):logPanel(id,no)}
+  if(x.ppl){const plan=x.ppl.Kind=='Plan',h=plan?'#fo':'#ep';sessionStorage.setItem(plan?'pt':'st',plan?'plan':'people');shell(plan?'Projects':'Staff');for(let i=0;i<80&&!$(h);i++)await new Promise(z=>setTimeout(z,50));return plan?planPanel(x.ppl.EmployeeID):hrPanel(x.ppl.EmployeeID)}
+  if(x.dgo){const [id,no,k]=x.dgo.split('|');sessionStorage.setItem('pt','list');shell('Projects');for(let i=0;i<60&&!$('#fo');i++)await new Promise(z=>setTimeout(z,50));if(k=='Project'){const b=document.querySelector(`[data-a=open][data-id="${id}"]`);return b&&b.click()}return k=='Permit'?permitsPanel(id,no):k=='Consultant'?projConsultants(id,no):logPanel(id,no)}
   if(x.k)sessionStorage.setItem(x.k,x.v);shell(x.tab)})}
