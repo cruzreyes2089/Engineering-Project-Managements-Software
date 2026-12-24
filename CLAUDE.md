@@ -24,7 +24,7 @@ Internal practice-management app for CRC Engineering: Flask + SQLite LAN server,
 - Proposal and project share Project Name, address, discipline and type (LINKED in app.py): both sides always change together. Fees never sync. A new shared or copied field needs a line in tests/test_links.py.
 - Checklist items (Settings.CheckItems) have one discipline and the project types they apply to (none = all). Kinds: Submittal (project), Feasibility (proposal, then its project).
 - Accessibility: text in rem (never under 13px), contrast AA, every control labelled, real headings, keyboard works. Run axe on changed screens, light and dark.
-- Lists that grow start filtered to what needs work; finished lists start folded (FOLDSHUT in office.js).
+- Lists that grow start filtered to what needs work; only finished lists (FOLDSHUT in office.js) and Settings pages with several sections can fold. Never fold work to do.
 - Develop with Claude Code as commits on the repo.
 
 ## Security (keep in force)

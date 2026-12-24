@@ -54,11 +54,11 @@ async function checkItemsCard(){const h=$('#cil');if(!h)return;const d=await api
  h.querySelectorAll('[data-ix]').forEach(b=>b.onclick=async()=>{const i=all[b.dataset.ix];if(await askOk(`Remove "${i.t}" from the list? Projects that already have it keep it.`,'Remove'))try{await post(all.filter((_,x)=>x!=b.dataset.ix));re()}catch(e){}})}
 
 // ---------- foldable sections: click a title to hide or show it. The browser remembers. ----------
-const FOLDSHUT=/^(Approved weeks|Approved expenses|Approved time off|Sent back|Past exports|Browser security|Activity log)/,FOLDTABS=['Expenses','Approvals','Reports','Settings'];
+const FOLDSHUT=/^(Approved weeks|Approved expenses|Approved time off|Sent back)/,FOLDTABS=['Approvals','Settings']   // only finished lists and settings pages with several sections: work to do is never hidden;
 let FOLD={};try{FOLD=JSON.parse(localStorage.getItem('fold')||'{}')}catch(e){}
 function foldCards(){const v=document.querySelector('#v'),tab=(document.querySelector('nav button.on')||{dataset:{}}).dataset.t;if(!v||!FOLDTABS.includes(tab))return;
  const cs=[...v.querySelectorAll('.card')].filter(c=>!c.closest('.modal,#po,#fo,#dp,#rop,#ep,#cp,#kp,#xp')&&!c.parentElement.closest('.card')&&c.querySelector(':scope>h2,:scope>h3'));if(cs.length<2)return;
- cs.forEach(c=>{const h=c.querySelector(':scope>h2,:scope>h3');if(h.querySelector('.fold'))return;const t=h.firstChild;if(!t||t.nodeType!=3||!t.textContent.trim())return;const name=t.textContent.trim();if(/^New /.test(name))return;const k=tab+'|'+name.replace(/[\d(].*/,'').trim(),shut0=tab=='Settings'||FOLDSHUT.test(name),n=c.querySelectorAll('table tr').length-c.querySelectorAll('table').length;
+ cs.forEach(c=>{const h=c.querySelector(':scope>h2,:scope>h3');if(h.querySelector('.fold'))return;const t=h.firstChild;if(!t||t.nodeType!=3||!t.textContent.trim())return;const name=t.textContent.trim();if(tab!='Settings'&&!FOLDSHUT.test(name)||tab=='Settings'&&cs.filter(o=>o.dataset.g==c.dataset.g).length<2)return;const k=tab+'|'+name.replace(/[\d(].*/,'').trim(),shut0=tab=='Settings'||FOLDSHUT.test(name),n=c.querySelectorAll('table tr').length-c.querySelectorAll('table').length;
   const b=document.createElement('button');b.className='fold';b.type='button';b.textContent=name;t.replaceWith(b);h.classList.add('fh');if(FOLDSHUT.test(name)&&tab=='Approvals')b.insertAdjacentHTML('afterend',` <small class=muted>${n>0?n:'none'}</small>`);
   const set=shut=>{c.classList.toggle('folded',shut);b.setAttribute('aria-expanded',!shut)};set(k in FOLD?FOLD[k]:shut0);
   b.onclick=()=>{const s=!c.classList.contains('folded');set(s);FOLD[k]=s;try{localStorage.setItem('fold',JSON.stringify(FOLD))}catch(e){}}})}

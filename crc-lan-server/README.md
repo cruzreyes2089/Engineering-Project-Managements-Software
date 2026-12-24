@@ -228,7 +228,7 @@ Only roles that see fees see the agreed fee. The project's Accounting window sho
 
 ## Reading and finding things
 
-- Click a section title to hide or show it. The browser remembers. Finished lists and Settings start closed.
+- In Approvals and Settings, click a section title to hide or show it. The browser remembers. Only finished lists and Settings start closed; work to do is never hidden.
 - Expenses show **Pending review** first, Consultants show **Active** first. Change it under **Show**.
 - Text follows the size set in the browser (Ctrl and +). Every screen works with the keyboard and was checked against WCAG 2.2 AA with axe, in light and dark.
 
