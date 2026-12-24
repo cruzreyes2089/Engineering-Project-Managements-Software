@@ -15,6 +15,7 @@ Accounting stays in Manager.io. This app has no invoices, payments or financial 
 | Move to a new server PC or recover from a crash | Part 5 |
 | Connect Manager.io | Part 6 |
 | Something is not working | Part 7 |
+| Know the steps for daily work | `SOP.md` |
 
 ---
 
@@ -153,7 +154,7 @@ Billing rates: each person bills at their own rate. A project can have one flat 
 - **Not covered by the app:** Windows folder permissions on the shared folders, malware on employee PCs, and an independent security review.
 - **Importing your Access data:** export each table from Access as a delimited text file with field names in the first row, then on the server PC run `crc-server.exe import-legacy --clients Clients.csv --contacts Contacts.csv --projects Projects.csv` (add `--apply` to write). Project numbers must look like `YY-NNNN`.
 - **Developer route (not needed for the Windows zip):** `pip install -r requirements.txt`, then `python -m pytest -q tests`. The Windows zip is built by the GitHub Actions workflow `Build Windows program`.
-- **Other documents:** `QA_CHECKLIST.md` (how to test before going live) and `GAP_MAP.md` (what is built, what is open).
+- **Other documents:** `SOP.md` (how the office works with the app, step by step), `QA_CHECKLIST.md` (how to test before going live) and `GAP_MAP.md` (what is built, what is open).
 
 ## Roles: who sees and does what
 
@@ -209,14 +210,14 @@ Only roles that see fees see the agreed fee. The project's Accounting window sho
 
 ## Restricted agencies
 
-**Settings > Projects and rates > Restricted agencies:** list the city or agency you work for, one per line. A proposal whose address, title or client names one shows a warning. It cannot be issued or accepted until the conflict screen is cleared **with a written reason**. A permit with that agency needs a reason in Notes. Always include the city in the address, because that is what the app looks at.
+**Settings > Projects and rates > Restricted agencies:** list the city or agency you work for, one per line. A proposal or project whose address, name or client names one shows a warning. It cannot be issued or accepted until the conflict screen is cleared **with a written reason**. A permit with that agency needs a reason in Notes. Always include the city in the address, because that is what the app looks at.
 
 ## Feasibility and submittal checklists
 
 - **Feasibility:** open a proposal, **Feasibility checklist > Start checklist**. Mark each item OK, Problem or Not needed and write a note. It stays with the project after the proposal is accepted.
 - **Submittal:** open a project, **Submittal checklist > Start checklist**. If you record a submittal while items are open, the app asks first.
 - **What you get:** General items, plus the items of the project's discipline, and only those that match its project type. Set both with **Edit** first. If you change them later, the checklist offers the items that are missing.
-- **Change the lists:** **Settings > Checklists > Feasibility and submittal checklists**. Each item has one discipline and a tick for each project type. From a project, **+ Add item** can also add it to the standard list. Projects that already started keep what they have.
+- **Change the lists:** **Settings > Checklists > Project checklists**. Each item has one discipline and a tick for each project type. From a project, **+ Add item** can also add it to the standard list. Projects that already started keep what they have.
 
 - **Closeout:** use it before you mark a project Completed. The app asks if items are still open.
 
