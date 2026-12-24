@@ -223,8 +223,8 @@ Only roles that see fees see the agreed fee. The project's Accounting window sho
 ## Proposal letter from Word
 
 1. In your Word file type fields where the app must write, for example `[[CLIENT_NAME]]` or `[[TOTAL_FEE]]`. The old Access fields such as `[[CRC_CLIENT_NAME]]` work too.
-2. **Settings > Company > Word templates:** upload the file. You can keep several, for example one per service. **Fields you can use** lists them all.
-3. Open a proposal, **Proposal letter**, check the two dates, **Create Word letter**. The file goes to your Downloads folder.
+2. **Settings > Company > Word templates:** type a name, choose the file, **Add template**. Keep one for each kind, for example Structural and Building design. With more than one, the app asks which to use. **Download** and **Replace** change an existing one.
+3. Open a proposal, **Proposal letter**, check the two dates, **Create Word letter**. The file goes to your Downloads folder. Every click makes a new copy without your changes, so upload an unfinished Word file in **Documents** to keep it.
 4. In Word, search for `<<`. Those are the parts the app cannot know, such as the scope. Finish the letter and save it as PDF.
 5. Upload the PDF in the proposal's **Documents**, type Proposal.
 
@@ -234,7 +234,7 @@ Templates are stored in the database, so backups include them. Never put your ow
 
 - **Lead source:** on each proposal. **Proposals > Where your work comes from** shows which sources bring jobs you win.
 - **Estimated hours:** enter them on the proposal. The project shows approved hours next to the estimate, and Home warns at 80%. Hours of approved scope changes are added to the estimate. For a new proposal the app shows what similar finished projects took.
-- **Site visits:** in a project. Write what you saw and what to follow up. **Word report** makes a report you can finish, sign and send. Keep the photos in the project's Site Pictures folder.
+- **Site visits:** in a project. Write what you saw and what to follow up. **Word report** makes a report you can finish, sign and send. Add your own report types in Settings > Company > Word templates. Keep the photos in the project's Site Pictures folder.
 - **Lessons learned:** under Projects, or inside a permit. Open a permit and you see the lessons from that agency. **Add to checklist** puts one on the submittal checklist. Use only your own projects, never an employer's internal information.
 - **Company renewals:** Settings > Company. Insurance, business license and filings, with a reminder on Home. Only administrators see it.
 - **Office closed days:** Settings > Payroll and leave. Shown on the Time page and taken out of the workload. It does not pay holiday hours, and a vacation request across a closed day still counts that day.

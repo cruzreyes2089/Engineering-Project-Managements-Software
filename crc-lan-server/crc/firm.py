@@ -85,7 +85,9 @@ def register(app, x):
 
     @app.get("/api/templates/<int:tid>/file")
     @need("Users.Admin")
-    def tpl_file(tid): r = row("SELECT FileName,Data FROM LetterTemplates WHERE TemplateID=?", tid); return word(r["Data"], r["FileName"])
+    def tpl_file(tid):
+        if tid == 0: return word(SEED.read_bytes(), "Site visit report (built in).docx")
+        r = row("SELECT FileName,Data FROM LetterTemplates WHERE TemplateID=?", tid); return word(r["Data"], r["FileName"])
 
     PROPOSAL_FIELDS = ["PROPOSAL_NO", "ISSUE_DATE", "VALID_UNTIL", "CLIENT_NAME", "CLIENT_ADDRESS", "CLIENT_PHONE", "CLIENT_EMAIL", "CONTACT_NAME", "PROPERTY_OWNER", "DESIGN_COMPANY", "PROJECT_SUMMARY", "PROJECT_NAME", "PROJECT_LOCATION", "PROJECT_ADDRESS",
                        "DISCIPLINE", "PROJECT_TYPE", "TOTAL_FEE", "FEE_TYPE", "HOURLY_RATE", "PROJECT_DESCRIPTION", "SCOPE", "COMPANY_NAME"]
@@ -103,7 +105,7 @@ def register(app, x):
         out, empty, unknown = letters.fill(tpl, values); r = word(out, name); flags = list(extra)
         if b"DO NOT RELEASE" in _plain(tpl).upper(): flags.append("The template itself says DO NOT RELEASE.")
         import json
-        r.headers["X-To-Complete"] = json.dumps([k.replace("_", " ").lower() for k in empty + unknown]); r.headers["X-Letter-Flags"] = json.dumps(flags); return r
+        r.headers["X-To-Complete"] = json.dumps([k.replace("_", " ").lower() for k in empty + unknown]); r.headers["X-Letter-Flags"] = json.dumps(flags); r.headers["X-Marks"] = str(_plain(out).count(b"&lt;&lt;")); return r
 
     def _plain(data):
         import zipfile
@@ -132,7 +134,7 @@ def register(app, x):
         full = lambda r: " ".join(v for v in (r["FirstName"], r["LastName"]) if v) if r else ""
         street = ", ".join(v for v in (c["Address1"], c["Address2"]) if v); town = " ".join(v for v in ((c["City"] + "," if c["City"] and c["State"] else c["City"]), c["State"], c["Zip"]) if v)
         v = {"PROPOSAL_NO": p["ProposalNo"], "ISSUE_DATE": long_date(a), "VALID_UNTIL": long_date(z), "CLIENT_NAME": c["CompanyName"] or full(c), "CLIENT_ADDRESS": ", ".join(q for q in (street, town) if q), "CLIENT_PHONE": c["Phone"] or (k and k["Phone"]), "CLIENT_EMAIL": c["Email"] or (k and k["Email"]),
-             "CONTACT_NAME": full(k) or full(c), "PROPERTY_OWNER": p["PropertyOwnerName"], "DESIGN_COMPANY": p["DesignCompanyName"], "PROJECT_SUMMARY": p["ProjectSummary"], "PROJECT_NAME": p["ProjectSummary"], "PROJECT_LOCATION": p["ProjectLocationText"], "PROJECT_ADDRESS": p["ProjectLocationText"],
+             "CONTACT_NAME": full(k) or full(c), "PROPERTY_OWNER": (c["CompanyName"] or full(c)) if (p["PropertyOwnerName"] or "").strip().lower() == "same as client" else p["PropertyOwnerName"], "DESIGN_COMPANY": p["DesignCompanyName"], "PROJECT_SUMMARY": p["ProjectSummary"], "PROJECT_NAME": p["ProjectSummary"], "PROJECT_LOCATION": p["ProjectLocationText"], "PROJECT_ADDRESS": p["ProjectLocationText"],
              "DISCIPLINE": p["Discipline"], "PROJECT_TYPE": p["ProjectType"], "TOTAL_FEE": fee_text(p) if p["Fee"] or p["FeeType"] == "T&M" else "", "FEE_TYPE": {"Fixed": "Fixed fee", "T&M": "Time and materials", "NTE": "Not to exceed"}[p["FeeType"] or "Fixed"],
              "HOURLY_RATE": usd(p["HourlyRate"]) if p["HourlyRate"] else "", "PROJECT_DESCRIPTION": "", "SCOPE": "", "COMPANY_NAME": company()}
         hit = x.restricted_match(p["ProjectLocationText"], p["ProjectSummary"], c["CompanyName"], c["LastName"]); flags = [f"{hit} is on your restricted agency list. Read what the letter says about it before you send it."] if hit else []
@@ -205,7 +207,10 @@ def register(app, x):
         cl = conn().execute("SELECT COALESCE(NULLIF(CompanyName,''),TRIM(COALESCE(FirstName,'')||' '||COALESCE(LastName,''))) FROM Clients WHERE ClientID=?", (p["ClientID"],)).fetchone()
         v = {"COMPANY_NAME": company(), "PROJECT_NO": p["ProjectNo"], "PROJECT_NAME": p["ProjectName"], "PROJECT_ADDRESS": p["ProjectAddress"], "CLIENT_NAME": cl and cl[0], "PERMIT_NO": (m and m["PermitNo"]) or "Not recorded", "AGENCY": (m and m["Agency"]) or "Not recorded", "VISIT_NO": r["VisitNo"], "VISIT_DATE": long_date(r["VisitDate"]), "VISITED_BY": r["VisitedBy"],
              "PEOPLE_PRESENT": r["Present"] or "Not recorded", "PURPOSE": r["Purpose"], "OBSERVATIONS": r["Observed"], "FOLLOW_UP": r["FollowUp"] or "None", "FOLLOW_UP_DATE": long_date(r["FollowUpDate"]) or "Not set", "REPORT_DATE": long_date(today())}
-        return letter(pick("SiteVisit", None) or SEED.read_bytes(), v, f"{p['ProjectNo']} Site visit {r['VisitNo']}.docx")
+        tid = request.args.get("template", type=int)                                # 0 = the simple built-in report, none = the first one of the firm
+        tpl = None if tid == 0 else pick("SiteVisit", tid)
+        if tpl is None and tid: raise ApiError(404, "That report template was deleted. Choose another one.")
+        return letter(tpl or SEED.read_bytes(), v, f"{p['ProjectNo']} Site visit {r['VisitNo']}.docx")
 
     # ---------- lessons from plan check ----------
     def lesson_fields(d):

@@ -446,3 +446,10 @@ Fixed afterwards, retest once:
 - [ ] Project > Status > Completed: the app asks about the closeout checklist.
 - [ ] Settings > Company > Company renewals: add one that expires next month. Home shows it.
 - [ ] Settings > Payroll and leave > Office closed days: add the usual holidays. The Time page says Closed on those days.
+
+## Live test on the office PC, December 24, 2026 (by Claude, project 26-0013 "LIVE TEST 3 warehouse", now Cancelled)
+Passed: proposal with lead source and hours, letter from the real template (all 14 fields filled), dates carried to the issued proposal, hours linked both ways, site visit and Word report, permit lesson, lesson to checklist, closeout question, renewal and follow-up on Home, closed days, two proposal templates.
+Added afterwards, test once:
+- [ ] Settings > Company > Word templates: **Replace** a template. Add a second proposal template: the app asks which one to use.
+- [ ] Add two Site visit report templates: the project's Site visits page lets you choose.
+- [ ] New proposal, tick **The client is the property owner**: the letter shows the client as the owner.

@@ -40,6 +40,8 @@ def test_proposal_letter(env):
     assert json.loads(r.headers["X-To-Complete"]) == ["scope", "typo"] and "DO NOT RELEASE" in r.headers["X-Letter-Flags"]; row = adm.get("/api/proposals").get_json()[0]; assert (row["LetterDate"], row["LetterValid"], row["Status"]) == ("2027-01-04", "2027-02-03", "Draft")
     adm.post("/api/settings/agencies", {"agencies": "City of Ventura"}); assert "City of Ventura" in adm.post(U, {}).headers["X-Letter-Flags"]
     adm.put(f"/api/proposals/{p}", {"FeeType": "NTE", "Fee": 9000, "HourlyRate": 180}); assert "Not to exceed $9,000.00 at $180.00 per hour" in part(adm.post(U, {}).data)
+    adm.put(f"/api/proposals/{p}", {"PropertyOwnerName": "Same as client"}); adm.put(f"/api/clients/{cid}", {"CompanyName": "Renamed Co"}); r = adm.post(U, {}); assert part(r.data).count("Renamed Co") == 2 and r.headers["X-Marks"] == "1"                     # the owner follows the client
+    b = upload(adm, docx(P("Building [[SCOPE]]")), name="Building design").get_json()["TemplateID"]; assert "Building" in part(adm.post(U, {"TemplateID": b}).data) and adm.delete(f"/api/templates/{b}").status_code == 200
     t = adm.get("/api/templates").get_json()["rows"]; assert len(t) == 1 and upload(adm, docx(P("[[SCOPE]]")), name="std").status_code == 201 and len(adm.get("/api/templates").get_json()["rows"]) == 1 and adm.delete(f"/api/templates/{t[0]['TemplateID']}").status_code == 200 and adm.post(U, {}).status_code == 409
 
 
@@ -61,6 +63,8 @@ def test_site_visits(env):
     v = eng.post(U, {"VisitDate": D, "EmployeeID": r["EmployeeID"], "Observed": "Rebar placed.\nTwo bars missing at grid B", "FollowUp": "Check grid B", "FollowUpDate": D}).get_json(); assert v["VisitNo"] == 1 and any("Site visit 1: Check grid B" in d["What"] for d in eng.get("/api/deadlines").get_json())
     f = eng.get(f"/api/visits/{v['VisitID']}/report"); x = part(f.data); assert "Rebar placed." in x and "<w:br/>" in x and "[[" not in x and "Two bars missing at grid B" in x and "purpose" in json.loads(f.headers["X-To-Complete"]) and "Site visit 1.docx" in f.headers["Content-Disposition"]
     assert upload(adm, docx(P("Mine [[OBSERVATIONS]]")), kind="SiteVisit").status_code == 201 and "Mine Rebar" in part(eng.get(f"/api/visits/{v['VisitID']}/report").data)
+    s = upload(adm, docx(P("Sign type [[OBSERVATIONS]]")), kind="SiteVisit", name="Sign").get_json()["TemplateID"]; R = f"/api/visits/{v['VisitID']}/report?template="
+    assert "Sign type Rebar" in part(eng.get(R + str(s)).data) and "What was observed" in part(eng.get(R + "0").data) and "[[OBSERVATIONS]]" in part(adm.get("/api/templates/0/file").data) and eng.get(R + "999").status_code == 404                     # several report types, and the built-in one
     assert eng.put(f"/api/visits/{v['VisitID']}", {"FollowUpDone": 1}).status_code == 200 and not any("Site visit" in d["What"] for d in eng.get("/api/deadlines").get_json()) and eng.get(U).get_json()["rows"][0]["Observed"].startswith("Rebar")
     adm.post("/api/projects/1/restricted", {"restricted": True}); assert eng.get(U).status_code in (403, 404) and eng.get(f"/api/visits/{v['VisitID']}/report").status_code in (403, 404) and eng.delete(f"/api/visits/{v['VisitID']}").status_code in (403, 404)
 
