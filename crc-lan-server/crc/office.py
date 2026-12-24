@@ -58,6 +58,7 @@ Clearance above walkways and driveways is dimensioned"""}
 
 
 def register(app, x):
+    app.config["OFFICE"] = x
     conn, need, audit, Tx, ApiError, body = x.conn, x.need, x.audit, x.Tx, x.ApiError, x.body
     today = lambda: x.business_today().isoformat()
     text = lambda d, k, n: (str(d.get(k) or "")).strip()[:n] or None
@@ -96,12 +97,18 @@ try{ foreach($q in Get-SmbShare){ if($q.Path -and -not $q.Special -and ($p.TrimE
   foreach($a in Get-SmbShareAccess -Name $q.Name){ if([string]$a.AccessControlType -eq 'Allow' -and ($w -contains (Sid $a.AccountName))){ $wide+=[string]$q.Name } } } } }catch{ $known=$false }
 ConvertTo-Json -Compress @{folder=@($n|Select-Object -Unique);shares=@($sh);wide=@($wide|Select-Object -Unique);known=$known}"""
 
+    def windows(script, **extra):
+        """Runs a fixed script in Windows PowerShell. PSModulePath is left out: one inherited from PowerShell 7 hides Get-Acl from Windows PowerShell."""
+        exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"); envir = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+        return subprocess.run([exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()], capture_output=True, text=True, timeout=60, env={**envir, **extra}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    x.windows = windows
+
     def folder_check(path):
         if platform.system() != "Windows": return {"state": "unknown", "message": "This check works only on the Windows server PC."}
         try:
-            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode(PS.encode("utf-16-le")).decode()], capture_output=True, text=True, timeout=60, env={**os.environ, "CRC_CHECK_PATH": str(path)})
+            r = windows(PS, CRC_CHECK_PATH=str(path))
             d = json.loads(r.stdout.strip().splitlines()[-1])
-        except Exception: return {"state": "unknown", "message": "Windows did not answer the check. Look by hand: right-click the folder, Properties, Security."}
+        except Exception as e: print("Folder check failed:", repr(e), getattr(locals().get("r"), "stderr", "")[-1500:], flush=True); return {"state": "unknown", "message": "Windows did not answer the check. Look by hand: right-click the folder, Properties, Security."}
         lst = lambda k: [d[k]] if isinstance(d.get(k), str) else [v for v in (d.get(k) or []) if v]
         who, shares, wide = lst("folder"), lst("shares"), lst("wide"); base = {"who": who, "shares": shares}
         if not who: return {**base, "state": "ok", "message": "Only the Windows users named on the folder can open it."}

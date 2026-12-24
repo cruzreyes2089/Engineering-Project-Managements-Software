@@ -77,8 +77,8 @@ def test_folder_check(env):
     d = env.tmp / "wide"; d.mkdir(); subprocess.run(["icacls", str(d), "/grant", "*S-1-1-0:(OI)(CI)R"], check=True, capture_output=True); c = sqlite3.connect(env.data / "crc.db")
     look = lambda p: (c.execute("UPDATE DocumentStorageSettings SET RestrictedRootPath=?", (str(p),)), c.commit(), adm.post("/api/storage/check").get_json())[2]
     r = look(d); assert r["state"] == "ok" and r["who"] and r["shares"] == []                                              # wide open but not shared
-    n = "crctest" + str(abs(hash(str(d))) % 10**6); s = subprocess.run(["powershell", "-NoProfile", "-Command", f"New-SmbShare -Name {n} -Path '{d}' -ReadAccess (New-Object Security.Principal.SecurityIdentifier 'S-1-1-0').Translate([Security.Principal.NTAccount]).Value"], capture_output=True, text=True)
+    n = "crctest" + str(abs(hash(str(d))) % 10**6); s = env.app.config["OFFICE"].windows(f"$ErrorActionPreference='Stop'; $who=(New-Object Security.Principal.SecurityIdentifier 'S-1-1-0').Translate([Security.Principal.NTAccount]).Value; New-SmbShare -Name {n} -Path '{d}' -ReadAccess $who | Out-Null"); print(s.stderr)
     if s.returncode: pytest.skip("cannot create a share on this PC")
     try: r = look(d); assert r["state"] == "open" and r["shares"] == [n]
-    finally: subprocess.run(["powershell", "-NoProfile", "-Command", f"Remove-SmbShare -Name {n} -Force"], capture_output=True)
+    finally: env.app.config["OFFICE"].windows(f"Remove-SmbShare -Name {n} -Force")
     subprocess.run(["icacls", str(d), "/inheritance:r", "/remove", "*S-1-1-0", "/grant", "*S-1-5-32-544:(OI)(CI)F"], check=True, capture_output=True); r = look(d); assert r["state"] == "ok" and not r["who"]
