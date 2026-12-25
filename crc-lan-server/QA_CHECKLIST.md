@@ -481,3 +481,10 @@ Read: all server code, the Windows scripts, and the parts of the screen code tha
 - [ ] Restore the newest backup on the clean PC into a different folder (for example another drive). Open a project, Documents, Calculations: the files are listed and one opens.
 - [ ] On the Time page type hours on an active project, put that project On Hold in another tab, then add office hours and save. It saves.
 - [ ] On the server PC, sign in to Windows as another person without administrator rights: C:\ProgramData\CRC does not open.
+
+## Live test on the office PC, December 25, 2026 (by Claude, version 1bd7bcc38c, project 26-0014 "LIVE TEST 4 renamed", now Cancelled)
+
+- PASS, 63 checks: proposal, restricted agency, Word letter, acceptance, contract, authorization, linked fields, files, permit, plan check, RFI, site visit, change order, tasks, three checklists, QA, planned hours, 13-hour day with California overtime, approval, locked week, payroll split, expenses, mileage, time off, reopen, removing hours on a project On Hold, completion, backup, permissions. Every screen opened as administrator, staff, manager and bookkeeper without an error.
+- Watch: the first call to Manager.io after a long rest answered "Cannot reach Manager". The next 7 worked.
+- Removed after the test: its hours and expenses.
+- [ ] By the owner: practice restore on the clean PC, restart of the server PC, backup with an Excel file open, a second PC.
