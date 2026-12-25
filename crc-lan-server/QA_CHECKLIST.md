@@ -463,3 +463,10 @@ Added afterwards, test once:
 - [ ] Open a file from Current in Excel or AutoCAD, then press Archive Current. It either works or names the file to close. No half-made folder is left.
 - [ ] Upload a PDF in the wrong folder, then Move it.
 - [ ] Sign in as staff: the page Contract, proposal and invoices is not there.
+
+## Live test of the Project files window, December 25, 2026 (by Claude, project 26-0013, Cancelled)
+
+- PASS: Create Current, upload, Archive Current, Archive then replace, Keep both, dated folder, Move, download of an old version, no preselected type on the private page.
+- PASS: paths outside the project folder and names Windows does not allow are refused.
+- Watch: the first archive took about 17 seconds, once. The next three took 0.1 second. Cause not known.
+- Still to do by hand: archive while a file is open in Excel or AutoCAD; Open in Windows; the staff sign-in.
