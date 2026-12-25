@@ -277,7 +277,7 @@ The checklists are a starting point for California, not legal advice.
 2. The passphrase is written on paper, away from the office PC. Without it nobody can open a backup.
 3. Check **Last good backup** every week. It runs every night while the server PC is on.
 4. Each backup holds the app's data **and a full copy of the Projects and Administration folders**. Check the free space on the backup drive every month: every backup kept is a full copy.
-5. If a program has a project file locked, the whole backup can fail. The app tries again an hour later. Close drawings and calculations at the end of the day.
+5. Close drawings and calculations at the end of the day. A file that is locked is skipped, and everything else is backed up. **Home** then shows a warning, and **Settings > Accounting and backups** lists the files. Close them and press **Back up now**. The warning goes away after a backup with nothing skipped.
 6. Every 3 months do the practice run in README, Part 5.
 
 **New version**

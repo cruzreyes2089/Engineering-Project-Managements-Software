@@ -29,12 +29,13 @@ def restore_backup(src, passphrase, home, root=None, force=False, use_existing=F
         for label, tgt in (("Projects", prod), ("Administration", adm)):
             if use_existing: continue                       # keep the files exactly as they are on disk
             tgt.mkdir(parents=True, exist_ok=True)
-            if (bdir / label).exists(): shutil.copytree(bdir / label, tgt, dirs_exist_ok=True)
+            if (bdir / label).exists(): shutil.copytree(bdir / label, sec.longp(tgt), dirs_exist_ok=True)
         if (bdir / "certs").exists(): shutil.copytree(bdir / "certs", certs, dirs_exist_ok=True)
         c = dbm.connect(data / "crc.db")
         try: c.execute("UPDATE DocumentStorageSettings SET ProductionRootPath=?,RestrictedRootPath=?", (str(prod), str(adm))); c.commit()
         finally: c.close()
-        hosts = detect_hosts(); warnings = []
+        hosts = detect_hosts(); warnings = []; gone = json.loads((bdir / "manifest.json").read_text()).get("skipped") or []
+        if gone and not use_existing: warnings.append(f"{len(gone)} files were open when this backup was made and are not in it. Look for them in an older backup: " + ", ".join(gone[:20]))
         if not (certs / "ca.crt").exists(): warnings.append("The backup has no certificates; run: crc-server.exe reissue-cert (every PC must then install the new ca.crt).")
         elif socket.gethostname() not in old.get("hosts", []):
             warnings.append(f"This computer's name ({socket.gethostname()}) is new. Run: crc-server.exe reissue-cert  (same CA, so PCs keep trust). Then update Settings > Company > Shared folder addresses.")

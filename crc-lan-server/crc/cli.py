@@ -1,5 +1,5 @@
 """Host-only administration. Company creation is possible ONLY here, never from a client/browser."""
-import argparse, getpass, hashlib, json, os, shutil, sqlite3, sys, uuid
+import argparse, errno, fnmatch, getpass, hashlib, json, os, shutil, sqlite3, sys, time, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from werkzeug.security import generate_password_hash
@@ -42,26 +42,68 @@ def check_roots(prod, restricted):
     if a == b: raise SystemExit("Production and Restricted folders must be different.")
     if a in b.parents or b in a.parents: raise SystemExit("Production and Restricted folders must not be inside one another.")
 
-def backup(data_dir, dest, include_files=True, passphrase=None, extras=None):
-    """Consistent DB snapshot (SQLite online backup) + separate copy of Projects/Administration with sha256 manifest."""
+LEFTOVERS = ("~$*", "*.dwl", "*.dwl2", "thumbs.db", ".upload-*", ".archiving-*")      # lock files of open programs and unfinished uploads: never worth a copy, often locked
+RETRY_WAIT = 5
+
+def copy_files(root, tgt, label):
+    """Copies a folder for the backup and returns ({name: sha256}, [skipped names]). A file that is open or locked is tried 3 times and then skipped, never the whole backup.
+    Anything else (drive gone, disk full, the root itself closed to us) stops the backup, so it can never look complete when it is not."""
+    if not Path(root).is_dir(): raise RuntimeError(f"The {label} folder {root} cannot be reached. Check that the drive is connected. No backup was made.")
+    root, tgt = sec.longp(root), sec.longp(tgt); done, todo, skipped = {}, [], []
+    left = lambda n: any(fnmatch.fnmatch(n.lower(), p) for p in LEFTOVERS)
+    linked = lambda p: os.path.islink(p) or getattr(os.path, "isjunction", lambda _: False)(p)
+    rel = lambda p: f"{label}/{p.relative_to(root).as_posix()}"
+    def closed(e):
+        if not isinstance(e, PermissionError) or Path(e.filename or root) == root: raise e
+        skipped.append(rel(Path(e.filename)) + "/")
+    for d, ds, fs in os.walk(root, onerror=closed):
+        d = Path(d); ds[:] = [n for n in ds if not left(n)]; (tgt / d.relative_to(root)).mkdir(parents=True, exist_ok=True)
+        skipped += [rel(d / n) + "/ (a link to another folder)" for n in ds if linked(d / n)]; ds[:] = [n for n in ds if not linked(d / n)]
+        todo += [d / n for n in fs if not left(n)]
+
+    def one(p):
+        """True when copied, False when the file cannot be read now. Errors of the backup drive are not caught."""
+        out = tgt / p.relative_to(root); h = hashlib.sha256()
+        try: f = open(p, "rb")
+        except (PermissionError, FileNotFoundError): return False
+        with f:
+            with open(out, "wb") as o:
+                while True:
+                    try: b = f.read(1 << 20)
+                    except PermissionError: b = None                                    # another program locked a part of the file
+                    if not b: break
+                    h.update(b); o.write(b)
+        if b is None: out.unlink(missing_ok=True); return False
+        try: shutil.copystat(p, out)
+        except OSError: pass
+        done[rel(p)] = h.hexdigest(); return True
+    for turn in range(3):
+        todo = [p for p in todo if not one(p)]
+        if not todo: break
+        if turn < 2: time.sleep(RETRY_WAIT)
+    return done, sorted(skipped + [rel(p) for p in todo if p.exists()])                 # a file deleted or renamed meanwhile is not a problem
+
+def backup(data_dir, dest, include_files=True, passphrase=None, extras=None, report=None):
+    """Consistent DB snapshot (SQLite online backup) + separate copy of Projects/Administration with sha256 manifest. report: a list that receives the names of skipped files."""
     data_dir, dest = Path(data_dir), Path(dest)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S"); out = dest / f"backup-{stamp}"
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S"); out = sec.longp(dest / f"backup-{stamp}")
     out.mkdir(parents=True, exist_ok=False)
+    try: return _backup(data_dir, dest, stamp, out, include_files, passphrase, extras, report)
+    except BaseException: shutil.rmtree(out, ignore_errors=True); raise                   # never leave a half backup, and never an unencrypted one
+
+def _backup(data_dir, dest, stamp, out, include_files, passphrase, extras, report):
     src = dbm.connect(data_dir / "crc.db"); dst = sqlite3.connect(out / "crc.db")
-    src.backup(dst); dst.close()
-    manifest = {"created": stamp, "db_sha256": hashlib.sha256((out / "crc.db").read_bytes()).hexdigest(), "files": {}}
+    src.backup(dst); dst.close(); s = src.execute("SELECT ProductionRootPath,RestrictedRootPath FROM DocumentStorageSettings").fetchone(); src.close()
+    manifest = {"created": stamp, "db_sha256": hashlib.sha256((out / "crc.db").read_bytes()).hexdigest(), "files": {}, "skipped": []}
     if include_files:
-        s = src.execute("SELECT ProductionRootPath,RestrictedRootPath FROM DocumentStorageSettings").fetchone()
         for label, root in (("Projects", s[0]), ("Administration", s[1])):
-            tgt = out / label
-            if Path(root).exists(): shutil.copytree(root, tgt)
-            for p in sorted(tgt.rglob("*")):
-                if p.is_file(): manifest["files"][f"{label}/{p.relative_to(tgt).as_posix()}"] = hashlib.sha256(p.read_bytes()).hexdigest()
+            done, skipped = copy_files(root, out / label, label); manifest["files"].update(done); manifest["skipped"] += skipped
     for label, p in (extras or {}).items():      # certificates and config, so a rebuilt host keeps the same trust
         p = Path(p)
         if p.is_dir(): shutil.copytree(p, out / label)
         elif p.is_file(): shutil.copy2(p, out / label)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+    if report is not None: report[:] = manifest["skipped"]
     if passphrase:
         enc = dest / f"backup-{stamp}.crcbak"; sec.pack_encrypted(out, enc, passphrase); return enc
     return out

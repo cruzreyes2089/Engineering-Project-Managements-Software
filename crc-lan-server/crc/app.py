@@ -2630,7 +2630,7 @@ def create_app(data_dir, today=None):
         try: name = backups.run_backup(app.config["DATA_DIR"])
         except RuntimeError as e: raise ApiError(400, str(e))
         except OSError as e: raise ApiError(500, f"Backup failed: {e}")
-        audit("Backup", "Settings", "Backup", name); return jsonify(ok=True, file=name)
+        audit("Backup", "Settings", "Backup", name); return jsonify(ok=True, file=name, skipped=len(backups.status(conn(), app.config["DATA_DIR"])["skipped"]))
 
     @app.get("/api/dashboard")
     def dashboard():

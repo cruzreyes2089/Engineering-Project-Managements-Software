@@ -103,15 +103,22 @@ def decrypt_file(src, dst, passphrase):
             i += 1
         if not saw_last: raise ValueError("Backup is truncated.")
 
+def longp(p):
+    """The same path in the form that lets Windows go past 260 characters."""
+    s = os.path.abspath(str(p))
+    if os.name != "nt" or s.startswith("\\\\?\\"): return Path(p)
+    return Path("\\\\?\\UNC\\" + s[2:] if s.startswith("\\\\") else "\\\\?\\" + s)
+
 def pack_encrypted(folder, dest_file, passphrase):
     tmp = Path(str(dest_file) + ".tar")
     with tarfile.open(tmp, "w") as t: t.add(folder, arcname=Path(folder).name)
     try: encrypt_file(tmp, dest_file, passphrase)
+    except BaseException: Path(dest_file).unlink(missing_ok=True); raise      # a half-written file must not count as a backup
     finally: tmp.unlink(missing_ok=True)
     shutil.rmtree(folder)    # plaintext copy removed once the encrypted file exists
 
 def unpack_encrypted(src, dest_dir, passphrase):
-    dest_dir = Path(dest_dir); dest_dir.mkdir(parents=True, exist_ok=True); tmp = dest_dir / "_dec.tar"
+    dest_dir = longp(dest_dir); dest_dir.mkdir(parents=True, exist_ok=True); tmp = dest_dir / "_dec.tar"
     try:
         decrypt_file(src, tmp, passphrase)
         with tarfile.open(tmp) as t: t.extractall(dest_dir, filter="data")

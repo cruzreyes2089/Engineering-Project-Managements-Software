@@ -1,5 +1,5 @@
 """Automatic encrypted backups: nightly job on the host, keep N, optional second copy elsewhere."""
-import getpass, shutil, threading, time
+import getpass, json, shutil, threading, time
 from datetime import datetime
 from pathlib import Path
 from . import cli, db as dbm
@@ -24,7 +24,7 @@ def _set(c, k, v):
 def status(c, data):
     return {"dir": _get(c, "BackupDir"), "dir2": _get(c, "BackupDir2"), "keep": int(_get(c, "BackupKeep", "14") or 14),
             "hour": int(_get(c, "BackupHour", "2") or 2), "hasPassphrase": pass_file(data).exists(),
-            "lastOK": _get(c, "BackupLastOK"), "lastError": _get(c, "BackupLastError")}
+            "lastOK": _get(c, "BackupLastOK"), "lastError": _get(c, "BackupLastError"), "skipped": json.loads(_get(c, "BackupSkipped", "[]") or "[]")}
 
 def stale(c, data, days=2):
     """Text for the Home warning, or '' when backups are healthy."""
@@ -33,7 +33,9 @@ def stale(c, data, days=2):
     if not s["lastOK"]: return "No backup has completed yet. Settings > Accounting and backups."
     try: age = (datetime.now() - datetime.strptime(s["lastOK"], "%Y-%m-%d %H:%M")).days
     except ValueError: return ""
-    return f"Last good backup was {age} days ago. Settings > Accounting and backups." if age >= days else ""
+    if age >= days: return f"Last good backup was {age} days ago. Settings > Accounting and backups."
+    k = s["skipped"]
+    return f"The last backup is good, but {len(k)} {'file was' if len(k) == 1 else 'files were'} open or locked and could not be copied: {', '.join(x.rstrip('/').rsplit('/', 1)[-1] for x in k[:3])}{' and more' if len(k) > 3 else ''}. Close them, then press Back up now." if k else ""
 
 def run_backup(data):
     """One full encrypted backup now. Returns the file name. Raises on failure (and records it)."""
@@ -44,14 +46,14 @@ def run_backup(data):
             if not s["dir"] or not s["hasPassphrase"]: raise RuntimeError("Set a backup folder and passphrase first.")
             try:
                 dest = Path(s["dir"]); ensure_dir(dest)
-                home = Path(data).parent
-                enc = cli.backup(data, dest, passphrase=pass_file(data).read_text().strip(), extras={"certs": home / "certs", "config.json": home / "config.json"})
+                home = Path(data).parent; skipped = []
+                enc = cli.backup(data, dest, passphrase=pass_file(data).read_text().strip(), extras={"certs": home / "certs", "config.json": home / "config.json"}, report=skipped)
                 if s["dir2"]:
                     d2 = Path(s["dir2"]); ensure_dir(d2); shutil.copy2(enc, d2 / enc.name)
                 for folder in {dest, Path(s["dir2"])} if s["dir2"] else {dest}:
                     old = sorted(folder.glob("backup-*.crcbak"))
                     for f in old[:-s["keep"]]: f.unlink(missing_ok=True)
-                _set(c, "BackupLastOK", datetime.now().strftime("%Y-%m-%d %H:%M")); _set(c, "BackupLastError", "")
+                _set(c, "BackupLastOK", datetime.now().strftime("%Y-%m-%d %H:%M")); _set(c, "BackupLastError", ""); _set(c, "BackupSkipped", json.dumps(skipped[:500]))
                 c.commit(); return enc.name
             except PermissionError as e:
                 bad = str(getattr(e, "filename", None) or "a folder"); me = getpass.getuser()

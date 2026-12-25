@@ -54,7 +54,7 @@ Last updated December 23, 2026, with the build that adds roles, permits, RFIs an
 
 **Security and backups**
 - HTTPS only with a private certificate authority. Strict browser security headers. Uploads of programs are blocked.
-- Nightly encrypted backups (AES-256-GCM) with a second copy and a restore command.
+- Nightly encrypted backups (AES-256-GCM) with a second copy and a restore command. Locked files are skipped and listed; a missing drive or a full disk stops the backup.
 - Updates save the database and the old program first, undo themselves if the new version does not start, and can be reversed later. GitHub Actions runs the real installer, including a broken update, for every build.
 
 ## 2. Out of scope by owner decision

@@ -470,5 +470,6 @@ Added afterwards, test once:
 - PASS: paths outside the project folder and names Windows does not allow are refused.
 - Watch: the first archive took about 17 seconds, once. The next three took 0.1 second. Cause not known.
 - Done by the owner: staff sign-in PASS. Archive with Excel open: it archived without a warning; now it asks first. Open in Windows FAIL: the link was never set up on the server PC; now the installer does it.
-- [ ] After the update: Open in Windows opens the folder.
+- PASS (owner, December 25, 2026): Open in Windows opens the folder.
 - [ ] After the update: with a file from Current open in Excel, Archive Current names the file and asks first.
+- [ ] Backup: leave an Excel file from Current open and press Back up now. It finishes, and either copies the file or lists it. Close Excel, back up again: no warning on Home.

@@ -86,6 +86,9 @@ Expected result: the page shows **Last good backup** with today's date and time.
 
 The app then backs up every night. Home shows a red warning if the last good backup is more than 2 days old.
 
+- **A file is open or locked:** it is skipped, everything else is backed up, and Home names the file. Close it and press **Back up now**.
+- **The project drive is disconnected, or the backup drive is full:** the backup stops with an error. It never looks complete when it is not.
+
 ---
 
 ## Part 5 - New server PC or crash recovery
