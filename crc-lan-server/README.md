@@ -88,7 +88,7 @@ Expected result: the page shows **Last good backup** with today's date and time.
 
 The app then backs up every night. Home shows a red warning if the last good backup is more than 2 days old.
 
-- **The second copy is on another PC:** Windows must know a user name and password of that PC, or the copy stops after a restart. On the server PC open **Credential Manager**, **Windows Credentials**, **Add a Windows credential**. Address: the name of the other PC. If only the second copy fails, the first backup is still good, Home says so, and the app tries again every hour.
+- **The second copy is on another PC:** Windows must know a user name and password of that PC, or the copy stops after a restart. On the server PC open **Credential Manager**, **Windows Credentials**, **Add a Windows credential**. Address: the name of the other PC. If only the second copy fails, the first backup is still good, Home says so, and the app tries again every hour. Also check that file sharing is still on and that the network is set to **Private**: Windows turns sharing off on a Public network.
 - **A file is open or locked:** it is skipped, everything else is backed up, and Home names the file. Close it and press **Back up now**.
 - **The project drive is disconnected, or the backup drive is full:** the backup stops with an error. It never looks complete when it is not.
 

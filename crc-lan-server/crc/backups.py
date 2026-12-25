@@ -41,7 +41,7 @@ def stale(c, data, days=2):
 def explain(e, folder):
     """A Windows network error in plain words, with what to do."""
     w = getattr(e, "winerror", None) or 0; pc = str(folder).strip("\\").split("\\")[0] if str(folder).startswith("\\\\") else ""
-    if w in (86, 1326, 1327, 1331, 1385, 2202, 2457): return f"{pc or 'The other PC'} did not accept the user name or password for {folder}. On this server PC open Credential Manager, Windows Credentials, add {pc or 'that PC'} with a user name and password that can open the folder, then press Back up now."
+    if w in (86, 1326, 1327, 1331, 1385, 2202, 2457): return f"{pc or 'The other PC'} did not accept the sign-in for {folder}. First check that file sharing is on (Windows Settings, Network, Advanced sharing settings) and that the network is set to Private. If it is, open Credential Manager on this server PC, Windows Credentials, and add {pc or 'that PC'} with a user name and password that can open the folder, then press Back up now."
     if w in (51, 53, 59, 64, 67, 121, 1231, 1232): return f"{pc or 'The other PC'} cannot be reached ({folder}). Check that it is on, connected to the network, and that the folder is still shared."
     if isinstance(e, PermissionError) or w == 5: return f"Windows does not allow writing in {folder}. The user of the app needs permission to change files there."
     return f"{folder}: {e.strerror or e}"
