@@ -35,6 +35,8 @@ Internal practice-management app for CRC Engineering: Flask + SQLite LAN server,
 ## Security (keep in force)
 - HTTPS only with a private CA; only ca.crt goes to client PCs. Never share ca.key / server.key.
 - Never ask for or accept passwords or the Manager token in chat. If one is exposed, rotate it.
+- Business dates always come from business_today(), never from utcnow(). Numbers a person typed go through crc.number (it replaces float() in every module): no nan, no infinity.
+- Unexpected errors: errors.log next to the database, never with what was typed. Restore must keep every stored path right (restore.move_paths): a new column that holds a full path is added there.
 - Backups (cli.copy_files): skip and report a locked file, but stop on any other error. Never report a backup as good when a main folder is missing, and never leave an unencrypted copy.
 - Server-side permission check on every request; 12+ char passwords; lockout; encrypted backups.
 - Do not install unvetted third-party tools or skills.

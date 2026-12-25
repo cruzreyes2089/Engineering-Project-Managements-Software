@@ -2,6 +2,7 @@
 import re
 from datetime import date, timedelta
 from flask import g, jsonify
+from . import number as float
 
 RATES = ("BillableRate", "CostRate")
 # "title | days after the first (or last) day". A starting list for California (December 2026); the owner edits it in Settings.

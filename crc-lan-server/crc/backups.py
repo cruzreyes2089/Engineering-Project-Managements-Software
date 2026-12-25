@@ -1,5 +1,5 @@
 """Automatic encrypted backups: nightly job on the host, keep N, optional second copy elsewhere."""
-import getpass, json, shutil, threading, time
+import getpass, json, os, shutil, threading, time
 from datetime import datetime
 from pathlib import Path
 from . import cli, db as dbm
@@ -23,7 +23,7 @@ def _set(c, k, v):
 
 def status(c, data):
     return {"dir": _get(c, "BackupDir"), "dir2": _get(c, "BackupDir2"), "keep": int(_get(c, "BackupKeep", "14") or 14),
-            "hour": int(_get(c, "BackupHour", "2") or 2), "hasPassphrase": pass_file(data).exists(),
+            "hour": int(_get(c, "BackupHour", "2") or "2"), "hasPassphrase": pass_file(data).exists(),
             "lastOK": _get(c, "BackupLastOK"), "lastError": _get(c, "BackupLastError"), "skipped": json.loads(_get(c, "BackupSkipped", "[]") or "[]")}
 
 def stale(c, data, days=2):
@@ -49,7 +49,9 @@ def run_backup(data):
                 home = Path(data).parent; skipped = []
                 enc = cli.backup(data, dest, passphrase=pass_file(data).read_text().strip(), extras={"certs": home / "certs", "config.json": home / "config.json"}, report=skipped)
                 if s["dir2"]:
-                    d2 = Path(s["dir2"]); ensure_dir(d2); shutil.copy2(enc, d2 / enc.name)
+                    d2 = Path(s["dir2"]); ensure_dir(d2); part = d2 / (enc.name + ".part")
+                    try: shutil.copy2(enc, part); os.replace(part, d2 / enc.name)             # a half copy never counts as a backup
+                    finally: part.unlink(missing_ok=True)
                 for folder in {dest, Path(s["dir2"])} if s["dir2"] else {dest}:
                     old = sorted(folder.glob("backup-*.crcbak"))
                     for f in old[:-s["keep"]]: f.unlink(missing_ok=True)

@@ -2,6 +2,7 @@
 import re
 from datetime import date, timedelta
 from flask import g, jsonify
+from . import number as float
 from . import db as dbm
 
 PROJECT_TYPES = ["Residential (1-2 units)", "Multifamily (3+ units)", "Commercial", "Sign", "Other"]
@@ -213,6 +214,8 @@ def register(app, x):
     @need("Permits.Edit")
     def permit_edit(pmid):
         old = permit_for(pmid); f = permit_fields(body()); last = conn().execute("SELECT MAX(SubmittedDate) FROM PlanCheckRounds WHERE PermitID=?", (pmid,)).fetchone()[0]
+        a = x.restricted_match(f["Agency"])
+        if a and a != x.restricted_match(old["Agency"]) and len(f["Notes"] or "") < 10: raise ApiError(409, f"{a} is on your restricted agency list. Write in Notes why you may work on this permit.")
         if f["ApprovedDate"] and last and f["ApprovedDate"] < last: raise ApiError(400, "The approval date is before the last submittal.")
         with Tx(): conn().execute(f"UPDATE Permits SET {','.join(k + '=?' for k in f)} WHERE PermitID=?", [*f.values(), pmid]); audit("Edit", "Permits", pmid, permit_status(f, []) if f["ApprovedDate"] or f["Withdrawn"] else "details"); (x.auto_stage(old["ProjectID"], "Approved / construction") if f["ApprovedDate"] and not old["ApprovedDate"] else None)
         return jsonify(ok=True)

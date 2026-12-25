@@ -124,6 +124,12 @@ try {
     Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings -Principal $principal | Out-Null
     Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     New-NetFirewallRule -DisplayName $name -Direction Inbound -Protocol TCP -LocalPort $port -RemoteAddress LocalSubnet -Action Allow -Profile Private,Domain | Out-Null
+    # The database, the certificate keys and the backup passphrase: only administrators, Windows itself and the person who runs the app may read them.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $home_ = Join-Path $env:ProgramData "CRC"
+    if (-not "$($cfg.root)\".StartsWith("$home_\", [StringComparison]::OrdinalIgnoreCase)) {
+      & icacls $home_ /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*${me}:(OI)(CI)F" /Q | Out-Null
+      if ($LASTEXITCODE -ne 0) { Write-Host "The app data folder $home_ could not be closed to other Windows users of this PC." -ForegroundColor Yellow }
+    }
     Write-Host "Starting and checking the new version (up to a minute)..."
     if (-not (Start-Crc $port)) { $failed = "The new version did not start." }
   }

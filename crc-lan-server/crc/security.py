@@ -112,9 +112,9 @@ def longp(p):
 def pack_encrypted(folder, dest_file, passphrase):
     tmp = Path(str(dest_file) + ".tar")
     with tarfile.open(tmp, "w") as t: t.add(folder, arcname=Path(folder).name)
-    try: encrypt_file(tmp, dest_file, passphrase)
-    except BaseException: Path(dest_file).unlink(missing_ok=True); raise      # a half-written file must not count as a backup
-    finally: tmp.unlink(missing_ok=True)
+    part = Path(str(dest_file) + ".part")
+    try: encrypt_file(tmp, part, passphrase); os.replace(part, dest_file)      # a half-written file must not count as a backup, even after a power cut
+    finally: tmp.unlink(missing_ok=True); part.unlink(missing_ok=True)
     shutil.rmtree(folder)    # plaintext copy removed once the encrypted file exists
 
 def unpack_encrypted(src, dest_dir, passphrase):

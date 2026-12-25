@@ -1,4 +1,4 @@
-import hashlib, json, os, re, secrets, shutil, sqlite3, uuid, zoneinfo
+import errno, hashlib, json, os, re, secrets, shutil, sqlite3, traceback, uuid, zoneinfo
 from datetime import datetime, timedelta, timezone, date
 from functools import wraps
 from pathlib import Path
@@ -9,6 +9,7 @@ from . import backups
 from .overtime import split_week
 from . import folders as fl
 from . import extras, office, people, APP_NAME
+from . import number as float
 from .people import rate_sql
 
 def _version():
@@ -163,9 +164,22 @@ def create_app(data_dir, today=None):
     def fc(e): return jsonify(error=str(e)), 409
     @app.errorhandler(sqlite3.IntegrityError)
     def ie(e): return jsonify(error=f"Conflicts with existing data: {e}"), 409
+    def write_down(e):
+        """Keeps the technical details in errors.log next to the database. Never what was typed: it could hold a password."""
+        p = data_dir / "errors.log"
+        try:
+            if p.exists() and p.stat().st_size > 1_000_000: os.replace(p, data_dir / "errors.old.log")
+            with open(p, "a", encoding="utf-8") as f: f.write(f"{utcnow()} UTC {VERSION} {request.method} {request.path} {g.user['name'] if 'user' in g else '-'}\n{''.join(traceback.format_exception(e))}\n")
+        except OSError: pass
+
+    @app.errorhandler(Exception)
+    def unexpected(e):
+        from werkzeug.exceptions import HTTPException
+        if isinstance(e, HTTPException): return e
+        write_down(e); return jsonify(error="The app could not finish this. Check what you typed and try again. If it happens again, tell the administrator: the details are in errors.log on the server."), 500
     @app.errorhandler(sqlite3.OperationalError)
     def oe(e):
-        app.logger.exception("Database error")
+        write_down(e)
         if "locked" in str(e).lower() or "busy" in str(e).lower():
             return jsonify(error="Server busy or unavailable; nothing was saved. Retry."), 503
         return jsonify(error=f"Database error (nothing was saved): {e}. Tell the administrator."), 500
@@ -229,6 +243,7 @@ def create_app(data_dir, today=None):
         if len(d["new"]) < MIN_PASSWORD or d["new"] == d["old"]: raise ApiError(400, f"New password must differ and be at least {MIN_PASSWORD} characters.")
         conn().execute("UPDATE Users SET PasswordHash=?,ForcePasswordChange=0,PasswordChangedDate=? WHERE UserID=?",
                        (generate_password_hash(d["new"]), utcnow(), u["id"]))
+        conn().execute("DELETE FROM Sessions WHERE UserID=? AND TokenHash<>?", (u["id"], u["session"]))      # whoever knew the old password is signed out everywhere else
         conn().execute("INSERT INTO UserPasswordAudit(UserID,ActionDate,ActionByUserID,ActionType,Notes) VALUES(?,?,?,?,?)",
                        (u["id"], utcnow(), u["id"], "Change", "self"))
         return jsonify(ok=True)
@@ -627,7 +642,7 @@ def create_app(data_dir, today=None):
         if d.get("category") and d["category"] not in office.LOST: raise ApiError(400, "Choose the main reason from the list.")
         with Tx():
             get_prop(pid)
-            transition(pid, ["Draft", "Issued"], "Rejected", {"LostCategory": d.get("category") or None, "RejectedDate": utcnow()[:10], "RejectedBy": g.user["name"], "RejectedReason": d.get("reason")}, d.get("reason"))
+            transition(pid, ["Draft", "Issued"], "Rejected", {"LostCategory": d.get("category") or None, "RejectedDate": business_today().isoformat(), "RejectedBy": g.user["name"], "RejectedReason": d.get("reason")}, d.get("reason"))
         return jsonify(ok=True)
 
     @app.post("/api/proposals/<int:pid>/accept")
@@ -648,7 +663,7 @@ def create_app(data_dir, today=None):
                "Pending Authorization", p["Fee"], p["Scope"], utcnow(), pid, p["FeeType"], p["HourlyRate"], p["FeeType"], p["Discipline"], p["ProjectType"], p["EstimatedHours"]))
             pj = cur.lastrowid
             conn().execute("UPDATE Proposals SET ProjectID=? WHERE ProposalID=?", (pj, pid))
-            transition(pid, ["Issued", "Draft"], "Accepted", {"AcceptedDate": utcnow()[:10], "AcceptedBy": g.user["name"], "AcceptanceNote": d.get("note")})
+            transition(pid, ["Issued", "Draft"], "Accepted", {"AcceptedDate": business_today().isoformat(), "AcceptedBy": g.user["name"], "AcceptanceNote": d.get("note")})
             audit("Accept", "Proposals", pid, f"{p['ProposalNo']} -> {pno}")
         st, det = provision(pno, p["ProjectLocationText"], True, p["ProposalNo"] if pno != p["ProposalNo"] else None)
         conn().execute("UPDATE Projects SET FolderStatus=? WHERE ProjectID=?", (st, pj))
@@ -667,7 +682,7 @@ def create_app(data_dir, today=None):
             if not conn().execute("SELECT 1 FROM ProjectDocuments WHERE EngagementNo=? AND Category='Signed Contract' AND Status='Active'", (p["ProjectNo"],)).fetchone():
                 raise ApiError(409, "Upload the signed contract first. Below, choose type Signed Contract, drop or choose the file, and click Upload. Then click Authorize work again.")
             cur = conn().execute("""UPDATE Projects SET WorkAuthorized=1,WorkAuthorizedBy=?,WorkAuthorizedAt=?,Status='Active',
-                 StartDate=COALESCE(StartDate,?) WHERE ProjectID=? AND WorkAuthorized=0""", (g.user["name"], utcnow(), utcnow()[:10], pj))
+                 StartDate=COALESCE(StartDate,?) WHERE ProjectID=? AND WorkAuthorized=0""", (g.user["name"], utcnow(), business_today().isoformat(), pj))
             if cur.rowcount:
                 audit("Authorize", "Projects", pj); st = conn().execute("SELECT Stage FROM Projects WHERE ProjectID=?", (pj,)).fetchone()[0]
                 if st in (None, "Not started"): shared.auto_stage(pj, "In design")
@@ -1007,7 +1022,8 @@ def create_app(data_dir, today=None):
         if emp != g.user["emp"] and "TimeEntries.EnterForOthers" not in g.user["perms"]: raise ApiError(403, "Not permitted to enter time for others.")
         with Tx() as tx:
             if tx.replay: return jsonify(tx.replay[0]), tx.replay[1]
-            emp_row(emp)
+            emp_row(emp); mon = wd - timedelta(days=wd.weekday()); wr = conn().execute("SELECT Status FROM WeekReviews WHERE WeekStart=? AND EmployeeID=?", (mon.isoformat(), emp)).fetchone()
+            if wr and wr["Status"] in ("Submitted", "Approved"): raise ApiError(409, f"This week is {wr['Status'].lower()} and locked.")
             pid = d.get("ProjectID")
             if pid:
                 p = visible_project(pid, d["WorkDate"])
@@ -1143,17 +1159,19 @@ def create_app(data_dir, today=None):
                 if day > business_today() + timedelta(days=1): raise ApiError(400, "Work date cannot be in the future.")
                 pid, act = c.get("ProjectID"), (c.get("Activity") or None)
                 if not pid and not act: raise ApiError(400, "Each row needs a project or an office activity.")
-                if pid:
-                    p = visible_project(pid, day.isoformat())
-                    if p["Status"] != "Active" and "TimeEntries.Admin" not in g.user["perms"]: raise ApiError(409, f"Project {p['ProjectNo']} is not authorized for work.")
-                ex = conn().execute("SELECT TimeEntryID,ApprovalStatus FROM TimeEntries WHERE EmployeeID=? AND WorkDate=? AND COALESCE(ProjectID,0)=? AND COALESCE(Activity,'')=? AND ApprovalStatus IN ('Draft','Pending','Approved')",
+                ex = conn().execute("SELECT TimeEntryID,ApprovalStatus,Hours,Notes FROM TimeEntries WHERE EmployeeID=? AND WorkDate=? AND COALESCE(ProjectID,0)=? AND COALESCE(Activity,'')=? AND ApprovalStatus IN ('Draft','Pending','Approved')",
                                     (emp, day.isoformat(), pid or 0, "" if pid else act)).fetchone()
+                note = c["notes"] if "notes" in c else (ex["Notes"] if ex else None)
+                if ex and ex["Hours"] == h and note == ex["Notes"]: continue      # the page sends the whole week: hours that did not change must not stop the rest
+                if pid and h:                                                      # hours can always be taken out, even when the project is on hold or closed
+                    p = visible_project(pid, day.isoformat())
+                    if p["Status"] != "Active" and "TimeEntries.Admin" not in g.user["perms"]: raise ApiError(409, f"Project {p['ProjectNo']} is {p['Status'].lower()}, so hours cannot be added or changed on it. You can remove them.")
                 if ex and ex["ApprovalStatus"] != "Draft": raise ApiError(409, "That entry is already submitted and locked.")
                 if h == 0:
                     if ex: conn().execute("DELETE FROM TimeEntries WHERE TimeEntryID=?", (ex["TimeEntryID"],))
-                elif ex: conn().execute("UPDATE TimeEntries SET Hours=?,Notes=?,RowVersion=RowVersion+1 WHERE TimeEntryID=?", (h, c.get("notes"), ex["TimeEntryID"]))
+                elif ex: conn().execute("UPDATE TimeEntries SET Hours=?,Notes=?,RowVersion=RowVersion+1 WHERE TimeEntryID=?", (h, note, ex["TimeEntryID"]))
                 else: conn().execute("""INSERT INTO TimeEntries(EmployeeID,ProjectID,WorkDate,Hours,Activity,Notes,Approved,ApprovalRequired,ApprovalStatus,CreatedByUserID)
-                    VALUES(?,?,?,?,?,?,0,1,'Draft',?)""", (emp, pid, day.isoformat(), h, None if pid else act, c.get("notes"), g.user["id"]))
+                    VALUES(?,?,?,?,?,?,0,1,'Draft',?)""", (emp, pid, day.isoformat(), h, None if pid else act, note, g.user["id"]))
             over = conn().execute("SELECT WorkDate,SUM(Hours) h FROM TimeEntries WHERE EmployeeID=? AND WorkDate BETWEEN ? AND ? AND ApprovalStatus IN ('Draft','Pending','Approved') GROUP BY WorkDate HAVING h>24", (emp, mon.isoformat(), sun.isoformat())).fetchone()
             if over: raise ApiError(400, f"More than 24 hours on {over['WorkDate']}.")
         return jsonify(ok=True)
@@ -1327,6 +1345,8 @@ def create_app(data_dir, today=None):
     @need("TimeEntries.Edit")
     def to_cancel(oid):
         with Tx():
+            o = conn().execute("SELECT Status,StartDate FROM TimeOff WHERE TimeOffID=? AND EmployeeID=?", (oid, g.user["emp"])).fetchone()
+            if o and o["Status"] == "Approved" and o["StartDate"] <= business_today().isoformat(): raise ApiError(409, "This approved time off already started, so days were taken. Ask your approver to change it.")
             cur = conn().execute("UPDATE TimeOff SET Status='Cancelled' WHERE TimeOffID=? AND EmployeeID=? AND Status IN ('Pending','Approved') AND EndDate>=?", (oid, g.user["emp"], business_today().isoformat()))
             if not cur.rowcount: raise ApiError(404, "Not found.")
             audit("Cancel", "TimeOff", oid)
@@ -1546,8 +1566,8 @@ def create_app(data_dir, today=None):
             ft = d.get("FeeType", p["FeeType"])
             if ft not in FEE_TYPES: raise ApiError(400, "FeeType must be Fixed, T&M or NTE.")
             try:
-                fee = float(d["Fee"]) if "Fee" in d and d["Fee"] not in (None, "") else (p["Fee"] or 0)
-                rate = float(d["HourlyRate"]) if d.get("HourlyRate") not in (None, "") else p["HourlyRate"]
+                fee = float(d["Fee"]) if d.get("Fee") not in (None, "") else 0 if "Fee" in d else (p["Fee"] or 0)      # an emptied box means no amount, not "keep the old one"
+                rate = float(d["HourlyRate"]) if d.get("HourlyRate") not in (None, "") else None if "HourlyRate" in d else p["HourlyRate"]
             except ValueError: raise ApiError(400, "Fee and hourly rate must be numbers.")
             if fee < 0 or (rate is not None and rate <= 0): raise ApiError(400, "Fee cannot be negative; rate must be positive.")
             if ft == "Fixed" and fee <= 0: raise ApiError(400, "Enter the fixed fee.")
@@ -1914,14 +1934,15 @@ def create_app(data_dir, today=None):
     @need("Expenses.Approve")
     def expense_review(eid):
         with Tx():
-            x = conn().execute("SELECT EmployeeID,ProjectID,Billable FROM Expenses WHERE ExpenseID=?", (eid,)).fetchone()
+            x = conn().execute("SELECT EmployeeID,ProjectID,Billable,ExportBatchID FROM Expenses WHERE ExpenseID=?", (eid,)).fetchone()
+            if x and x["ExportBatchID"]: raise ApiError(409, f"This expense was exported to finance in batch {x['ExportBatchID']} and is locked.")
             d = request.get_json(silent=True) or {}
             if x and "billable" in d:
                 nb = 1 if d["billable"] else 0
                 if nb and not x["ProjectID"]: raise ApiError(400, "This expense has no project, so it cannot be charged to a client.")
                 if nb != (x["Billable"] or 0): conn().execute("UPDATE Expenses SET Billable=? WHERE ExpenseID=?", (nb, eid)); audit("Edit", "Expenses", eid, f"billable {x['Billable'] or 0} -> {nb} at approval")
             if x and x["EmployeeID"] == g.user["emp"] and not may_self_approve("Expenses.Approve"): raise ApiError(403, "You cannot approve your own expense. Another reviewer must, or an administrator can mark you as the owner (Staff > Open > Owner: approves own time).")
-            if not conn().execute("UPDATE Expenses SET FinancialReviewed=1,FinancialReviewedByUserID=?,FinancialReviewDate=? WHERE ExpenseID=?", (g.user["id"], utcnow()[:10], eid)).rowcount:
+            if not conn().execute("UPDATE Expenses SET FinancialReviewed=1,FinancialReviewedByUserID=?,FinancialReviewDate=? WHERE ExpenseID=?", (g.user["id"], business_today().isoformat(), eid)).rowcount:
                 raise ApiError(404, "Not found.")
             audit("Review", "Expenses", eid, "reviewed")
         return jsonify(ok=True)
@@ -2022,10 +2043,14 @@ def create_app(data_dir, today=None):
         else: rows = conn().execute(sel + " WHERE x.EmployeeID=? ORDER BY ExpenseDate DESC LIMIT 1000", (u["emp"],)).fetchall()
         return jsonify([dict(r) for r in rows])
 
+    def expense_day(d):
+        try: d["ExpenseDate"] = date.fromisoformat(str(d["ExpenseDate"]).strip()).isoformat()
+        except ValueError: raise ApiError(400, "ExpenseDate must be a date (YYYY-MM-DD).")
+
     @app.post("/api/expenses")
     @need("Expenses.Edit")
     def expense_create():
-        d = body(); req(d, "ExpenseDate", "Amount", "Category")
+        d = body(); req(d, "ExpenseDate", "Amount", "Category"); expense_day(d)
         try: amt = float(d["Amount"])
         except ValueError: raise ApiError(400, "Amount must be a number.")
         if amt <= 0: raise ApiError(400, "Amount must be positive.")
@@ -2069,7 +2094,7 @@ def create_app(data_dir, today=None):
     @app.post("/api/mileage")
     @need("Expenses.Edit")
     def mileage_create():
-        d = body(); req(d, "ExpenseDate", "Miles")
+        d = body(); req(d, "ExpenseDate", "Miles"); expense_day(d)
         try: miles = float(d["Miles"]); assert 0 < miles <= 2000
         except (ValueError, AssertionError): raise ApiError(400, "Miles must be a number between 0 and 2000.")
         with Tx() as tx:
@@ -2182,6 +2207,8 @@ def create_app(data_dir, today=None):
         try: a = date.fromisoformat(d.get("anchor"))
         except (TypeError, ValueError): raise ApiError(400, "anchor must be a date (first day of any pay period).")
         with Tx():
+            if (a - pay_period(None)[0]).days % 14 and conn().execute("SELECT 1 FROM ExportBatches WHERE Kind IN ('finance','final') AND UndoneAt IS NULL").fetchone():
+                raise ApiError(409, "Payroll was already exported with the current pay periods. Moving them would pay some days twice or skip them. Choose a day that starts one of the current periods.")
             conn().execute("INSERT INTO Settings VALUES('PayPeriodAnchor',?) ON CONFLICT(SettingName) DO UPDATE SET SettingValue=?", (a.isoformat(), a.isoformat())); audit("Setting", "Settings", "PayPeriodAnchor", a.isoformat())
         return jsonify(ok=True)
 
@@ -2190,9 +2217,11 @@ def create_app(data_dir, today=None):
         return r[0] if r and r[0] in ("CA", "Federal", "None") else "CA"
 
     # ---------- finance export (one package, every item marked once so nothing is missed or counted twice) ----------
-    def csv_bytes(header, rows):
+    def csv_bytes(header, rows, exact=False):
+        """Text that starts like a formula gets a ' in front, so Excel shows it and never runs it. exact = files that Manager.io reads."""
         import csv, io
-        b = io.StringIO(); w = csv.writer(b); w.writerow(header); w.writerows(rows); return b.getvalue().encode("utf-8-sig")
+        plain = lambda v: "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t") and not exact else v
+        b = io.StringIO(); w = csv.writer(b); w.writerow(header); w.writerows([plain(v) for v in r] for r in rows); return b.getvalue().encode("utf-8-sig")
 
     def last_period_day():
         s, _ = pay_period(None); return (s - timedelta(days=1)).isoformat()
@@ -2367,7 +2396,7 @@ def create_app(data_dir, today=None):
                     probs += [f"not read from Manager.io: {x}" for x in lk_bad if not x.startswith("accounts")] + [f"not found in Manager.io: {x}" for x in sorted(unmatched)]
                 if probs: raise ApiError(409, "Nothing was exported. Check first: " + "; ".join(probs) + ".", missing=probs)
             hdr = ["IssueDate", "DueDate", "DueDateDate", "Reference", "Customer", "Description"] + [f"Lines.{n}.{c}" for n in range(1, maxn + 1) for c in ("Account", "LineDescription", "Qty", "SalesUnitPrice", "Project")]
-            inv_csv = csv_bytes(hdr, [r + [""] * (len(hdr) - len(r)) for r in inv_rows])
+            inv_csv = csv_bytes(hdr, [r + [""] * (len(hdr) - len(r)) for r in inv_rows], True)
             exp_csv = csv_bytes(["Date", "Employee", "Project", "Category", "Vendor", "Amount", "Reimbursable", "Billable", "Miles", "Description", "Batch"],
                 [[r["ExpenseDate"], r["Emp"], r["ProjectNo"], r["Category"], r["Vendor"], r["Amount"], "Yes" if r["Reimbursable"] else "No", "Yes" if r["Billable"] else "No", r["Miles"], r["Description"], bid] for r in ex])
             readme = (f"{app_name()} finance export, batch {bid}\r\nCreated {utcnow()} UTC by {g.user['name']}\r\nPay period {pd['start']} to {pd['end']}\r\n"
@@ -2439,8 +2468,8 @@ def create_app(data_dir, today=None):
         newc = [r for r in cl if r["Name"] and r["Name"].strip().lower() not in lk["customers"]]
         pj = conn().execute(f"SELECT p.ProjectNo,p.ProjectName FROM Projects p WHERE {want} ORDER BY p.ProjectNo").fetchall()
         newp = [r for r in pj if r["ProjectNo"].lower() not in lk["projects"]]
-        cc = csv_bytes(["Name", "Email"], [[r["Name"], r["Email"] or ""] for r in newc])
-        pc = csv_bytes(["Name", "Inactive"], [[f"{r['ProjectNo']} {r['ProjectName'] or ''}".strip(), "FALSE"] for r in newp])
+        cc = csv_bytes(["Name", "Email"], [[r["Name"], r["Email"] or ""] for r in newc], True)
+        pc = csv_bytes(["Name", "Inactive"], [[f"{r['ProjectNo']} {r['ProjectName'] or ''}".strip(), "FALSE"] for r in newp], True)
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("manager-new-customers.csv", cc); z.writestr("manager-new-projects.csv", pc)
@@ -2610,6 +2639,9 @@ def create_app(data_dir, today=None):
         except (TypeError, ValueError): raise ApiError(400, "Keep and hour must be numbers.")
         if not 1 <= keep <= 90 or not 0 <= hour <= 23: raise ApiError(400, "Keep 1-90 backups; hour 0-23.")
         pw = d.get("passphrase") or ""
+        for f in filter(None, (folder, folder2)):                                       # a backup inside what it copies would copy itself every night
+            here = Path(f).resolve(); s_ = [dbm_settings("ProductionRootPath"), dbm_settings("RestrictedRootPath"), data]
+            if any(here == Path(r).resolve() or Path(r).resolve() in here.parents for r in s_ if r): raise ApiError(400, "Choose a backup folder outside the Projects, Administration and app data folders, best on another drive.")
         if pw and len(pw) < 12: raise ApiError(400, "Passphrase must be at least 12 characters.")
         if not pw and not backups.pass_file(data).exists(): raise ApiError(400, "Set a passphrase (12+ characters). Write it down: backups cannot be opened without it.")
         for f in filter(None, (folder, folder2)):
@@ -2742,15 +2774,23 @@ def create_app(data_dir, today=None):
             if cat != "Change Order": raise ApiError(400, "Only a Change Order document can be linked to a scope change.")
             ok = conn().execute("SELECT 1 FROM AdditionalServices WHERE AdditionalServiceID=? AND ProjectID=?", (co_id, pj)).fetchone()
             if not ok: raise ApiError(404, "Not found.")
+        if not Path(base).is_dir(): raise ApiError(409, "The folder cannot be reached. Check that the drive is connected, or use Folders > Repair folders.")
+        dest_dir = Path(base) / sub; tmp = dest_dir / f".upload-{uuid.uuid4().hex[:8]}"; h = hashlib.sha256(); size = 0; dest = None
+        try:                                                                            # copied before the transaction, so a large file never makes other people wait
+            dest_dir.mkdir(exist_ok=True)
+            with open(tmp, "wb") as out:
+                while chunk := fobj.stream.read(1 << 20): h.update(chunk); size += len(chunk); out.write(chunk)
+        except OSError as e: tmp.unlink(missing_ok=True); raise ApiError(507 if e.errno == errno.ENOSPC else 500, "The disk is full. Nothing was saved." if e.errno == errno.ENOSPC else f"The folder did not accept the file: {e.strerror or e}")
+        try: cur, rev = doc_record(number, cat, title, name, ext, dest_dir, tmp, pj, size, area, h, sub, co_id)
+        finally: tmp.unlink(missing_ok=True)
+        return jsonify(DocumentID=cur, Revision=rev, Sha256=h.hexdigest()), 201
+
+    def doc_record(number, cat, title, name, ext, dest_dir, tmp, pj, size, area, h, sub, co_id):
         with Tx():
             prev = conn().execute("SELECT DocumentID,Revision FROM ProjectDocuments WHERE EngagementNo=? AND Category=? AND Title=? AND Status='Active' ORDER BY DocumentID DESC LIMIT 1", (number, cat, title)).fetchone()
             rev = chr(ord(prev["Revision"] or "A") + 1) if prev and (prev["Revision"] or "A") < "Z" else ("A" if not prev else "Z")
-            dest_dir = Path(base) / sub; dest_dir.mkdir(parents=True, exist_ok=True)
             dest = dest_dir / name; k = 2
             while dest.exists(): dest = dest_dir / f"{os.path.splitext(name)[0]} ({k}){ext}"; k += 1   # never overwrite
-            h = hashlib.sha256(); size = 0
-            with open(dest, "wb") as out:
-                while chunk := fobj.stream.read(1 << 20): h.update(chunk); size += len(chunk); out.write(chunk)
             cur = conn().execute("""INSERT INTO ProjectDocuments(ProjectID,EngagementNo,DocumentNo,Category,Title,Revision,DocumentDate,FileName,FilePath,Status,Notes,
                FileSizeBytes,AddedAt,AddedBy,AddedByUserID,StorageArea,Sha256,Subfolder,ChangeOrderID) VALUES(?,?,?,?,?,?,?,?,?,'Active',?,?,?,?,?,?,?,?,?)""",
                (pj, number, f"{number}-D{conn().execute('SELECT COALESCE(MAX(DocumentID),0)+1 FROM ProjectDocuments').fetchone()[0]:04d}", cat, title, rev,
@@ -2759,7 +2799,8 @@ def create_app(data_dir, today=None):
             if cat == "Signed Contract": conn().execute("UPDATE Proposals SET SignedAgreementAttached=1 WHERE ProposalNo=? OR (? IS NOT NULL AND ProjectID=?)", (number, pj, pj))
             conn().execute("INSERT INTO ProjectDocumentAudit(DocumentID,ProjectID,ActionDate,ActionBy,ActionType,Details) VALUES(?,?,?,?,?,?)",
                            (cur.lastrowid, pj, utcnow(), g.user["name"], "Add", f"{cat} rev {rev} sha256={h.hexdigest()[:16]}"))
-        return jsonify(DocumentID=cur.lastrowid, Revision=rev, Sha256=h.hexdigest()), 201
+            os.rename(tmp, dest)                                                        # last: if this fails, the record is undone too
+        return cur.lastrowid, rev
 
     def get_doc(did, write=False):
         d = conn().execute("SELECT * FROM ProjectDocuments WHERE DocumentID=?", (did,)).fetchone()
@@ -3104,14 +3145,15 @@ def create_app(data_dir, today=None):
 
     def ensure_current_year_roots():
         """New-year folders are created at first operational start/use (host may have been offline on Jan 1)."""
+        c = dbm.connect(app.config["DB_PATH"])
         try:
-            c = dbm.connect(app.config["DB_PATH"])
             if not c.execute("SELECT name FROM sqlite_master WHERE name='Company'").fetchone() or not c.execute("SELECT 1 FROM Company").fetchone(): return
             tz = c.execute("SELECT TimeZone FROM Company").fetchone()[0]
             s = c.execute("SELECT ProductionRootPath,RestrictedRootPath FROM DocumentStorageSettings").fetchone()
             y = (app.config["TODAY"]() if app.config["TODAY"] else datetime.now(zoneinfo.ZoneInfo(tz)).date()).year
-            fl.ensure_year_roots(Path(s[0]), Path(s[1]), y); c.close()
+            fl.ensure_year_roots(Path(s[0]), Path(s[1]), y)
         except OSError: pass
+        finally: c.close()
     ensure_current_year_roots()
     app.ensure_current_year_roots = ensure_current_year_roots
 

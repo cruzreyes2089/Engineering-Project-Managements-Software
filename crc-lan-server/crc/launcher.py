@@ -126,7 +126,19 @@ def banner(cfg):
               " Other PCs may be blocked by the firewall until you double-click 'Install or update.bat' (in the windows folder) once.")
     print("=" * 70 + "\n")
 
+def renew_certificate(cfg, now=None):
+    """The server certificate lasts about two years. In its last 60 days it is made again at start-up, under the same CA, so no PC has to do anything."""
+    from cryptography import x509
+    from datetime import datetime, timedelta, timezone
+    end = x509.load_pem_x509_certificate((Path(cfg["certs"]) / "server.crt").read_bytes()).not_valid_after_utc
+    if end - (now or datetime.now(timezone.utc)) > timedelta(days=60): return False
+    from .restore import reissue_cert
+    reissue_cert(cfg); return True
+
 def serve(cfg):
+    try:
+        if renew_certificate(cfg): config_path(os.environ.get("CRC_HOME")).write_text(json.dumps(cfg, indent=1)); print(" The server certificate was renewed. Other PCs do not need anything.")
+    except Exception as e: print(f" The server certificate could not be checked: {e}")
     banner(cfg)
     if os.environ.get("CRC_NO_BROWSER") != "1":
         try:

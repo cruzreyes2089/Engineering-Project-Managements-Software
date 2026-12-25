@@ -24,6 +24,8 @@ Sql "INSERT INTO Settings VALUES('ProjectsUnc','$share')" | Out-Null
 Sql "INSERT INTO Clients(CompanyName,Status) VALUES('Before update','Active')" | Out-Null
 Check ((Run-Installer $v[2]) -eq 0 -and (Up) -and (Mark $app) -eq 'v2') 'update runs the new version'
 Check ((Mark "$app.previous") -eq 'v1') 'old program kept'
+$open = Get-ChildItem 'C:\ProgramData\CRC' -Recurse -Force | ForEach-Object { (Get-Acl $_.FullName).Access } | Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference -match '\\Users$|Everyone|Authenticated' }
+Check (-not $open) 'other Windows users cannot read the database, keys or passphrase'
 $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\crcfolder\shell\open\command').'(default)'; $h = "$env:LOCALAPPDATA\CRCFolderLinks\crc-folder-handler.ps1"
 Check ($cmd -like "*$h*%1*") 'the update set up Open in Windows'
 function Link($p) { return "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $h "crcfolder://open?p=$([uri]::EscapeDataString($p))" -Check)" }

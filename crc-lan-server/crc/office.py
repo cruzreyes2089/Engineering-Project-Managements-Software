@@ -2,6 +2,7 @@
 import base64, json, os, platform, re, subprocess
 from datetime import date, timedelta
 from flask import g, jsonify
+from . import number as float
 
 LOST = ["Price", "Went with someone else", "Project cancelled", "No answer", "Timing", "Not our kind of work", "Other"]
 STAGES = ["Not started", "In design", "Waiting on client", "Ready to submit", "In plan check", "Corrections", "Approved / construction"]

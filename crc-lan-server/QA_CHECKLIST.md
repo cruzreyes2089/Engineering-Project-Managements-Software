@@ -473,3 +473,11 @@ Added afterwards, test once:
 - PASS (owner, December 25, 2026): Open in Windows opens the folder.
 - [ ] After the update: with a file from Current open in Excel, Archive Current names the file and asks first.
 - [ ] Backup: leave an Excel file from Current open and press Back up now. It finishes, and either copies the file or lists it. Close Excel, back up again: no warning on Home.
+
+## Code audit, December 25, 2026 (by Claude)
+
+Read: all server code, the Windows scripts, and the parts of the screen code that save or show data. Tools: ruff, bandit, pip-audit, eslint, 10,000 requests with bad input to every route and role, HTML in every text on every screen, double clicks, lost connection. Every problem has a test in tests/test_audit.py or tests/test_backup.py.
+
+- [ ] Restore the newest backup on the clean PC into a different folder (for example another drive). Open a project, Documents, Calculations: the files are listed and one opens.
+- [ ] On the Time page type hours on an active project, put that project On Hold in another tab, then add office hours and save. It saves.
+- [ ] On the server PC, sign in to Windows as another person without administrator rights: C:\ProgramData\CRC does not open.

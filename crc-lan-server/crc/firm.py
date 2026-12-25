@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from flask import g, jsonify, request
 from . import letters
+from . import number as float
 
 SOURCES = ["Past client", "Referred by a client", "Architect or designer", "Contractor", "Sign company", "Website or search", "Social media", "Other"]
 RENEWALS = ["Professional liability insurance", "General liability insurance", "Workers' compensation insurance", "Commercial auto insurance", "City business license", "State corporation filing", "Website and email domain"]

@@ -1,6 +1,6 @@
 """SQLite layer. Schema is generated from the Access back end (62 tables) plus server-side tables."""
 import csv, os, re, sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 SEED = Path(__file__).parent / "seed"
@@ -218,4 +218,6 @@ def upgrade(c):
     c.execute("UPDATE Contacts SET Role=SUBSTR(TRIM(Title),1,40) WHERE (Role IS NULL OR TRIM(Role)='') AND Title IS NOT NULL AND TRIM(Title)<>''")
     for k, v in (("ProjectVisibility", "All"), ("MileageRate", "0.70"), ("RequireConflict", "1"), ("OvertimeRule", "CA"), ("VacationHoursYear", "80"), ("SickHoursYear", "40")):
         c.execute("INSERT OR IGNORE INTO Settings VALUES(?,?)", (k, v))
+    now = datetime.now(timezone.utc); stamp = lambda days: (now - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")          # old sign-ins and retry keys are of no use
+    c.execute("DELETE FROM Sessions WHERE ExpiresAt<?", (stamp(1),)); c.execute("DELETE FROM IdempotencyKeys WHERE CreatedAt<?", (stamp(30),))
     c.commit()

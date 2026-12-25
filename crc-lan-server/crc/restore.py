@@ -1,7 +1,19 @@
 """Restore a .crcbak onto a (new) host and re-issue the server certificate under the same CA."""
-import json, shutil, socket
+import json, re, shutil, socket
 from pathlib import Path
 from . import cli, db as dbm, security as sec
+
+def move_paths(c, old, new):
+    """The database keeps the full path of every project folder and file. When the files go to another place, every path follows."""
+    def moved(p):
+        for a, b in zip(old, new):
+            a = str(a or "").rstrip("\\/")
+            if p and a and p[:len(a)].lower() == a.lower() and p[len(a):len(a) + 1] in ("", "\\", "/"): return str(Path(b, *[q for q in re.split(r"[\\/]", p[len(a):]) if q]))
+        return p
+    for t, cols in (("EngagementFolders", ("AdminPath", "ProjectPath")), ("ProjectDocuments", ("FilePath",)), ("ProjectFolderRegistry", ("ProductionFolderPath", "RestrictedFolderPath"))):
+        for k in cols:
+            for i, p in c.execute(f'SELECT rowid,"{k}" FROM "{t}" WHERE "{k}" IS NOT NULL').fetchall():
+                if moved(p) != p: c.execute(f'UPDATE "{t}" SET "{k}"=? WHERE rowid=?', (moved(p), i))
 
 def restore_backup(src, passphrase, home, root=None, force=False, use_existing=False):
     from .launcher import detect_hosts
@@ -24,7 +36,7 @@ def restore_backup(src, passphrase, home, root=None, force=False, use_existing=F
         data, certs = home / "data", home / "certs"
         if (data / "crc.db").exists():
             if not force: raise SystemExit("A database already exists here.")
-            (data / "crc.db").unlink()
+            for s in ("", "-wal", "-shm"): (data / f"crc.db{s}").unlink(missing_ok=True)      # the journal of the old database must not touch the new one
         data.mkdir(parents=True, exist_ok=True); shutil.copy2(bdir / "crc.db", data / "crc.db")
         for label, tgt in (("Projects", prod), ("Administration", adm)):
             if use_existing: continue                       # keep the files exactly as they are on disk
@@ -32,7 +44,7 @@ def restore_backup(src, passphrase, home, root=None, force=False, use_existing=F
             if (bdir / label).exists(): shutil.copytree(bdir / label, sec.longp(tgt), dirs_exist_ok=True)
         if (bdir / "certs").exists(): shutil.copytree(bdir / "certs", certs, dirs_exist_ok=True)
         c = dbm.connect(data / "crc.db")
-        try: c.execute("UPDATE DocumentStorageSettings SET ProductionRootPath=?,RestrictedRootPath=?", (str(prod), str(adm))); c.commit()
+        try: was = c.execute("SELECT ProductionRootPath,RestrictedRootPath FROM DocumentStorageSettings").fetchone(); move_paths(c, was, (prod, adm)); c.execute("UPDATE DocumentStorageSettings SET ProductionRootPath=?,RestrictedRootPath=?", (str(prod), str(adm))); c.commit()
         finally: c.close()
         hosts = detect_hosts(); warnings = []; gone = json.loads((bdir / "manifest.json").read_text()).get("skipped") or []
         if gone and not use_existing: warnings.append(f"{len(gone)} files were open when this backup was made and are not in it. Look for them in an older backup: " + ", ".join(gone[:20]))

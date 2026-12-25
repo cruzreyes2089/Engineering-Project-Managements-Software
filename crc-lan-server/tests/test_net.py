@@ -198,8 +198,8 @@ def test_time_flow_and_double_approval(env):
     assert eng.post("/api/timesheet/submit", {"week": "2026-12-10"}).status_code == 200
     assert pm.post("/api/timesheet/decision", {"week": "2026-12-10", "employee": eg["EmployeeID"], "decision": "Approved"}).status_code == 200
     assert sqlite3.connect(env.data / "crc.db").execute("SELECT BillingRate FROM TimeEntries WHERE TimeEntryID=?", (t2,)).fetchone()[0] == 150
-    env.clock.d = date(2026, 12, 3)
-    k = "k1"; a = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-03", "Hours": 1}, k); b = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-03", "Hours": 1}, k)
+    env.clock.d = date(2026, 12, 16)
+    k = "k1"; a = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-16", "Hours": 1}, k); b = eng.post("/api/time", {"ProjectID": 1, "WorkDate": "2026-12-16", "Hours": 1}, k)
     assert a.status_code == 201 and a.get_json() == b.get_json()
 
 def test_unauthorized_project_not_authorized_for_work(env):

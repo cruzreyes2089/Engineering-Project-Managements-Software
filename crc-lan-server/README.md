@@ -61,7 +61,9 @@ Expected result: the page opens with a padlock and no "Not secure" warning.
 
 ## Part 3 - Install a new version
 
-Your data is stored in `C:\ProgramData\CRC` and is not touched by an update.
+Your data is stored in `C:\ProgramData\CRC` and is not touched by an update. The installer closes that folder to other Windows users of the server PC. If the app shows an unexpected error, the details are in `C:\ProgramData\CRC\data\errors.log`.
+
+The security certificate of the server renews by itself when the app starts in its last 60 days. Other PCs do not need anything.
 
 1. Unzip the new `CRC-Practice-Manager-Windows.zip` into a **new folder** (not over `C:\CRC-App`).
 2. Open its `windows` folder and double-click **Install or update.bat** (answer Yes).
