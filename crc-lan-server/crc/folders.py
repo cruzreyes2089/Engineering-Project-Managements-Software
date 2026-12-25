@@ -4,6 +4,8 @@ from pathlib import Path
 
 PROJECT_SUBS = ["Architectural DWGs", "Structural DWGs", "Calculations", "Reference Documents",
                 "Construction Administration", "Plancheck Comment Responses", "QA-QC", "Sent Out", "Site Pictures"]
+CURRENT_IN = ["Calculations", "Structural DWGs", "Architectural DWGs"]                  # work here lives in Current; older versions in dated folders
+PROJECT_TREE = PROJECT_SUBS + [f"{s}/Current" for s in CURRENT_IN]
 ADMIN_SUBS = ["Proposals", "Signed Contracts", "Issued Invoices", "Change Orders"]
 BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 

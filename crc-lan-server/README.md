@@ -231,6 +231,19 @@ Only roles that see fees see the agreed fee. The project's Accounting window sho
 
 Templates are stored in the database, so backups include them. Never put your own template in this public repository.
 
+## Project files
+
+**Projects > Open > Documents** shows the real folders of the project. Files saved from Windows are there too.
+
+- Open the folder where the file belongs, then **Upload here**. The window says where the files will go.
+- **+ New folder** suggests today's date. You can type any name.
+- **Calculations**, **Structural DWGs** and **Architectural DWGs** have a **Current** folder for the version in use. **Archive Current** copies it to a folder with the date. You keep working in Current. For another folder, make a folder named `Current` and it works the same way.
+- If you upload a file that is already in Current, the app offers to archive first and then replace it. It never deletes or overwrites the only copy.
+- **Move** puts a file in the right folder. People can move the files they uploaded. Managers can move all. To rename or delete a file, use Windows.
+- Contract, proposal, change orders and issued invoices are on their own page, in the private Administration folder.
+- For a project made before this version: **Folders > Repair folders** adds the Current folders to all open projects.
+- Drawings: an archived drawing that uses a reference file from Current shows the new reference. Keep a PDF of each issued set in the dated folder.
+
 ## Your own fields on proposals and site visits
 
 - **Settings > Company > Proposal and site visit fields.** Add a field, choose the kind of answer and, if you want, the discipline it is for. It shows on the form and works in Word with the code shown under its name.

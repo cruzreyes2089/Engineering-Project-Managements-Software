@@ -98,3 +98,6 @@ label input,label select,label textarea{font-size:1rem}.fold~*{margin-left:8px}n
 .shut{color:var(--bad)}details>.card{margin-top:8px}code{font-size:.875rem;overflow-wrap:anywhere}.nrow h3{margin:0}#leadt{margin-bottom:12px}
 dialog.ask{max-width:min(90vw,36rem)}
 #hrl{margin-top:2.5rem;padding-top:1.25rem;border-top:2px solid var(--bd)}#pcf{margin-top:8px}
+.crumb{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;font-size:1.0625rem;margin:0 0 12px;padding:8px 12px;border:1px solid var(--bd);border-radius:8px}.frow2{grid-template-columns:1fr auto;padding:8px 2px}.fdir{font-size:1rem;text-align:left}.fdir::before{content:"";display:inline-block;width:1rem;height:.7rem;margin-right:.6rem;border-radius:2px;background:currentColor;opacity:.75}.fdir.cur{font-weight:800}.dest{margin:8px 0 0}#dtab{position:static;margin:0 7rem 8px 0;padding:4px 8px;border:1px solid var(--bd);border-radius:10px;background:var(--card)}#fwin .pbtns{margin-bottom:12px}input[type=file]{max-width:100%}a.s{text-decoration:none}
+@media(max-width:640px){.frow2{grid-template-columns:1fr}}
+a.s{display:inline-block;padding:8px 16px;border-radius:8px;font-weight:600;border:1px solid var(--bd);background:var(--soft);color:var(--fg)}a.s:hover{border-color:var(--ac);color:var(--ac)}

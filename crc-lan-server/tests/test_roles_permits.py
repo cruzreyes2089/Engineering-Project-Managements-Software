@@ -130,7 +130,7 @@ def test_discipline_and_hidden_fee_is_never_overwritten(env):
 
 def test_app_name_and_version_notice(env):
     adm = owner(env); i = adm.get("/api/info"); v = i.get_json()["version"]; assert "CRC" not in i.get_json()["appName"] and i.headers["X-App-Version"] == v
-    page = adm.c.get("/").get_data(as_text=True); assert f'content="{v}"' in page and page.count(f"?v={v}") == 6 and "{" not in page
+    page = adm.c.get("/").get_data(as_text=True); assert f'content="{v}"' in page and page.count(f"?v={v}") == 7 and "{" not in page
     assert adm.post("/api/settings/app-name", {"name": "x"}).status_code == 400 and adm.post("/api/settings/app-name", {"name": 'A <b>"Desk"'}).status_code == 200
     assert "<title>A &lt;b&gt;&quot;Desk&quot;</title>" in adm.c.get("/").get_data(as_text=True)
 
@@ -145,7 +145,7 @@ def test_screen_files_do_not_declare_the_same_name():
     from pathlib import Path
     import crc
     d = Path(crc.__file__).parent / "static"; names = lambda f: set(re.findall(r"^(?:async )?(?:function|let|const) ([A-Za-z0-9_$]+)", (d / f).read_text(encoding="utf-8"), re.M))
-    every = [n for f in ("app.js", "extra.js", "people.js", "office.js", "firm.js") for n in names(f)]; assert len(every) == len(set(every))
+    every = [n for f in ("app.js", "extra.js", "people.js", "office.js", "firm.js", "files.js") for n in names(f)]; assert len(every) == len(set(every))
 
 
 def test_builtin_role_can_be_changed_and_put_back(env):

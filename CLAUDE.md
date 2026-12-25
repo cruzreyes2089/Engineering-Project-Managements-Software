@@ -13,6 +13,7 @@ Internal practice-management app for CRC Engineering: Flask + SQLite LAN server,
 - Proposals hold data only (client, address, Fixed or T&M fee). The app fills the owner's Word template with that data (crc/letters.py); scope and terms are written in Word, never in the app. The final PDF is uploaded to Documents.
 - Word templates live in the database (LetterTemplates). Never commit the owner's template, name, license or address: this repository is public.
 - Change orders: scope and approval side only.
+- Project files (crc/files.py, files.js): the disk is the truth, ProjectDocuments only adds who and which revision. Calculations and both DWG folders work in `Current`; older versions are dated copies (copy, never rename). The app never deletes or overwrites the only copy. Never preselect a document type.
 - The firm adds its own fields (CustomFields/CustomValues in crc/firm.py) only on proposals and site visits, the two forms that fill Word letters. A renamed field keeps its Code; a removed field keeps its answers. Only the fields in OPTIONAL may be hidden.
 - Lists in Settings are edited item by item (Add, Edit, Remove), never as text with symbols.
 - Office closed days are information and workload only; no paid holiday hours without a written policy. Site visit photos stay in the project folder. Lessons learned are only from the firm's own projects. Standard task lists: only after the first hire.

@@ -399,7 +399,7 @@ def create_app(data_dir, today=None):
                     for sub in fl.ADMIN_SUBS: (ap / sub).mkdir(exist_ok=True)
             if ap is None: ap, _ = fl.ensure(Path(adm), year, number, address, fl.ADMIN_SUBS)
             pp = None
-            if want_project: pp, _ = fl.ensure(Path(prod), year, number, address, fl.PROJECT_SUBS)
+            if want_project: pp, _ = fl.ensure(Path(prod), year, number, address, fl.PROJECT_TREE)
             st, det = "Ready", None
         except (fl.FolderConflict, OSError) as e:
             ap = pp = None; st, det = "Failed", str(e)
@@ -679,6 +679,9 @@ def create_app(data_dir, today=None):
         out = []
         with Tx():
             rows = conn().execute("SELECT Number FROM EngagementFolders WHERE Status<>'Ready'").fetchall()
+            live = conn().execute("SELECT f.Number,f.ProjectPath FROM EngagementFolders f JOIN Projects p ON p.ProjectNo=f.Number WHERE f.Status='Ready' AND p.Status NOT IN ('Cancelled','Closed','Completed')").fetchall()
+        if Path(dbm_settings("ProductionRootPath")).is_dir() and Path(dbm_settings("RestrictedRootPath")).is_dir():          # an open project that lost a folder; never while the drive is away
+            rows += [r for r in live if not r["ProjectPath"] or not all((Path(r["ProjectPath"]) / s).is_dir() for s in fl.PROJECT_TREE)]
         for r in rows:
             n = r["Number"]
             pj = conn().execute("SELECT ProjectID,ProjectAddress,(SELECT ProposalNo FROM Proposals q WHERE q.ProposalID=Projects.ProposalID) PNo FROM Projects WHERE ProjectNo=?", (n,)).fetchone()
@@ -2788,6 +2791,8 @@ def create_app(data_dir, today=None):
         return jsonify(ok=True)
 
 
+    doc_tools = (engagement, area_check)
+
     # ---------- scope changes (additional services): scope + client approval only; billing stays in Manager.io ----------
     def sc_project(pj):
         p = visible_project(pj)
@@ -3121,6 +3126,7 @@ def create_app(data_dir, today=None):
 
     from types import SimpleNamespace
     shared = SimpleNamespace(conn=conn, need=need, audit=audit, Tx=Tx, ApiError=ApiError, body=body, current=current, utcnow=utcnow, business_today=business_today, visible_project=visible_project, project_visibility_cond=project_visibility_cond, fmt_phone=fmt_phone, mileage_rate=mileage_rate, hours_sql=(HOURS_USED, HOURS_MORE), restricted_match=restricted_match, project_agency=project_agency)
-    from . import firm; firm.register(app, shared); extras.register(app, shared); people.register(app, shared); office.register(app, shared)
+    shared.engagement, shared.area_check = doc_tools; shared.to_unc = to_unc
+    from . import firm, files; files.register(app, shared, BLOCKED_EXT); firm.register(app, shared); extras.register(app, shared); people.register(app, shared); office.register(app, shared)
 
     return app

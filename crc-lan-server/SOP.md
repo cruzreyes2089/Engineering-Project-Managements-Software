@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Applies to** | Everyone who uses The Mex Pipe |
-| **Program build** | 8cf105b, December 24, 2026 |
+| **Program build** | December 25, 2026 |
 | **Owner of this document** | The company Administrator |
 | **Review** | Every 6 months, and after each new version |
 
@@ -18,6 +18,7 @@ Words in **bold** are the names you see on the screen. `>` means "then press". Y
 | Send a proposal | 3 |
 | Turn a proposal into a project | 4 |
 | Submit plans and answer plan check | 5 |
+| Save calculations and drawings | 5A |
 | Record a site visit | 6 |
 | Enter time, expenses or time off | 7 |
 | Approve time and expenses | 8 |
@@ -103,7 +104,7 @@ Words in **bold** are the names you see on the screen. `>` means "then press". Y
 ## SOP 4. Start a project
 
 1. Open the proposal, then **Accepted**. The app creates the project with its own number, for example `27-0001`, and its folders.
-2. Upload the signed contract, type **Signed Contract**.
+2. **Documents > Contract, proposal and invoices:** upload the signed contract, type **Signed Contract**.
 3. **Authorize work.** People can now record time.
 4. **Edit:** set the due date. Check the discipline and type, because the checklists use them.
 5. **Team:** add the people who will work on it.
@@ -122,7 +123,7 @@ Words in **bold** are the names you see on the screen. `>` means "then press". Y
 2. **QA/QC:** have a second person review the plans, if you have one.
 3. **Permits > + Add permit:** agency, permit type and number. Read **Lessons from this agency**.
 4. Press **Submitted (round 1)**: the date sent and the date you expect an answer.
-5. When comments arrive, press **Edit** on that round and add the date and when your response is due. Upload the letter in **Documents**, type **Plancheck Comment Responses**.
+5. When comments arrive, press **Edit** on that round and add the date and when your response is due. In **Documents > Plancheck Comment Responses** make a folder for the round, for example `2026-12-25 Round 1`, and upload the letter there.
 6. Answer every comment. In the checklist use **Check again for the next round**, then press **Resubmitted**.
 7. When the permit is approved, press **Edit permit** and add the date.
 8. **+ Add lesson** for anything they asked that you did not expect.
@@ -133,13 +134,27 @@ Questions from the contractor go in **RFIs and submittals**, with who answers an
 
 ---
 
+## SOP 5A. Calculations and drawings
+
+1. Open the project, then **Documents**, then the folder: Calculations, Structural DWGs or Architectural DWGs.
+2. Work only in **Current**.
+3. **Before** you change a version that was issued or checked, press **Archive Current**. Keep the date and add a reason if it helps, for example `2026-12-25 Plan check 1`.
+4. Make the change in **Current**.
+5. When you issue drawings, save a PDF of the full set in the dated folder and in **Sent Out**.
+
+Never work in a dated folder. If you upload a file that is already in Current, choose **Archive Current, then replace**.
+
+**Result:** Current is always the latest version, and every older version is in its dated folder.
+
+---
+
 ## SOP 6. Site visit
 
 1. Open the project, then **Site visits > + New visit**.
 2. Write the date, who was there, what you saw and what has to be followed up, with a date.
-3. Save the photos in the project folder, under **Site Pictures**.
+3. **Photos folder > + New folder**, for example `2026-12-25 Visit 1`. Open it and upload the photos.
 4. If the client or the city needs a report, choose the type and press **Word report**. Add the photos, sign it, and save it as PDF.
-5. Upload the PDF in the project's **Documents**.
+5. **Reports folder:** upload the PDF. Start its name with the date.
 6. Press **Follow-up done** when it is done.
 
 **Result:** the visit is on record, and Home reminds you of the follow-up.
@@ -285,7 +300,7 @@ The checklists are a starting point for California, not legal advice.
 | A button is missing | Your role does not allow it. Ask the Administrator |
 | A list looks empty | Change **Show** to All |
 | "Restricted agency" message | Stop. Write a true reason, or do not take the job |
-| "Upload the signed contract first" | Upload it in **Documents**, type **Signed Contract** |
+| "Upload the signed contract first" | **Documents > Contract, proposal and invoices**, type **Signed Contract** |
 | Backup warning on Home | SOP 13, the same day |
 
 If it is not here, write down the exact message and what you pressed, and tell the Administrator. **Settings > Activity log** shows who changed what.
@@ -297,3 +312,4 @@ If it is not here, write down the exact message and what you pressed, and tell t
 | Date | Change | By |
 |---|---|---|
 | December 24, 2026 | First version | |
+| December 25, 2026 | Current and dated folders (SOP 5A), photos and reports folders | |

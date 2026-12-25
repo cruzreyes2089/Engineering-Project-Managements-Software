@@ -125,3 +125,8 @@ Reading Access forms and VBA code. The `.accdb` front-end is a binary file that 
 - Proposal letter from the owner's Word template, lead source, estimated hours against approved hours, closeout checklist, site visits with a Word report, lessons from plan check, company renewals, office closed days.
 - Standard task lists: on hold until the first hire (they repeat the checklists while one person does everything).
 - Decided not to build: a log of every plan check comment (the letter is in Documents), photos in the database (backups would grow), paid holiday hours (needs a written policy first).
+
+## Seventh build, December 25, 2026
+- Project files window with the real folders: new folder, upload here, archive Current, move. The contract page is separate and no type is preselected.
+- Repair folders now also restores folders missing from open projects. Before, it only retried folders that had failed.
+- Not built: rename and delete from the app (done in Windows, so nothing is lost by a click).

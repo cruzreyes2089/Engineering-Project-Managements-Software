@@ -455,3 +455,11 @@ Added afterwards, test once:
 - [ ] New proposal, tick **The client is the property owner**: the letter shows the client as the owner.
 - [ ] Settings > Company > Proposal and site visit fields: add "Parcel number". A new proposal shows it, and `[[PARCEL_NUMBER]]` in the Word template is filled.
 - [ ] Settings > Checklists > Hiring and leaving checklists: add, edit, move and remove an item.
+
+## Test of the project files window (use the real shared drive)
+- [ ] Projects > Folders > Repair folders. Open Documents > Calculations: there is a Current folder.
+- [ ] Upload two files in Current. Press Archive Current. In Windows, the dated folder has the copy and Current still has the files.
+- [ ] Upload one of them again and choose Archive Current, then replace. The old version is in the dated folder.
+- [ ] Open a file from Current in Excel or AutoCAD, then press Archive Current. It either works or names the file to close. No half-made folder is left.
+- [ ] Upload a PDF in the wrong folder, then Move it.
+- [ ] Sign in as staff: the page Contract, proposal and invoices is not there.
