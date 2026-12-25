@@ -2646,7 +2646,7 @@ def create_app(data_dir, today=None):
         if not pw and not backups.pass_file(data).exists(): raise ApiError(400, "Set a passphrase (12+ characters). Write it down: backups cannot be opened without it.")
         for f in filter(None, (folder, folder2)):
             try: backups.ensure_dir(f); t = Path(f) / ".crc-write-test"; t.write_text("x"); t.unlink()
-            except OSError as e: raise ApiError(400, f"Cannot write to {f}: {e}")
+            except OSError as e: raise ApiError(400, backups.explain(e, f))
         if pw:
             pf = backups.pass_file(data); pf.write_text(pw)
             try: pf.chmod(0o600)
@@ -2662,7 +2662,7 @@ def create_app(data_dir, today=None):
         try: name = backups.run_backup(app.config["DATA_DIR"])
         except RuntimeError as e: raise ApiError(400, str(e))
         except OSError as e: raise ApiError(500, f"Backup failed: {e}")
-        audit("Backup", "Settings", "Backup", name); return jsonify(ok=True, file=name, skipped=len(backups.status(conn(), app.config["DATA_DIR"])["skipped"]))
+        audit("Backup", "Settings", "Backup", name); s = backups.status(conn(), app.config["DATA_DIR"]); return jsonify(ok=True, file=name, skipped=len(s["skipped"]), secondError=s["secondError"])
 
     @app.get("/api/dashboard")
     def dashboard():

@@ -79,3 +79,17 @@ def test_a_real_windows_lock(env):
     adm, b = ready(env); h = k.CreateFileW(str(b / "Beam.xlsx"), 0xC0000000, 0, None, 3, 0, None); assert h and h != w.HANDLE(-1).value      # open for this program only
     try: r = adm.post("/api/backup/run"); assert r.status_code == 200 and r.get_json()["skipped"] == 1
     finally: k.CloseHandle(h)
+
+
+def test_a_second_copy_that_fails_does_not_spoil_the_backup(env, monkeypatch):
+    from crc import backups
+    adm, _b = ready(env); d2 = env.tmp / "other pc"; assert adm.post("/api/backup/config", {"dir": str(env.tmp / "bk"), "dir2": str(d2)}).status_code == 200; real = backups.ensure_dir
+    def refused(p):
+        if Path(p) == d2: e = OSError(errno.EINVAL, "The user name or password is incorrect"); e.winerror = 1326; raise e
+        return real(p)
+    with monkeypatch.context() as m:
+        m.setattr(backups, "ensure_dir", refused); r = adm.post("/api/backup/run"); assert r.status_code == 200 and "Credential Manager" in r.get_json()["secondError"]
+        s = adm.get("/api/backup").get_json(); assert s["lastOK"] and not s["lastError"] and s["secondError"]; w = adm.get("/api/dashboard").get_json()["backupWarning"]; assert "The backup is good" in w and "did not accept" in w
+        r = adm.post("/api/backup/config", {"dir": str(env.tmp / "bk"), "dir2": str(d2)}); assert r.status_code == 400 and "Credential Manager" in r.get_json()["error"]
+    backups.retry_second(str(env.data)); assert not adm.get("/api/backup").get_json()["secondError"] and adm.get("/api/dashboard").get_json()["backupWarning"] == "" and [p.name for p in d2.iterdir()] == left_behind(env)      # tried again later: only the copy
+    e = OSError(22, "x"); e.winerror = 53; assert backups.explain(e, "\\\\PC-2\\Copies").startswith("PC-2 cannot be reached")

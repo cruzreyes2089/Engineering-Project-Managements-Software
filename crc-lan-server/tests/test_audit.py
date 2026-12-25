@@ -101,7 +101,7 @@ def test_midnight_backup_and_second_copy(env, monkeypatch):
     for bad in (env.root / "Projects/bk", env.root / "Administration", env.data / "x"): assert cfg(dir=str(bad)).status_code == 400, bad                              # a backup inside what it copies grows every night
     assert cfg(dir2=str(env.root / "Projects/bk")).status_code == 400 and cfg(dir2=str(env.tmp / "bk2")).status_code == 200; real = backups.shutil.copy2
     def half(a, b): Path(b).write_bytes(b"half"); raise OSError("cable")
-    monkeypatch.setattr(backups.shutil, "copy2", half); assert adm.post("/api/backup/run").status_code >= 400 and not list((env.tmp / "bk2").glob("*.crcbak"))
+    monkeypatch.setattr(backups.shutil, "copy2", half); r = adm.post("/api/backup/run"); assert r.status_code == 200 and "cable" in r.get_json()["secondError"] and not [p for p in (env.tmp / "bk2").iterdir()]
 
 
 def test_the_server_certificate_renews_itself(env):
