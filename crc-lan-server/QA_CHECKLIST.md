@@ -488,3 +488,4 @@ Read: all server code, the Windows scripts, and the parts of the screen code tha
 - Watch: the first call to Manager.io after a long rest answered "Cannot reach Manager". The next 7 worked.
 - Removed after the test: its hours and expenses.
 - [ ] By the owner: practice restore on the clean PC, restart of the server PC, backup with an Excel file open, a second PC.
+- PASS (owner, December 25, 2026): practice restore on the clean PC. After a restart the app did not start there, because Install or update.bat had not been run on it. The restore window and the start window now say so.

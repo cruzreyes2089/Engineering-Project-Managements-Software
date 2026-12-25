@@ -82,7 +82,8 @@ def restore_wizard():
     if any("reissue-cert" in w for w in r["warnings"]) and (Path(cfg["certs"]) / "ca.crt").exists():
         if input("This PC has a new name. Create a certificate for it now (same CA, other PCs keep trusting it)? [Y/n]: ").strip().lower() != "n":
             hosts = reissue_cert(cfg); config_path(os.environ.get("CRC_HOME")).write_text(json.dumps(cfg, indent=1)); print("Certificate created for:", ", ".join(hosts))
-    print("\nNEXT: start the server, sign in, and in Settings > Accounting and backups type the backup passphrase again (it is never stored in the backup).")
+    print("\nNEXT: 1) if this PC is the new server, close this window after your check and double-click 'Install or update.bat' in the windows folder. Without it the app does not start after a restart.")
+    print("      2) sign in, and in Settings > Accounting and backups type the backup passphrase again (it is never stored in the backup).")
     return cfg
 
 def wizard():
@@ -114,6 +115,12 @@ def wizard():
           f"\n      2) turn on BitLocker for this drive.  3) employees browse to https://{hosts[0]}:{cfg['port']}")
     return cfg
 
+def starts_by_itself():
+    """True when Windows starts the app at sign-in or at boot (the installer sets that up)."""
+    if platform.system() != "Windows": return True
+    try: return subprocess.run(["schtasks", "/Query", "/TN", TASK], capture_output=True, timeout=20).returncode == 0
+    except Exception: return True
+
 def banner(cfg):
     port = cfg["port"]
     print("\n" + "=" * 70 + f"\n {APP_NAME} is starting. Leave this window open.\n" + "=" * 70)
@@ -121,7 +128,10 @@ def banner(cfg):
     for h in detect_hosts():
         if h not in ("localhost", "127.0.0.1"): print(f" Other computers use:      https://{h}:{port}")
     print(f" Certificate for other PCs: {cfg['certs']}\\ca.crt")
-    if platform.system() == "Windows" and not is_admin():
+    if not starts_by_itself():
+        print("\n IMPORTANT: after a restart of this PC the app will NOT start by itself yet.\n"
+              " Close this window and double-click 'Install or update.bat' (in the windows folder) once.")
+    elif platform.system() == "Windows" and not is_admin():
         print("\n Note: not running as Administrator. That is fine for using the app on this computer.\n"
               " Other PCs may be blocked by the firewall until you double-click 'Install or update.bat' (in the windows folder) once.")
     print("=" * 70 + "\n")

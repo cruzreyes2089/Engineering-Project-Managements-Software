@@ -134,3 +134,9 @@ def test_formulas_in_text_are_not_run_by_excel(env):
     import csv, zipfile
     adm, _ = world(env); x = adm.post("/api/expenses", {"ExpenseDate": "2026-11-20", "Amount": 5, "Category": "Printing", "Overhead": 1, "Description": "=HYPERLINK(\"http://x\")"}).get_json()["ExpenseID"]; adm.post(f"/api/expenses/{x}/review")
     z = zipfile.ZipFile(io.BytesIO(adm.post("/api/finance/export", {"force": True, "allowMissing": True}).data)); rows = list(csv.reader(io.StringIO(z.read("expenses-and-mileage.csv").decode("utf-8-sig")))); assert rows[1][9].startswith("'=") and rows[1][5] == "5.0"
+
+
+def test_the_window_says_when_the_app_will_not_start_by_itself(env, monkeypatch, capsys):
+    from crc import launcher
+    cfg = {"port": 8750, "certs": str(env.tmp)}; monkeypatch.setattr(launcher, "starts_by_itself", lambda: False); launcher.banner(cfg); assert "will NOT start by itself" in capsys.readouterr().out
+    monkeypatch.setattr(launcher, "starts_by_itself", lambda: True); launcher.banner(cfg); assert "will NOT start" not in capsys.readouterr().out
