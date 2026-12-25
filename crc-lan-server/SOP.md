@@ -138,7 +138,7 @@ Questions from the contractor go in **RFIs and submittals**, with who answers an
 
 1. Open the project, then **Documents**, then the folder: Calculations, Structural DWGs or Architectural DWGs.
 2. Work only in **Current**.
-3. **Before** you change a version that was issued or checked, press **Archive Current**. Keep the date and add a reason if it helps, for example `2026-12-25 Plan check 1`.
+3. **Before** you change a version that was issued or checked, press **Archive Current**. Save your open files first: the copy holds only what was last saved, and the app warns you if a file is open. Keep the date and add a reason if it helps, for example `2026-12-25 Plan check 1`.
 4. Make the change in **Current**.
 5. When you issue drawings, save a PDF of the full set in the dated folder and in **Sent Out**.
 

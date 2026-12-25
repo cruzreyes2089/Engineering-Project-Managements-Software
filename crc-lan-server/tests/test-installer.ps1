@@ -18,9 +18,18 @@ function Mark($d) { (Get-Content "$d\version-mark.txt").Trim() }
 Check ((Run-Installer $v[1]) -eq 0) 'program copied before a company exists'
 python -c "from crc import launcher; launcher.do_setup('Installer Test','owner','Temp-Pass-1234',r'C:\CRC-Test-Files',hosts=['localhost'])"
 Check ((Run-Installer $v[1]) -eq 0 -and (Up)) 'first install runs'
+New-SmbShare -Name CRCTest -Path 'C:\CRC-Test-Files\Projects' -ReadAccess Everyone | Out-Null; $share = "\\$env:COMPUTERNAME\CRCTest"
+New-Item -ItemType Directory -Force 'C:\CRC-Test-Files\Projects\2026\26-0001 - 7 Test Ave, Ventura' | Out-Null
+Sql "INSERT INTO Settings VALUES('ProjectsUnc','$share')" | Out-Null
 Sql "INSERT INTO Clients(CompanyName,Status) VALUES('Before update','Active')" | Out-Null
 Check ((Run-Installer $v[2]) -eq 0 -and (Up) -and (Mark $app) -eq 'v2') 'update runs the new version'
 Check ((Mark "$app.previous") -eq 'v1') 'old program kept'
+$cmd = (Get-ItemProperty 'HKCU:\Software\Classes\crcfolder\shell\open\command').'(default)'; $h = "$env:LOCALAPPDATA\CRCFolderLinks\crc-folder-handler.ps1"
+Check ($cmd -like "*$h*%1*") 'the update set up Open in Windows'
+function Link($p) { return "$(& powershell -NoProfile -ExecutionPolicy Bypass -File $h "crcfolder://open?p=$([uri]::EscapeDataString($p))" -Check)" }
+$good = "$share\2026\26-0001 - 7 Test Ave, Ventura"
+Check ((Link $good) -eq "OPEN: $good") 'Open in Windows finds a project folder with spaces and a comma'
+Check ((Link "$share\nope") -like 'REFUSED*' -and (Link "\\$env:COMPUTERNAME\C$") -like 'REFUSED*' -and (Link "$share\..\C$") -like 'REFUSED*' -and (Link 'C:\Windows') -like 'REFUSED*') 'Open in Windows refuses everything else'
 Check ((Get-ChildItem 'C:\ProgramData\CRC\before-update' -Recurse -Filter crc.db).Count -ge 1) 'database copied before the update'
 Check ((Sql "SELECT COUNT(*) FROM Clients") -eq '1') 'data still there after the update'
 Check ((Run-Installer $v[2] @('-Rollback')) -eq 0 -and (Up) -and (Mark $app) -eq 'v1' -and (Mark "$app.previous") -eq 'v2') 'go back to the previous version'

@@ -38,8 +38,10 @@ def test_nothing_reaches_outside_the_project(env):
 def test_archive_current_and_replace(env):
     adm, _ = world(env); eng, _x = make_user(env, adm, "eee", E); b = base(env) / "Calculations"; C = "Calculations/Current"; A = lambda **k: eng.post(N + "/archive", {"path": "Calculations", **k})
     assert A().status_code == 409 and eng.post(N + "/archive", {"path": "Site Pictures"}).status_code == 409                                   # empty; no Current there
-    up(eng, C, "Beam.xlsx", b"v1"); eng.post(N + "/folder", {"path": C, "name": "Lateral"}); up(eng, C + "/Lateral", "Wall.xlsx", b"w1"); (b / "Current/~$Beam.xlsx").write_bytes(b"lock"); t = ls(eng)["today"]
-    r = A(); assert r.status_code == 201 and r.get_json()["name"] == t and (b / t / "Beam.xlsx").read_bytes() == b"v1" and (b / t / "Lateral/Wall.xlsx").exists() and not (b / t / "~$Beam.xlsx").exists() and (b / "Current/Beam.xlsx").read_bytes() == b"v1"
+    up(eng, C, "Beam.xlsx", b"v1"); eng.post(N + "/folder", {"path": C, "name": "Lateral"}); up(eng, C + "/Lateral", "Wall.xlsx", b"w1"); lock = b / "Current/~$Beam.xlsx"; lock.write_bytes(b"lock"); t = ls(eng)["today"]
+    r = A(); assert r.status_code == 409 and r.get_json()["open"] == ["Beam.xlsx"] and not (b / t).exists()                                  # open in Excel: ask first
+    assert up(eng, C, "Beam.xlsx", b"v2", mode="archive").status_code == 409 and not (b / t).exists()                                         # and never replaced while open
+    r = A(openOk=True); lock.unlink(); assert r.status_code == 201 and r.get_json()["name"] == t and (b / t / "Beam.xlsx").read_bytes() == b"v1" and (b / t / "Lateral/Wall.xlsx").exists() and not (b / t / "~$Beam.xlsx").exists() and (b / "Current/Beam.xlsx").read_bytes() == b"v1"
     assert A().get_json()["name"] == f"{t} (2)" and A(name="2026-12-20 Plan check 1").get_json()["name"] == "2026-12-20 Plan check 1" and A(name="current").status_code == 400
     r = up(eng, C, "Beam.xlsx", b"v2"); assert r.status_code == 409 and r.get_json()["inCurrent"] and up(eng, C, "Beam.xlsx", b"v2", mode="replace", archived="2026-12-20 Nope").status_code == 409
     r = up(eng, C, "Beam.xlsx", b"v2", mode="archive").get_json(); a = r["archived"]; assert r["name"] == "Beam.xlsx" and (b / "Current/Beam.xlsx").read_bytes() == b"v2" and (b / a / "Beam.xlsx").read_bytes() == b"v1"
@@ -47,6 +49,20 @@ def test_archive_current_and_replace(env):
     assert up(eng, C, "Beam.xlsx", b"v3", mode="replace", archived="../Current").status_code == 400 and up(eng, C, "Beam.xlsx", b"v3", mode="replace", archived="Current").status_code == 409 and (b / "Current/Beam.xlsx").read_bytes() == b"v2"
     c = sqlite3.connect(env.data / "crc.db"); rows = c.execute("SELECT Revision,Status,FilePath FROM ProjectDocuments WHERE FileName='Beam.xlsx' ORDER BY DocumentID").fetchall(); assert [(q[0], q[1]) for q in rows] == [("A", "Superseded"), ("B", "Active")] and a in rows[0][2] and os.path.isfile(rows[0][2])
     assert not [p for p in b.rglob(".*")]
+
+
+def test_open_files_are_found(env):
+    adm, _ = world(env); b = base(env) / "Structural DWGs"; C = "Structural DWGs/Current"
+    for n in ("S-101.dwg", "Letter.docx", "Free.dwg"): up(adm, C, n)
+    (b / "Current/S-101.dwl").write_text("x"); (b / "Current/~$tter.docx").write_text("x")
+    r = adm.post(N + "/archive", {"path": "Structural DWGs"}); assert r.status_code == 409 and r.get_json()["open"] == ["Letter.docx", "S-101.dwg"]
+
+
+def test_shares_command_for_the_installer(env, capsys):
+    from crc import cli
+    adm, _ = world(env); cli.main(["shares", "--data", str(env.data)]); assert capsys.readouterr().out == ""
+    assert adm.post("/api/storage", {"ProjectsUnc": r"\\HOST\Projects", "AdministrationUnc": ""}).status_code == 200
+    capsys.readouterr(); cli.main(["shares", "--data", str(env.data)]); assert capsys.readouterr().out.split() == [r"\\HOST\Projects"]
 
 
 def test_archive_is_all_or_nothing(env, monkeypatch):

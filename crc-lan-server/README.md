@@ -52,7 +52,10 @@ On **each other PC**:
 
 Expected result: the page opens with a padlock and no "Not secure" warning.
 
-**Open folder buttons** (optional): on each PC, right-click `windows\setup-client.ps1`, choose **Run with PowerShell**, and follow the prompts.
+**Open in Windows and Open folder buttons:**
+- **Server PC:** nothing to do. `Install or update.bat` sets them up, once the shared folder address is saved in Settings.
+- **Every other PC:** double-click `windows\Set up Open in Windows.bat` once and type the shared folder address, for example `\\SERVERNAME\Projects`. Do it once for each person who signs in to that PC.
+- The first time you press the button, Chrome asks permission to open Windows PowerShell. Tick **Always allow** and press **Open**.
 
 ---
 

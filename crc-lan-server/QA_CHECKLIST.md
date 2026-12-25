@@ -469,4 +469,6 @@ Added afterwards, test once:
 - PASS: Create Current, upload, Archive Current, Archive then replace, Keep both, dated folder, Move, download of an old version, no preselected type on the private page.
 - PASS: paths outside the project folder and names Windows does not allow are refused.
 - Watch: the first archive took about 17 seconds, once. The next three took 0.1 second. Cause not known.
-- Still to do by hand: archive while a file is open in Excel or AutoCAD; Open in Windows; the staff sign-in.
+- Done by the owner: staff sign-in PASS. Archive with Excel open: it archived without a warning; now it asks first. Open in Windows FAIL: the link was never set up on the server PC; now the installer does it.
+- [ ] After the update: Open in Windows opens the folder.
+- [ ] After the update: with a file from Current open in Excel, Archive Current names the file and asks first.

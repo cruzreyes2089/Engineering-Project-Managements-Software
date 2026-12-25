@@ -128,6 +128,14 @@ try {
     if (-not (Start-Crc $port)) { $failed = "The new version did not start." }
   }
 
+  if (-not $failed) {      # "Open in Windows" for the person signed in. A problem here never stops the update.
+    try {
+      $shares = @(& $exe shares 2>$null | Where-Object { $_ -like '\\*' })
+      if ($shares) { & (Join-Path $dest "windows\install-folder-links.ps1") -Shares $shares }
+      else { Write-Host "Open in Windows is not set up: write the shared folder addresses in Settings, then run this file again." }
+    } catch { Write-Host "Open in Windows could not be set up: $($_.Exception.Message)" -ForegroundColor Yellow }
+  }
+
   if (-not $failed) {
     Write-Host ""
     Write-Host "Done. The app is running at https://localhost:$port and starts $(if($BeforeSignIn){'at boot'}else{'each time you sign in'})." -ForegroundColor Green

@@ -182,7 +182,7 @@ def main(argv=None):
         if not cfg: sys.exit("Run setup first.")
         for label, ok in windows_integrate(cfg): print(("OK    " if ok else "FAILED ") + label)
         return
-    if cfg and argv[0] in ("serve", "backup", "security-check") and "--data" not in argv:
+    if cfg and argv[0] in ("serve", "backup", "security-check", "shares") and "--data" not in argv:
         argv += ["--data", cfg["data"]] + (["--certs", cfg["certs"]] if argv[0] in ("serve", "security-check") else [])
         if argv[0] == "serve": argv += ["--port", str(cfg["port"])]
     return cli.main(argv)

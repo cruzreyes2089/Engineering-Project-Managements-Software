@@ -56,6 +56,13 @@ def register(app, x, blocked):
         if e.errno in (errno.ENAMETOOLONG,) or getattr(e, "winerror", 0) in (3, 206): return ApiError(400, "The folder path is too long for Windows. Use shorter names.")
         return ApiError(500, f"The shared folder did not accept it: {e.strerror or e}")
 
+    def is_open(p):
+        """True when Office or AutoCAD left its lock file beside p. A copy then holds only what was last saved."""
+        n = p.name; ext = p.suffix.lower()
+        if ext == ".dwg": return p.with_suffix(".dwl").exists() or p.with_suffix(".dwl2").exists()
+        return (p.parent / ("~$" + n)).exists() or ext.startswith(".doc") and (p.parent / ("~$" + n[2:])).exists()      # Word may replace the first two letters
+    open_in = lambda d: sorted(f for r, _, fs in os.walk(d) for f in fs if not skip(f) and is_open(Path(r) / f))
+
     @app.get("/api/engagements/<number>/files")
     @need("Documents.View")
     def files_list(number):
@@ -104,7 +111,9 @@ def register(app, x, blocked):
     @app.post("/api/engagements/<number>/files/archive")
     @need("Documents.Add")
     def files_archive(number):
-        base, pj = root(number, True); d = archive(base, folder(base, body().get("path")), body().get("name"), pj, number)
+        base, pj = root(number, True); top = folder(base, body().get("path")); busy = open_in(top / CUR)
+        if busy and not body().get("openOk"): raise ApiError(409, f"{', '.join(busy[:5])}{' and more' if len(busy) > 5 else ''} {'is' if len(busy) == 1 else 'are'} open in another program.", open=busy)
+        d = archive(base, top, body().get("name"), pj, number)
         return jsonify(name=d.name, path=rel(base, d)), 201
 
     @app.post("/api/engagements/<number>/files/upload")
@@ -124,6 +133,7 @@ def register(app, x, blocked):
         old = dest.exists()
         if old:
             if ci is None: raise ApiError(409, "Files are replaced only inside a Current folder, because the old one is archived first.")
+            if is_open(dest): raise ApiError(409, f"{name} is open in another program. Close it, then upload again. Nothing was changed.")
             top = base.joinpath(*parts[:ci])
             if mode == "archive": arch = archive(base, top, None, pj, number)
             else:

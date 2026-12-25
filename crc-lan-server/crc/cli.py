@@ -93,6 +93,7 @@ def main(argv=None):
     i.add_argument("--data", required=True); i.add_argument("--clients"); i.add_argument("--contacts"); i.add_argument("--projects"); i.add_argument("--apply", action="store_true")
     k = sp.add_parser("make-cert"); k.add_argument("--out", required=True); k.add_argument("--host", action="append", required=True, help="Server name or IP (repeat)"); k.add_argument("--company", default="CRC")
     q = sp.add_parser("security-check"); q.add_argument("--data", required=True); q.add_argument("--certs")
+    q = sp.add_parser("shares"); q.add_argument("--data", required=True)
     n = ap.parse_args(argv)
     if n.cmd == "init":
         pw = getpass.getpass("Temporary password for the owner account (min 10 chars; change forced at first login): ")
@@ -113,6 +114,10 @@ def main(argv=None):
     elif n.cmd == "import-legacy":
         from .legacy import import_legacy
         print(json.dumps(import_legacy(n.data, n.clients, n.contacts, n.projects, n.apply), indent=2))
+    elif n.cmd == "shares":      # the shared folder addresses saved in Settings, one per line (the installer sets up "Open in Windows" with them)
+        c = dbm.connect(Path(n.data) / "crc.db")
+        for r in c.execute("SELECT SettingValue FROM Settings WHERE SettingName IN ('ProjectsUnc','AdministrationUnc') AND SettingValue LIKE '\\\\%' ORDER BY SettingName DESC"): print(r[0])
+        c.close()
     elif n.cmd == "make-cert": print("Certificates in", sec.make_certs(n.out, n.host, n.company), "- install ca.crt on each workstation (Trusted Root CAs). Keep ca.key private.")
     elif n.cmd == "security-check":
         for label, ok in sec.security_check(n.data, n.certs): print(("PASS  " if ok else "FAIL  ") + label)

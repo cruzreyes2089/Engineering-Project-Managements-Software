@@ -173,7 +173,7 @@ async function projects(){if(sessionStorage.getItem('pt')=='plan')return planVie
   if(b.dataset.a=='tasks')return tasksPanel(id,b.dataset.no);
   if(b.dataset.a=='scope')return scopePanel(id,b.dataset.no);
   if(b.dataset.a=='qa')return qaPanel(id,b.dataset.no);
-  if(b.dataset.a=='folders'){const f=await api('GET',`/projects/${id}/folders`);const lnk=(t,u)=>u?`<br><b>${t}</b> <a href="crcfolder://open?p=${encodeURIComponent(u)}">Open folder</a> <button class=s data-cp="${esc(u)}">Copy path</button><br><code>${esc(u)}</code>`:'';
+  if(b.dataset.a=='folders'){const f=await api('GET',`/projects/${id}/folders`);const lnk=(t,u)=>u?`<br><b>${t}</b> ${winLink(u,'Open folder')} <button class=s data-cp="${esc(u)}">Copy path</button><br><code>${esc(u)}</code>`:'';
    $('#fo').innerHTML=`<div class=card>${lnk('Project folder',f.ProjectUnc)||`<b>Project folder</b><br>${esc(f.ProjectPath||'(not created)')}`}${lnk('Administration folder',f.AdminUnc)}<br><span class=${f.Status=='Ready'?'ok':'bad'}>${esc(f.Status)} ${esc(f.Detail||'')}</span>${f.ProjectUnc?'':'<p><small>An administrator must set the shared folder address (Settings > Company) for Open folder to work.</small></p>'}${can('ProjectFolders.Provision')?'<p><button class=s id=frx>Repair folders</button> <small>Recreates any missing folders.</small></p>':''}</div>`;
    if($('#frx'))$('#frx').onclick=async()=>{try{const o=await api('POST','/folders/reconcile',{});const bad=o.filter(x=>x.status!='Ready');note(bad.length?bad.map(x=>x.number+': '+(x.detail||x.status)).join('; '):'Folders checked: everything is in place',!bad.length)}catch(e){}};
    document.querySelectorAll('[data-cp]').forEach(b=>b.onclick=()=>navigator.clipboard.writeText(b.dataset.cp).then(()=>note('Path copied',1)));return}
