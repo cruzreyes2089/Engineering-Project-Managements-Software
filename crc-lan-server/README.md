@@ -21,6 +21,8 @@ Accounting stays in Manager.io. This app has no invoices, payments or financial 
 
 ## Part 1 - First install (server PC, about 15 minutes)
 
+Going live for real? Follow **GO_LIVE.md**. It has every step in order, with the shared folder, Manager.io and backups.
+
 1. Unzip `CRC-Practice-Manager-Windows.zip` into a folder you will keep, for example `C:\CRC-App`.
 2. Double-click `crc-server.exe`.
 3. Answer the questions on the screen (company name, your login name, the folder for project files). Press Enter to accept the suggestion.
