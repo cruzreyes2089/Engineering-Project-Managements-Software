@@ -492,3 +492,4 @@ Read: all server code, the Windows scripts, and the parts of the screen code tha
 - [ ] Second backup copy on another PC: after a restart of the server PC, Back up now still copies the file there (Credential Manager holds the sign-in).
 - PASS (owner, December 25, 2026): backup with an Excel file open; the second copy works again after file sharing was turned on; a second PC opens the app.
 - PASS (Claude, signed in as tester-staff, 25 checks): permissions, draft saved when leaving, connection lost and hours kept, time card with lunch, mismatch refused, submit, locked week, own expenses, file upload, no contracts. The week of December 21 was left submitted for a manager to approve.
+- PASS (owner, December 25, 2026): after a restart the app starts by itself. All five owner tests are done.
