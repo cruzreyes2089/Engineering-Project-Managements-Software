@@ -49,6 +49,7 @@ Words in **bold** are the names you see on the screen. `>` means "then press". Y
 | Every day | Administrator | If Home shows a backup warning, do SOP 13 the same day. |
 | Every Friday | Everyone | **Time > Submit week**. |
 | Every Monday | Manager | **Approvals**: decide time off, timesheets and expenses. |
+| Every Friday | Administrator | Weekly copies: SOP 13, **Every week**. |
 | Every Monday | Manager | **Projects > Board**: move the cards that changed. Follow up on open proposals. |
 | End of pay period | Administrator | SOP 9. |
 | Every month | Administrator | **Reports > Project summary**: look for projects near their hours or budget. |
@@ -176,6 +177,7 @@ Never work in a dated folder. If you upload a file that is already in Current, c
 **Time off**
 1. **Time > Request time off.** Choose the type and dates.
 2. Wait for approval on the same page.
+3. You can cancel a request yourself until the first day. After that, ask your approver.
 
 If a week comes back with a note, correct it and submit it again.
 
@@ -275,10 +277,16 @@ The checklists are a starting point for California, not legal advice.
 **Backups**
 1. **Settings > Accounting and backups > Backups.** Use a folder on another drive or PC, never the same disk.
 2. The passphrase is written on paper, away from the office PC. Without it nobody can open a backup.
-3. Check **Last good backup** every week. It runs every night while the server PC is on.
+3. The backup runs once a day at the hour you chose. If the server PC was off, it runs soon after the app starts. Keep **30** backups.
 4. Each backup holds the app's data **and a full copy of the Projects and Administration folders**. Check the free space on the backup drive every month: every backup kept is a full copy.
 5. Close drawings and calculations at the end of the day. A file that is locked is skipped, and everything else is backed up. **Home** then shows a warning, and **Settings > Accounting and backups** lists the files. Close them and press **Back up now**. The warning goes away after a backup with nothing skipped.
-6. Every 3 months do the practice run in README, Part 5.
+6. **Second copy not made:** the first backup is still good, and the app tries again every hour. On the server PC and on the other PC check that the network is **Private** and that **File and printer sharing** is on.
+7. Every 3 months do the practice run in README, Part 5.
+
+**Every week**
+1. Check that **Last good backup** shows today or yesterday, without red text.
+2. **Manager.io is not in this backup.** In Manager.io open the business, press **Backup** and save the file in the backup folder.
+3. Copy the newest `.crcbak` file and the Manager.io file to a USB drive, then **unplug it**.
 
 **New version**
 1. Ask everyone to save their work.
@@ -303,6 +311,12 @@ The checklists are a starting point for California, not legal advice.
 | "Restricted agency" message | Stop. Write a true reason, or do not take the job |
 | "Upload the signed contract first" | **Documents > Contract, proposal and invoices**, type **Signed Contract** |
 | Backup warning on Home | SOP 13, the same day |
+| "Your hours are not saved yet" | Do not close the page. When the connection is back, open **Time** again and press **Save** |
+| A file "is open in another program" | Save and close it in Excel or AutoCAD, then try again |
+| Other PCs cannot open the app or the folders | On the server PC set the network to **Private** and turn on **File and printer sharing** |
+| The app does not start after a restart | On the server PC run **Install or update.bat** once |
+| "Cannot reach Manager" | Wait a few seconds and try again. If it stays, check that `http://localhost:5000` opens on the server PC |
+| "The app could not finish this" | Write down what you pressed. The Administrator sends `C:\ProgramData\CRC\data\errors.log` to support |
 
 If it is not here, write down the exact message and what you pressed, and tell the Administrator. **Settings > Activity log** shows who changed what.
 
@@ -314,3 +328,4 @@ If it is not here, write down the exact message and what you pressed, and tell t
 |---|---|---|
 | December 24, 2026 | First version | |
 | December 25, 2026 | Current and dated folders (SOP 5A), photos and reports folders | |
+| December 25, 2026 | Weekly copies, second backup copy (SOP 13), time off that already started (SOP 7), new messages (SOP 14) | |
